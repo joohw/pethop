@@ -32,7 +32,10 @@
     LANDING: 'landing',
     IDLE: 'idle',
     WALK_LEFT: 'walk-left',
-    WALK_RIGHT: 'walk-right'
+    WALK_RIGHT: 'walk-right',
+    PUNCHED_LEFT: 'punched-left',
+    PUNCHED_RIGHT: 'punched-right',
+    HEART: 'heart'
   });
 
   const stateLabels = Object.freeze({
@@ -54,7 +57,10 @@
     [State.LANDING]: '落地缓冲',
     [State.IDLE]: '原地待机',
     [State.WALK_LEFT]: '向左爬行',
-    [State.WALK_RIGHT]: '向右爬行'
+    [State.WALK_RIGHT]: '向右爬行',
+    [State.PUNCHED_LEFT]: '被锤向左',
+    [State.PUNCHED_RIGHT]: '被锤向右',
+    [State.HEART]: '爱心反应'
   });
 
   const airborneStates = new Set([
@@ -62,7 +68,9 @@
     State.FLY_RISE_RIGHT,
     State.FLY_FALL_LEFT,
     State.FLY_FALL_RIGHT,
-    State.IMPACT
+    State.IMPACT,
+    State.PUNCHED_LEFT,
+    State.PUNCHED_RIGHT
   ]);
 
   const aimingStates = new Set([State.AIM_LEFT, State.AIM_RIGHT, State.AIM_UP]);
@@ -129,7 +137,8 @@
     squish: 0,
     direction: 1,
     idleCountdown: 4,
-    walkCountdown: 0
+    walkCountdown: 0,
+    reactionAirborne: false
   };
 
   class PetStateMachine {
@@ -217,6 +226,12 @@
     pet.vy = 100;
     fsm.syncAirborne();
     results.push(fsm.state === State.FLY_FALL_LEFT);
+    fsm.transition(State.PUNCHED_LEFT, 'self-test');
+    results.push(fsm.state === State.PUNCHED_LEFT);
+    fsm.transition(State.PUNCHED_RIGHT, 'self-test');
+    results.push(fsm.state === State.PUNCHED_RIGHT);
+    fsm.transition(State.HEART, 'self-test');
+    results.push(fsm.state === State.HEART);
     results.push(Object.values(State).every((state) => Boolean(stateLabels[state])));
     pet.vx = 0;
     pet.vy = 0;
@@ -306,6 +321,9 @@
     const existing = remotePets.get(snapshot.petId);
     if (existing && Number(snapshot.seq) <= Number(existing.seq)) return;
     const target = networkSpaceToPoint(snapshot.space, snapshot.targetDisplayId);
+    const slingTarget = snapshot.slingSpace
+      ? networkSpaceToPoint(snapshot.slingSpace, snapshot.targetDisplayId)
+      : null;
     const remote = existing || {
       petId: snapshot.petId,
       ownerId: snapshot.ownerId,
@@ -314,6 +332,10 @@
       y: target.y,
       targetX: target.x,
       targetY: target.y,
+      slingX: slingTarget?.x ?? target.x - 120,
+      slingY: slingTarget?.y ?? target.y + 95,
+      targetSlingX: slingTarget?.x ?? target.x - 120,
+      targetSlingY: slingTarget?.y ?? target.y + 95,
       vx: target.vx,
       vy: target.vy,
       state: snapshot.state,
@@ -322,12 +344,17 @@
       image: sprite,
       assetHash: null,
       space: snapshot.space,
+      slingSpace: snapshot.slingSpace || null,
       targetDisplayId: snapshot.targetDisplayId,
       hit: 0,
       lastSeen: performance.now()
     };
     remote.targetX = target.x;
     remote.targetY = target.y;
+    if (slingTarget) {
+      remote.targetSlingX = slingTarget.x;
+      remote.targetSlingY = slingTarget.y;
+    }
     remote.vx = target.vx;
     remote.vy = target.vy;
     remote.state = snapshot.state;
@@ -335,6 +362,7 @@
     remote.seq = Number(snapshot.seq);
     remote.displayName = snapshot.displayName || remote.displayName;
     remote.space = snapshot.space;
+    remote.slingSpace = snapshot.slingSpace || remote.slingSpace;
     remote.targetDisplayId = snapshot.targetDisplayId;
     remote.lastSeen = performance.now();
 
@@ -373,6 +401,7 @@
       direction: pet.direction,
       rotation: pet.rotation,
       space: pointToNetworkSpace(pet.x, pet.y, pet.vx, pet.vy),
+      slingSpace: pointToNetworkSpace(sling.x, sling.y, 0, 0),
       topology: {
         virtualWidth: desktop.width,
         virtualHeight: desktop.height,
@@ -407,15 +436,21 @@
     if (event.targetLocal) {
       if (event.action === 'heart') {
         spawnHearts(pet.x, pet.y);
+        pet.reactionAirborne = airborneStates.has(fsm.state);
+        fsm.transition(State.HEART, 'remote-heart');
       } else if (event.action === 'punch') {
         const actor = remotePets.get(event.actorPetId);
+        const punchedLeft = actor && actor.x > pet.x;
         pet.skill = null;
         pet.flightAge = 0;
-        pet.vx = actor && actor.x > pet.x ? -520 : 520;
+        pet.vx = punchedLeft ? -520 : 520;
         pet.vy = -430;
         settleTime = 0;
         pet.squish = 1;
-        fsm.transition(State.IMPACT, 'remote-punch');
+        fsm.transition(
+          punchedLeft ? State.PUNCHED_LEFT : State.PUNCHED_RIGHT,
+          'remote-punch'
+        );
       }
       return;
     }
@@ -780,8 +815,12 @@
     collideWindows();
     collideRemotePets();
 
-    if (fsm.state === State.IMPACT) {
+    if (fsm.state === State.HEART) {
+      if (fsm.age > 1.15) fsm.syncAirborne();
+    } else if (fsm.state === State.IMPACT) {
       if (fsm.age > 0.13) fsm.syncAirborne();
+    } else if (fsm.state === State.PUNCHED_LEFT || fsm.state === State.PUNCHED_RIGHT) {
+      if (fsm.age > 0.34) fsm.syncAirborne();
     } else {
       const expected = pet.vy < -35
         ? (pet.vx < 0 ? State.FLY_RISE_LEFT : State.FLY_RISE_RIGHT)
@@ -834,6 +873,8 @@
       const smoothing = Math.min(1, dt * 13);
       remote.x += (remote.targetX - remote.x) * smoothing;
       remote.y += (remote.targetY - remote.y) * smoothing;
+      remote.slingX += (remote.targetSlingX - remote.slingX) * smoothing;
+      remote.slingY += (remote.targetSlingY - remote.slingY) * smoothing;
       remote.hit = Math.max(0, remote.hit - dt * 4.5);
     }
 
@@ -848,7 +889,10 @@
 
     fsm.tick(dt);
     pet.squish = Math.max(0, pet.squish - dt * 4.7);
-    if (airborneStates.has(fsm.state)) updateAirborne(dt);
+    if (fsm.state === State.HEART) {
+      if (pet.reactionAirborne) updateAirborne(dt);
+      else if (fsm.age > 1.15) fsm.transition(State.IDLE, 'heart-complete');
+    } else if (airborneStates.has(fsm.state)) updateAirborne(dt);
     else if (!aimingStates.has(fsm.state) && !draggingStates.has(fsm.state) &&
       fsm.state !== State.SLING_READY && fsm.state !== State.SLING_MOVING) {
       updateGrounded(dt);
@@ -1011,6 +1055,17 @@
       pose.rotation = Math.sin(t * 42) * 0.16;
       pose.sx = 1.15;
       pose.sy = 0.83;
+    } else if (fsm.state === State.PUNCHED_LEFT || fsm.state === State.PUNCHED_RIGHT) {
+      const side = fsm.state === State.PUNCHED_LEFT ? -1 : 1;
+      pose.rotation = side * (0.28 + Math.sin(t * 36) * 0.09);
+      pose.sx = 1.18;
+      pose.sy = 0.8;
+      pose.flip = side < 0;
+    } else if (fsm.state === State.HEART) {
+      pose.rotation = Math.sin(t * 8) * 0.045;
+      pose.sx = 1.04 + Math.sin(t * 11) * 0.035;
+      pose.sy = 1.04 + Math.sin(t * 11) * 0.035;
+      pose.bob = -5 - Math.abs(Math.sin(t * 5)) * 3;
     } else if (fsm.state === State.LANDING) {
       const settle = Math.exp(-fsm.age * 7);
       pose.sx = 1 + settle * 0.16;
@@ -1048,6 +1103,52 @@
     ctx.restore();
   }
 
+  function drawRemoteSlings() {
+    for (const remote of remotePets.values()) {
+      ctx.save();
+      ctx.globalAlpha = 0.68;
+      ctx.lineCap = 'round';
+
+      if (aimingStates.has(remote.state)) {
+        ctx.strokeStyle = '#4f2b1c';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(remote.slingX - 25, remote.slingY - 76);
+        ctx.lineTo(remote.x, remote.y + 4);
+        ctx.lineTo(remote.slingX + 25, remote.slingY - 76);
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = '#6b321c';
+      ctx.lineWidth = 16;
+      ctx.beginPath();
+      ctx.moveTo(remote.slingX, remote.slingY + 17);
+      ctx.lineTo(remote.slingX, remote.slingY - 47);
+      ctx.moveTo(remote.slingX, remote.slingY - 40);
+      ctx.lineTo(remote.slingX - 28, remote.slingY - 82);
+      ctx.moveTo(remote.slingX, remote.slingY - 40);
+      ctx.lineTo(remote.slingX + 28, remote.slingY - 82);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#c56c32';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(remote.slingX - 4, remote.slingY + 18);
+      ctx.lineTo(remote.slingX - 4, remote.slingY - 42);
+      ctx.moveTo(remote.slingX - 5, remote.slingY - 43);
+      ctx.lineTo(remote.slingX - 29, remote.slingY - 82);
+      ctx.moveTo(remote.slingX + 4, remote.slingY - 43);
+      ctx.lineTo(remote.slingX + 29, remote.slingY - 82);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(28, 13, 4, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(remote.slingX, remote.slingY + 28, 45, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   function drawRemotePets(now) {
     const t = now / 1000;
     for (const remote of remotePets.values()) {
@@ -1055,9 +1156,16 @@
       if (!image?.complete || image.naturalWidth === 0) continue;
       const walking = remote.state === State.WALK_LEFT || remote.state === State.WALK_RIGHT;
       const airborne = airborneStates.has(remote.state);
-      const hitScale = remote.hit > 0 ? Math.sin(remote.hit * Math.PI) : 0;
-      const bob = walking ? -Math.abs(Math.sin(t * 10)) * 3 : Math.sin(t * 2.3) * 1.2;
-      const rotation = airborne
+      const punched = remote.state === State.PUNCHED_LEFT || remote.state === State.PUNCHED_RIGHT;
+      const loved = remote.state === State.HEART;
+      const stateHit = punched ? 0.9 : 0;
+      const hitScale = Math.max(stateHit, remote.hit > 0 ? Math.sin(remote.hit * Math.PI) : 0);
+      const bob = loved
+        ? -5 - Math.abs(Math.sin(t * 5)) * 3
+        : walking ? -Math.abs(Math.sin(t * 10)) * 3 : Math.sin(t * 2.3) * 1.2;
+      const rotation = punched
+        ? (remote.state === State.PUNCHED_LEFT ? -1 : 1) * (0.28 + Math.sin(t * 36) * 0.09)
+        : airborne
         ? Math.atan2(remote.vy, Math.abs(remote.vx || 1)) * 0.25 * remote.direction
         : walking ? Math.sin(t * 10) * 0.06 * remote.direction : 0;
 
@@ -1075,6 +1183,17 @@
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(image, -PET_SIZE / 2, -PET_SIZE / 2, PET_SIZE, PET_SIZE);
       ctx.restore();
+
+      if (loved && Math.floor(t * 4) % 2 === 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.82;
+        ctx.fillStyle = '#ff4f86';
+        ctx.font = 'bold 20px "Segoe UI Symbol", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('♥', remote.x - 28, remote.y - 52);
+        ctx.fillText('♥', remote.x + 30, remote.y - 62);
+        ctx.restore();
+      }
     }
   }
 
@@ -1098,6 +1217,7 @@
     update(dt);
     ctx.clearRect(0, 0, desktop.width, desktop.height);
     drawAimGuide();
+    drawRemoteSlings();
     drawSling();
     drawRemotePets(now);
     drawPet(now);
@@ -1129,6 +1249,13 @@
       remote.y = target.y;
       remote.targetX = target.x;
       remote.targetY = target.y;
+      if (remote.slingSpace) {
+        const slingTarget = networkSpaceToPoint(remote.slingSpace, remote.targetDisplayId);
+        remote.slingX = slingTarget.x;
+        remote.slingY = slingTarget.y;
+        remote.targetSlingX = slingTarget.x;
+        remote.targetSlingY = slingTarget.y;
+      }
     }
   });
 

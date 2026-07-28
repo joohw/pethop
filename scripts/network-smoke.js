@@ -24,6 +24,14 @@ function snapshot(sequence, x) {
       v: 0.5,
       velocityU: 0,
       velocityV: 0
+    },
+    slingSpace: {
+      displayIndex: 0,
+      displayRole: 'primary',
+      u: 0.1,
+      v: 0.9,
+      velocityU: 0,
+      velocityV: 0
     }
   };
 }
@@ -64,7 +72,9 @@ async function main() {
       });
     });
     alpha.updateLocalPet(snapshot(1, 0.3));
-    assert.equal((await alphaSeenByBeta).ownerId, alpha.identity.userId);
+    const receivedAlpha = await alphaSeenByBeta;
+    assert.equal(receivedAlpha.ownerId, alpha.identity.userId);
+    assert.equal(receivedAlpha.slingSpace.u, 0.1);
 
     const interactionSeenByBeta = waitFor((done) => {
       beta.on('pet-interaction', (event) => {

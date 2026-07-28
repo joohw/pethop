@@ -20,6 +20,7 @@ const socket = new WebSocket(targetUrl, {
 
 let sequence = 0;
 let timer = null;
+let reaction = null;
 const startedAt = Date.now();
 
 function send(message) {
@@ -32,6 +33,12 @@ function sendSnapshot() {
   const elapsed = (Date.now() - startedAt) / 1000;
   const phase = (Math.sin(elapsed * 0.55) + 1) / 2;
   const movingRight = Math.cos(elapsed * 0.55) >= 0;
+  if (reaction && Date.now() >= reaction.until) reaction = null;
+  const state = reaction?.action === 'heart'
+    ? 'heart'
+    : reaction?.action === 'punch'
+      ? reaction.state
+      : movingRight ? 'walk-right' : 'walk-left';
   send({
     type: 'pet.snapshot',
     pet: {
@@ -39,7 +46,7 @@ function sendSnapshot() {
       ownerId: userId,
       seq: ++sequence,
       sentAt: Date.now(),
-      state: movingRight ? 'walk-right' : 'walk-left',
+      state,
       stateAgeMs: Math.round((elapsed % 2) * 1000),
       direction: movingRight ? 1 : -1,
       rotation: 0,
@@ -49,6 +56,14 @@ function sendSnapshot() {
         u: 0.58 + phase * 0.3,
         v: 0.62,
         velocityU: Math.cos(elapsed * 0.55) * 0.0825,
+        velocityV: 0
+      },
+      slingSpace: {
+        displayIndex: 0,
+        displayRole: 'primary',
+        u: 0.68,
+        v: 0.87,
+        velocityU: 0,
         velocityV: 0
       },
       topology: {
@@ -84,6 +99,13 @@ socket.on('message', (raw) => {
   try {
     const message = JSON.parse(raw.toString('utf8'));
     if (message.type === 'pet.interaction' && message.event?.targetPetId === petId) {
+      reaction = message.event.action === 'heart'
+        ? { action: 'heart', until: Date.now() + 1200 }
+        : {
+            action: 'punch',
+            state: Math.random() < 0.5 ? 'punched-left' : 'punched-right',
+            until: Date.now() + 650
+          };
       process.stdout.write(`MOCK_INTERACTION ${message.event.action}\n`);
     }
   } catch {
