@@ -1,18 +1,19 @@
 {
   "name": "angry-owl-desktop-pet",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "A cross-platform desktop pet with slingshot physics for Windows and macOS.",
   "main": "src/main.js",
   "author": "Codex",
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
-    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer.js && node --check src/network-manager.js && node --check src/network-preload.js && node --check src/network-panel.js && node --check scripts/mock-client.js",
+    "check": "node --check src/main.js && node --check src/desktop-update.js && node --check src/preload.js && node --check src/renderer.js && node --check src/network-manager.js && node --check src/network-preload.js && node --check src/network-panel.js && node --check scripts/mock-client.js",
+    "test": "node --test test/*.test.js",
     "mock-client": "node scripts/mock-client.js",
     "test:network": "node scripts/network-smoke.js",
     "dist": "npm run dist:win",
-    "dist:win": "electron-builder --win portable --x64 --publish never",
-    "dist:mac": "electron-builder --mac dmg zip --publish never"
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "electron-builder --mac dmg zip --universal --publish never"
   },
   "devDependencies": {
     "electron": "^43.2.0",
@@ -35,13 +36,13 @@
       "icon": "assets/pet-hd.png",
       "target": [
         {
-          "target": "portable",
+          "target": "nsis",
           "arch": [
             "x64"
           ]
         }
       ],
-      "artifactName": "AngryOwlPet-${version}-portable.${ext}"
+      "artifactName": "AngryOwlPet-${version}-setup.${ext}"
     },
     "mac": {
       "icon": "assets/pet-hd.png",

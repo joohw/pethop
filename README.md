@@ -64,11 +64,15 @@ npm install
 npm start
 npm run test:network
 
-# Windows x64 便携版
+# Windows x64 NSIS 安装包
 npm run dist:win
 
-# macOS：生成 DMG 和 ZIP（按当前机器架构打包）
+# macOS：生成 Universal DMG 和 ZIP
 npm run dist:mac
 ```
+
+发布由 GitHub Actions 的 `Release desktop` workflow 完成：推送与 `package.json` 版本一致的 `vX.Y.Z` tag 后，Windows 和 macOS 安装包会上传至 R2。所有安装包都保存在不可变的 `/desktop/vX.Y.Z/` 路径，并附带 `.sha256`；仅在两端安装包都成功发布后才更新 `/desktop/latest.txt`。
+
+已安装的 Windows 和 macOS 桌宠会在启动后检查更新。用户确认后，应用下载版本化安装包并强制校验 SHA-256；Windows 使用静默 NSIS 升级，macOS 使用 DMG 内的应用包替换当前安装包。便携版不支持可靠的原地替换，因此 Windows 发布渠道改为安装包。
 
 macOS 打包产物位于 `dist/`。未使用 Apple Developer 证书签名和公证的本地构建，首次打开时可能被 Gatekeeper 拦截；可在 Finder 中按住 Control 点击应用后选择“打开”。

@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { PetNetworkManager } = require('./network-manager');
+const { checkDesktopUpdate, downloadAndLaunchDesktopUpdate } = require('./desktop-update');
 
 const isWindows = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
@@ -531,6 +532,45 @@ function createOverlay() {
   });
 }
 
+function maybeOfferDesktopUpdate() {
+  if (smokeTest || !app.isPackaged || process.mas) return;
+  setTimeout(async () => {
+    let update;
+    try {
+      update = await checkDesktopUpdate(app.getVersion());
+    } catch (error) {
+      console.error(`UPDATE_CHECK_FAILED ${error.message}`);
+      return;
+    }
+    if (!update.ok || update.upToDate) return;
+
+    const choice = await dialog.showMessageBox(overlay, {
+      type: 'info',
+      buttons: ['下载并安装', '稍后'],
+      defaultId: 0,
+      cancelId: 1,
+      title: '发现桌宠更新',
+      message: `发现 v${update.latestVersion}，当前版本为 v${update.currentVersion}。`,
+      detail: '安装包会先下载并校验 SHA-256；校验成功后，应用将退出并完成更新。',
+    });
+    if (choice.response !== 0) return;
+
+    try {
+      await downloadAndLaunchDesktopUpdate(update.latestTag);
+      isQuitting = true;
+      app.quit();
+    } catch (error) {
+      console.error(`UPDATE_INSTALL_FAILED ${error.message}`);
+      await dialog.showMessageBox(overlay, {
+        type: 'error',
+        title: '更新失败',
+        message: '无法安全安装更新。',
+        detail: error.message,
+      });
+    }
+  }, 5_000);
+}
+
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'pet.png')).resize({
     width: 20,
@@ -644,6 +684,7 @@ app.whenReady().then(async () => {
   createNetworkManager();
   createOverlay();
   if (!smokeTest) createTray();
+  maybeOfferDesktopUpdate();
   if (!smokeTest) {
     try {
       await networkManager.startServer(17654);
