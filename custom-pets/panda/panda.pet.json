@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "熊猫团子",
+  "pet": {
+    "image": "./panda-transparent.png"
+  },
+  "launcher": {
+    "type": "slingshot"
+  }
+}

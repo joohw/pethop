@@ -297,13 +297,13 @@
     point.y = display.y + relativePosition.v * display.height;
   }
 
-  function updatePetColliderFromSprite() {
-    if (!sprite.complete || sprite.naturalWidth <= 0 || sprite.naturalHeight <= 0) return;
+  function measureImageCollider(image) {
+    if (!image.complete || image.naturalWidth <= 0 || image.naturalHeight <= 0) return null;
     const outlineCanvas = document.createElement('canvas');
-    outlineCanvas.width = sprite.naturalWidth;
-    outlineCanvas.height = sprite.naturalHeight;
+    outlineCanvas.width = image.naturalWidth;
+    outlineCanvas.height = image.naturalHeight;
     const outlineContext = outlineCanvas.getContext('2d', { willReadFrequently: true });
-    outlineContext.drawImage(sprite, 0, 0);
+    outlineContext.drawImage(image, 0, 0);
     const pixels = outlineContext.getImageData(
       0,
       0,
@@ -323,20 +323,28 @@
         bottom = Math.max(bottom, y);
       }
     }
-    if (right < left || bottom < top) return;
+    if (right < left || bottom < top) return null;
 
     const scaleX = PET_SIZE / outlineCanvas.width;
     const scaleY = PET_SIZE / outlineCanvas.height;
-    petCollider.radiusX = Math.min(
-      PET_SIZE / 2,
-      (right - left + 1) * scaleX / 2 + PET_COLLIDER_PADDING
-    );
-    petCollider.radiusY = Math.min(
-      PET_SIZE / 2,
-      (bottom - top + 1) * scaleY / 2 + PET_COLLIDER_PADDING
-    );
-    petCollider.offsetX = ((left + right + 1) / 2 - outlineCanvas.width / 2) * scaleX;
-    petCollider.offsetY = ((top + bottom + 1) / 2 - outlineCanvas.height / 2) * scaleY;
+    return {
+      radiusX: Math.min(
+        PET_SIZE / 2,
+        (right - left + 1) * scaleX / 2 + PET_COLLIDER_PADDING
+      ),
+      radiusY: Math.min(
+        PET_SIZE / 2,
+        (bottom - top + 1) * scaleY / 2 + PET_COLLIDER_PADDING
+      ),
+      offsetX: ((left + right + 1) / 2 - outlineCanvas.width / 2) * scaleX,
+      offsetY: ((top + bottom + 1) / 2 - outlineCanvas.height / 2) * scaleY
+    };
+  }
+
+  function updatePetColliderFromSprite() {
+    const measured = measureImageCollider(sprite);
+    if (!measured) return;
+    Object.assign(petCollider, measured);
   }
 
   function currentPetCollisionShape(now = performance.now()) {
@@ -369,19 +377,61 @@
     pet.y += targetY - shape.y;
   }
 
-  function pointToNetworkSpace(x, y, vx, vy) {
-    const display = displayAtPoint(x, y);
+  function travelBounds(display, collider) {
+    const radiusX = Math.max(0, Number(collider?.radiusX) || PET_SIZE / 2);
+    const radiusY = Math.max(0, Number(collider?.radiusY) || PET_SIZE / 2);
+    const offsetX = Number(collider?.offsetX) || 0;
+    const offsetY = Number(collider?.offsetY) || 0;
+    const minX = display.x + radiusX - offsetX;
+    const minY = display.y + radiusY - offsetY;
     return {
-      displayIndex: display.index,
-      displayRole: display.role,
-      u: Math.max(0, Math.min(1, (x - display.x) / display.width)),
-      v: Math.max(0, Math.min(1, (y - display.y) / display.height)),
-      velocityU: vx / display.width,
-      velocityV: vy / display.height
+      minX,
+      minY,
+      width: Math.max(1, display.width - radiusX * 2),
+      height: Math.max(1, display.height - radiusY * 2)
     };
   }
 
-  function networkSpaceToPoint(space, targetDisplayId = null) {
+  function pointToNetworkSpace(x, y, vx, vy) {
+    const display = displayAtPoint(x, y);
+    const travel = travelBounds(display, petCollider);
+    return {
+      coordinateVersion: 2,
+      displayIndex: display.index,
+      displayRole: display.role,
+      displayWidth: display.width,
+      displayHeight: display.height,
+      petWidth: petCollider.radiusX * 2,
+      petHeight: petCollider.radiusY * 2,
+      u: Math.max(0, Math.min(1, (x - travel.minX) / travel.width)),
+      v: Math.max(0, Math.min(1, (y - travel.minY) / travel.height)),
+      velocityU: vx / travel.width,
+      velocityV: vy / travel.height
+    };
+  }
+
+  function mapNetworkSpaceToDisplay(space, display, collider) {
+    const u = Math.max(0, Math.min(1, Number(space.u) || 0));
+    const v = Math.max(0, Math.min(1, Number(space.v) || 0));
+    const travel = travelBounds(display, collider);
+    const usesTravelCoordinates = Number(space.coordinateVersion) >= 2;
+    const rawX = usesTravelCoordinates
+      ? travel.minX + u * travel.width
+      : display.x + u * display.width;
+    const rawY = usesTravelCoordinates
+      ? travel.minY + v * travel.height
+      : display.y + v * display.height;
+    return {
+      x: Math.max(travel.minX, Math.min(travel.minX + travel.width, rawX)),
+      y: Math.max(travel.minY, Math.min(travel.minY + travel.height, rawY)),
+      vx: (Number(space.velocityU) || 0) *
+        (usesTravelCoordinates ? travel.width : display.width),
+      vy: (Number(space.velocityV) || 0) *
+        (usesTravelCoordinates ? travel.height : display.height)
+    };
+  }
+
+  function networkSpaceToPoint(space, targetDisplayId = null, collider = petCollider) {
     const available = displays();
     let display = targetDisplayId === null
       ? null
@@ -400,43 +450,67 @@
         available.find((candidate) => candidate.role === 'primary') ||
         available[0];
     }
-    const u = Math.max(0, Math.min(1, Number(space.u) || 0));
-    const v = Math.max(0, Math.min(1, Number(space.v) || 0));
-    const usableWidth = Math.max(1, display.width - petCollider.radiusX * 2);
-    const usableHeight = Math.max(1, display.height - petCollider.radiusY * 2);
-    return {
-      x: display.x + petCollider.radiusX + u * usableWidth,
-      y: display.y + petCollider.radiusY + v * usableHeight,
-      vx: (Number(space.velocityU) || 0) * display.width,
-      vy: (Number(space.velocityV) || 0) * display.height
-    };
+    return mapNetworkSpaceToDisplay(space, display, collider);
   }
+
+  function runCoordinateMappingSelfTest() {
+    const sourceDisplay = { x: 0, y: 0, width: 1440, height: 900 };
+    const targetDisplay = { x: 0, y: 0, width: 1920, height: 1080 };
+    const collider = { radiusX: 38, radiusY: 42, offsetX: 3, offsetY: -2 };
+    const sourceTravel = travelBounds(sourceDisplay, collider);
+    const targetTravel = travelBounds(targetDisplay, collider);
+    const mapped = mapNetworkSpaceToDisplay({
+      coordinateVersion: 2,
+      u: 1,
+      v: 1,
+      velocityU: 0.25,
+      velocityV: -0.5
+    }, targetDisplay, collider);
+    return sourceTravel.width === sourceDisplay.width - collider.radiusX * 2 &&
+      sourceTravel.height === sourceDisplay.height - collider.radiusY * 2 &&
+      Math.abs(mapped.x - (targetTravel.minX + targetTravel.width)) < 0.001 &&
+      Math.abs(mapped.y - (targetTravel.minY + targetTravel.height)) < 0.001 &&
+      Math.abs(mapped.vx - targetTravel.width * 0.25) < 0.001 &&
+      Math.abs(mapped.vy + targetTravel.height * 0.5) < 0.001;
+  }
+
+  const coordinateMappingSelfTestPassed = runCoordinateMappingSelfTest();
+  window.__petDebug.coordinateMappingSelfTestPassed = coordinateMappingSelfTestPassed;
 
   function receiveRemotePet(snapshot) {
     if (!snapshot || typeof snapshot.petId !== 'string' || !snapshot.space) return;
     const existing = remotePets.get(snapshot.petId);
     if (existing && Number(snapshot.seq) <= Number(existing.seq)) return;
-    const target = networkSpaceToPoint(snapshot.space, snapshot.targetDisplayId);
     const remote = existing || {
       petId: snapshot.petId,
       ownerId: snapshot.ownerId,
       displayName: snapshot.displayName || '远程宠物',
-      x: target.x,
-      y: target.y,
-      targetX: target.x,
-      targetY: target.y,
-      vx: target.vx,
-      vy: target.vy,
+      x: 0,
+      y: 0,
+      targetX: 0,
+      targetY: 0,
+      vx: 0,
+      vy: 0,
       state: snapshot.state,
       direction: snapshot.direction || 1,
       seq: -1,
       image: sprite,
+      collider: { ...petCollider },
       assetHash: null,
       space: snapshot.space,
       targetDisplayId: snapshot.targetDisplayId,
       hit: 0,
       lastSeen: performance.now()
     };
+    const target = networkSpaceToPoint(
+      snapshot.space,
+      snapshot.targetDisplayId,
+      remote.collider
+    );
+    if (!existing) {
+      remote.x = target.x;
+      remote.y = target.y;
+    }
     remote.targetX = target.x;
     remote.targetY = target.y;
     remote.vx = target.vx;
@@ -451,9 +525,30 @@
 
     if (snapshot.asset?.dataUrl && snapshot.asset.hash !== remote.assetHash) {
       const remoteImage = new Image();
-      remoteImage.src = snapshot.asset.dataUrl;
+      const assetHash = snapshot.asset.hash;
+      remoteImage.addEventListener('load', () => {
+        if (remote.assetHash !== assetHash) return;
+        remote.collider = measureImageCollider(remoteImage) || {
+          radiusX: PET_SIZE / 2,
+          radiusY: PET_SIZE / 2,
+          offsetX: 0,
+          offsetY: 0
+        };
+        const corrected = networkSpaceToPoint(
+          remote.space,
+          remote.targetDisplayId,
+          remote.collider
+        );
+        remote.x = corrected.x;
+        remote.y = corrected.y;
+        remote.targetX = corrected.x;
+        remote.targetY = corrected.y;
+        remote.vx = corrected.vx;
+        remote.vy = corrected.vy;
+      });
       remote.image = remoteImage;
-      remote.assetHash = snapshot.asset.hash;
+      remote.assetHash = assetHash;
+      remoteImage.src = snapshot.asset.dataUrl;
     }
     remotePets.set(snapshot.petId, remote);
   }
@@ -467,8 +562,9 @@
     let best = null;
     let bestDistance = Infinity;
     for (const remote of remotePets.values()) {
-      const dx = (x - remote.x) / (petCollider.radiusX + 13);
-      const dy = (y - remote.y) / (petCollider.radiusY + 13);
+      const collider = remote.collider || petCollider;
+      const dx = (x - remote.x - collider.offsetX) / (collider.radiusX + 13);
+      const dy = (y - remote.y - collider.offsetY) / (collider.radiusY + 13);
       const distance = Math.hypot(dx, dy);
       if (distance <= 1 && distance < bestDistance) {
         best = remote;
@@ -1307,7 +1403,11 @@
     if (wasMounted) resetPet(false);
     for (const remote of remotePets.values()) {
       if (!remote.space) continue;
-      const target = networkSpaceToPoint(remote.space, remote.targetDisplayId);
+      const target = networkSpaceToPoint(
+        remote.space,
+        remote.targetDisplayId,
+        remote.collider
+      );
       remote.x = target.x;
       remote.y = target.y;
       remote.targetX = target.x;

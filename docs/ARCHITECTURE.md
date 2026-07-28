@@ -75,7 +75,12 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 
 ```json
 {
+  "coordinateVersion": 2,
   "displayRole": "primary",
+  "displayWidth": 1920,
+  "displayHeight": 1080,
+  "petWidth": 78,
+  "petHeight": 84,
   "u": 0.32,
   "v": 0.78,
   "velocityU": 0.18,
@@ -86,11 +91,12 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 映射原则：
 
 1. 远程宠物首次出现时，以接收方鼠标所在显示器作为它的本地活动屏幕。
-2. 对方无论有几块屏幕，都只把当前宠物的 `u/v` 投影到这块活动屏幕。
-3. 宠物中心被约束在活动屏幕边界内，不允许远程宠物跨越本地显示器。
-4. 活动屏幕被移除时自动改选当前可用屏幕，并保持 `u/v`。
-5. 碰撞只在接收方本地重新计算；不要同步窗口标题、窗口坐标或桌面内容。
-6. Windows 缩放差异通过 `scaleFactor` 和归一化坐标消除。
+2. `coordinateVersion: 2` 的 `u/v` 表示宠物在“屏幕尺寸减去角色可见宽高”后的实际可移动矩形内的位置；横向计算包含角色宽度，纵向计算包含角色高度，因此 `0/1` 在不同宽高比屏幕上仍对应视觉边缘。
+3. 对方无论有几块屏幕，都只把当前宠物的 `u/v` 投影到这块活动屏幕，并使用远端角色自身的透明像素轮廓计算边距。
+4. 宠物可见轮廓被约束在活动屏幕边界内，不允许远程宠物跨越本地显示器；旧版未携带 `coordinateVersion` 的中心点坐标会按旧规则映射后再收紧到可见范围。
+5. 活动屏幕被移除时自动改选当前可用屏幕，并保持 `u/v`。
+6. 碰撞只在接收方本地重新计算；不要同步窗口标题、窗口坐标或桌面内容。
+7. Electron 提供的显示器和窗口坐标均为 DIP；Windows 缩放和 macOS Retina 像素密度不应再手动乘除 `scaleFactor`。
 
 ## 状态同步协议
 
@@ -132,11 +138,18 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
   "sentAt": 1785200000000,
   "state": "fly-fall-right",
   "stateAgeMs": 230,
-  "displayRole": "primary",
-  "u": 0.32,
-  "v": 0.78,
-  "velocityU": 0.18,
-  "velocityV": 0.41,
+  "space": {
+    "coordinateVersion": 2,
+    "displayRole": "primary",
+    "displayWidth": 1920,
+    "displayHeight": 1080,
+    "petWidth": 78,
+    "petHeight": 84,
+    "u": 0.32,
+    "v": 0.78,
+    "velocityU": 0.18,
+    "velocityV": 0.41
+  },
   "direction": 1,
   "animationSeed": 71642,
   "asset": {

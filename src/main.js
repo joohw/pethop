@@ -501,6 +501,7 @@ function createOverlay() {
               state.debug.frames < 1 || !state.debug.spriteLoaded ||
               !state.debug.stateMachine || !state.debug.state ||
               !state.debug.selfTestPassed || state.debug.stateCount < 19 ||
+              !state.debug.coordinateMappingSelfTestPassed ||
               state.debug.launchObjectVisible || !state.debug.stateActionLaunch ||
               !state.debug.petCollisionEngine ||
               !state.debug.collisionEngineSelfTestPassed ||
