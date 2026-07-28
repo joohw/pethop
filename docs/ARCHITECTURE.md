@@ -9,7 +9,7 @@
 - 宠物所有者是权威端：只在自己的电脑上执行完整状态机、拖拽和弹射模拟。
 - 接收方缓存图片和最后状态，按 100 ms 快照插值渲染远程宠物。
 - 互动采用离散事件，目前仅允许 `punch` 和 `heart`。
-- 发射器属于宠物包的一部分，支持内置弹弓、自定义图片或无发射器。它使用独立的 `slingSpace` 相对坐标随快照同步；远程发射器只渲染，不接受本地拖拽。字段名为兼容协议版本 1 仍保留 `slingSpace`。
+- 发射器只属于宠物所有者的本地交互界面，不通过网络同步，也不在远端渲染。`sling-ready`、`sling-moving` 和 `aim-*` 状态表示宠物正处于可弹射流程；快照不包含 `slingSpace`。
 - `punched-left`、`punched-right`、`heart` 是正式同步状态，不是接收方自行显示的临时提示。
 - 本机宠物将远程宠物副本作为圆形刚体，使用相对速度、弹性冲量、切向摩擦、穿透修正和接触去抖求解；远程宠物位置不会被本机直接改写。
 - 桌面应用窗口不参与物理，也不再启动窗口扫描进程；场景边界只来自选中的物理显示器。
@@ -95,12 +95,12 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 
 ### 宠物包与握手
 
-协议版本 1 在 `hello.asset` 中传递角色素材，并通过可选的 `profile` 描述发射器。没有 `profile` 的旧客户端按内置弹弓处理：
+协议版本 2 在 `hello.asset` 中传递角色素材，并通过可选的 `profile` 描述角色名称。发射器是发送方本地交互实现，不属于网络角色素材：
 
 ```json
 {
   "type": "hello",
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "userId": "user_xxx",
   "petId": "pet_xxx",
   "displayName": "示例用户",
@@ -110,32 +110,20 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
     "dataUrl": "data:image/png;base64,...",
     "profile": {
       "version": 1,
-      "name": "示例宠物",
-      "launcher": {
-        "type": "custom",
-        "width": 110,
-        "height": 140,
-        "anchorX": 0,
-        "anchorY": -0.52,
-        "asset": {
-          "hash": "...",
-          "mimeType": "image/png",
-          "dataUrl": "data:image/png;base64,..."
-        }
-      }
+      "name": "示例宠物"
     }
   }
 }
 ```
 
-`launcher.type` 为 `slingshot`、`custom` 或 `none`。素材只在握手、首次快照或宠物包变更时发送，高频快照不重复携带图片。
+角色素材只在握手、首次快照或宠物包变更时发送，高频快照不重复携带图片。接收端只渲染远程宠物；是否显示弹弓或自定义发射器完全由宠物所有者本机决定。
 
 客户端拥有当前宠物的模拟权，每 50–100 ms 发送一次快照，接收端插值显示：
 
 ```json
 {
   "type": "pet.snapshot",
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "roomId": "room_xxx",
   "petId": "pet_xxx",
   "ownerId": "user_xxx",
@@ -161,6 +149,8 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 协议规则：
 
 - `seq` 防止乱序消息覆盖新状态。
+- `state` 是弹射流程的唯一协议信号；`sling-ready` 表示可以开始蓄力，`aim-*` 表示正在瞄准，进入飞行状态后完成发射。
+- 快照不传递弹弓坐标、图片或其他发射器配置。
 - `sentAt` 用于延迟估算，不直接相信客户端时间决定胜负。
 - 普通桌宠以客户端所有权为准；抢夺或传送时由服务端发放短期 `leaseToken`。
 - 接收端保留 100–150 ms 插值缓冲，短暂断网时使用最后速度外推，随后平滑停下。

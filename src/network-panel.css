@@ -3,6 +3,7 @@
   font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
   background: #17110c;
   color: #fff6e7;
+  --window-top: #1c140d;
 }
 
 * {
@@ -15,12 +16,49 @@ body {
   background:
     radial-gradient(circle at 80% 5%, rgba(255, 153, 51, 0.17), transparent 35%),
     linear-gradient(145deg, #1c140d, #100c09);
+  background-attachment: fixed;
+}
+
+.window-titlebar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 10;
+  height: 52px;
+  padding: 8px 0 0 12px;
+  -webkit-app-region: drag;
+  background: linear-gradient(
+    to bottom,
+    rgba(28, 20, 13, 0.96) 0,
+    rgba(28, 20, 13, 0.78) 68%,
+    rgba(28, 20, 13, 0) 100%
+  );
+  pointer-events: none;
+}
+
+.window-icon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid rgba(255, 190, 100, 0.22);
+  border-radius: 10px;
+  background:
+    radial-gradient(circle at 50% 35%, rgba(255, 193, 105, 0.26), transparent 60%),
+    rgba(73, 48, 27, 0.72);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}
+
+.window-icon img {
+  width: 25px;
+  height: 25px;
+  object-fit: contain;
 }
 
 main {
   width: min(100%, 620px);
   margin: 0 auto;
-  padding: 26px;
+  padding: 58px 26px 26px;
 }
 
 header,
@@ -158,12 +196,34 @@ button.secondary {
   margin-top: 12px;
 }
 
+.history-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 18px;
+  color: #ffe2ba;
+  font-size: 12px;
+}
+
+.history-heading span,
+.history-details span {
+  color: #9e8a72;
+  font-size: 10px;
+}
+
 .address,
 .connection {
   padding: 9px 10px;
   border-radius: 10px;
   background: rgba(15, 10, 7, 0.55);
   font-size: 12px;
+}
+
+.history-details {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 3px;
 }
 
 .address code,

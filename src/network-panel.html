@@ -3,10 +3,15 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>桌宠网络</title>
+    <title></title>
     <link rel="stylesheet" href="network-panel.css">
   </head>
   <body>
+    <div class="window-titlebar" aria-hidden="true">
+      <span class="window-icon">
+        <img src="../assets/pet.png" alt="">
+      </span>
+    </div>
     <main>
       <header>
         <div>
@@ -47,6 +52,11 @@
         </form>
         <p id="connect-error" class="error"></p>
         <div id="connections" class="connection-list"></div>
+        <div class="history-heading">
+          <strong>历史服务器</strong>
+          <span>成功连接后自动保存</span>
+        </div>
+        <div id="connection-history" class="connection-list"></div>
       </section>
 
       <section class="stats">

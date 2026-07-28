@@ -58,14 +58,6 @@ function sendSnapshot() {
         velocityU: Math.cos(elapsed * 0.55) * 0.0825,
         velocityV: 0
       },
-      slingSpace: {
-        displayIndex: 0,
-        displayRole: 'primary',
-        u: 0.68,
-        v: 0.87,
-        velocityU: 0,
-        velocityV: 0
-      },
       topology: {
         virtualWidth: 1920,
         virtualHeight: 1080,
@@ -84,7 +76,7 @@ function sendSnapshot() {
 socket.on('open', () => {
   send({
     type: 'hello',
-    protocolVersion: 1,
+    protocolVersion: 2,
     userId,
     petId,
     displayName: '模拟访客',

@@ -3,7 +3,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { WebSocket, WebSocketServer } = require('ws');
 
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 const ALLOWED_INTERACTIONS = new Set(['punch', 'heart']);
 
 function isOpen(socket) {
@@ -165,8 +165,10 @@ class PetNetworkManager extends EventEmitter {
         asset: socket.meta.asset || previous?.asset || null
       };
       this.serverPets.set(pet.petId, accepted);
+      const isNewRemote = !this.remoteRoutes.has(pet.petId);
       this.remoteRoutes.set(pet.petId, { kind: 'inbound', socket });
       this.emit('remote-pet-snapshot', accepted);
+      if (isNewRemote) this.emitStatus();
       this.broadcastInbound({
         type: 'pet.snapshot',
         pet: previous ? this.withoutAsset(accepted) : accepted
@@ -235,12 +237,14 @@ class PetNetworkManager extends EventEmitter {
     if (!message) return;
     if (message.type === 'pet.snapshot' && this.validPet(message.pet)) {
       if (message.pet.ownerId === this.identity.userId) return;
+      const isNewRemote = !this.remoteRoutes.has(message.pet.petId);
       this.remoteRoutes.set(message.pet.petId, {
         kind: 'outbound',
         socket,
         url: socket.meta.url
       });
       this.emit('remote-pet-snapshot', message.pet);
+      if (isNewRemote) this.emitStatus();
     } else if (message.type === 'pet.remove' && typeof message.petId === 'string') {
       this.remoteRoutes.delete(message.petId);
       this.emit('remote-pet-removed', message.petId);
@@ -373,15 +377,9 @@ class PetNetworkManager extends EventEmitter {
   }
 
   validProfile(profile) {
-    if (!profile || typeof profile !== 'object') return false;
-    const launcher = profile.launcher || { type: 'slingshot' };
-    if (!['slingshot', 'custom', 'none'].includes(launcher.type)) return false;
-    if (launcher.type !== 'custom') return true;
-    return launcher.asset &&
-      typeof launcher.asset.hash === 'string' &&
-      typeof launcher.asset.dataUrl === 'string' &&
-      /^data:image\/(?:png|jpeg|webp);base64,/i.test(launcher.asset.dataUrl) &&
-      launcher.asset.dataUrl.length < 1200000;
+    return profile && typeof profile === 'object' &&
+      (profile.version === undefined || Number.isFinite(Number(profile.version))) &&
+      (profile.name === undefined || typeof profile.name === 'string');
   }
 
   validPet(pet) {

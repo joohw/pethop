@@ -9,6 +9,7 @@
   const connectInput = document.getElementById('connect-url');
   const connectError = document.getElementById('connect-error');
   const connectionList = document.getElementById('connections');
+  const connectionHistory = document.getElementById('connection-history');
   const inboundCount = document.getElementById('inbound-count');
   const remotePetCount = document.getElementById('remote-pet-count');
 
@@ -50,6 +51,34 @@
       }));
       connectionList.append(row);
     }
+
+    connectionHistory.replaceChildren();
+    for (const entry of status.connectionHistory || []) {
+      const row = document.createElement('div');
+      row.className = 'connection history';
+      const details = document.createElement('div');
+      details.className = 'history-details';
+      const label = document.createElement('code');
+      label.textContent = entry.url;
+      const time = document.createElement('span');
+      time.textContent = entry.lastConnectedAt
+        ? new Date(entry.lastConnectedAt).toLocaleString()
+        : '';
+      details.append(label, time);
+      row.append(
+        details,
+        button('连接', 'mini', () => connectTo(entry.url)),
+        button('删除', 'mini secondary', () => window.petNetworkPanel.removeHistory(entry.url))
+      );
+      connectionHistory.append(row);
+    }
+  }
+
+  async function connectTo(url) {
+    connectError.textContent = '';
+    const result = await window.petNetworkPanel.connect(url);
+    if (!result.ok) connectError.textContent = result.error;
+    return result;
   }
 
   document.getElementById('restart-server').addEventListener('click', async () => {
@@ -60,10 +89,8 @@
 
   connectForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    connectError.textContent = '';
-    const result = await window.petNetworkPanel.connect(connectInput.value);
-    if (!result.ok) connectError.textContent = result.error;
-    else connectInput.value = '';
+    const result = await connectTo(connectInput.value);
+    if (result.ok) connectInput.value = '';
   });
 
   window.petNetworkPanel.onStatus(render);
