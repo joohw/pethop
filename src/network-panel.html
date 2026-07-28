@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>桌宠网络</title>
+    <link rel="stylesheet" href="network-panel.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <p class="eyebrow">PET NETWORK</p>
+          <h1>桌宠网络</h1>
+        </div>
+        <span id="overall-state" class="pill">初始化</span>
+      </header>
+
+      <section>
+        <div class="section-title">
+          <div>
+            <h2>本机服务器</h2>
+            <p>应用启动时自动监听，别人可以连接下面的局域网地址。</p>
+          </div>
+        </div>
+        <div class="server-row">
+          <label>
+            端口
+            <input id="server-port" type="number" min="1024" max="65535" value="17654">
+          </label>
+          <button id="restart-server" class="secondary">重新监听</button>
+        </div>
+        <div id="server-addresses" class="address-list"></div>
+        <p id="server-error" class="error"></p>
+      </section>
+
+      <section>
+        <div class="section-title">
+          <div>
+            <h2>连接另一台电脑</h2>
+            <p>输入对方提供的地址，例如 <code>ws://192.168.1.8:17654</code>。</p>
+          </div>
+        </div>
+        <form id="connect-form">
+          <input id="connect-url" type="text" placeholder="ws://IP:17654" autocomplete="off">
+          <button type="submit">连接</button>
+        </form>
+        <p id="connect-error" class="error"></p>
+        <div id="connections" class="connection-list"></div>
+      </section>
+
+      <section class="stats">
+        <div>
+          <strong id="inbound-count">0</strong>
+          <span>连接到本机</span>
+        </div>
+        <div>
+          <strong id="remote-pet-count">0</strong>
+          <span>远程宠物</span>
+        </div>
+      </section>
+
+      <footer>
+        只能拖动自己的宠物。右键远程宠物可以锤一下或送爱心。
+      </footer>
+    </main>
+    <script src="network-panel.js"></script>
+  </body>
+</html>

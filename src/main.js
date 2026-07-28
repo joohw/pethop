@@ -1,7 +1,20 @@
-const { app, BrowserWindow, Menu, Tray, ipcMain, screen, nativeImage } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  ipcMain,
+  screen,
+  nativeImage,
+  clipboard
+} = require('electron');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const readline = require('node:readline');
+const { PetNetworkManager } = require('./network-manager');
 
 // Transparent, click-through canvases can disappear on some Windows GPU/driver
 // combinations. Software compositing is a little less efficient but is much
@@ -11,6 +24,8 @@ app.disableHardwareAcceleration();
 let overlay;
 let tray;
 let scanner;
+let networkPanel;
+let networkManager;
 let isQuitting = false;
 const smokeTest = process.argv.includes('--smoke-test');
 if (smokeTest) {
@@ -23,7 +38,8 @@ function virtualDesktopBounds() {
   const top = Math.min(...displays.map((d) => d.bounds.y));
   const right = Math.max(...displays.map((d) => d.bounds.x + d.bounds.width));
   const bottom = Math.max(...displays.map((d) => d.bounds.y + d.bounds.height));
-  const primary = screen.getPrimaryDisplay().bounds;
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const primary = primaryDisplay.bounds;
   return {
     x: left,
     y: top,
@@ -34,8 +50,109 @@ function virtualDesktopBounds() {
       y: primary.y - top,
       width: primary.width,
       height: primary.height
-    }
+    },
+    displays: displays.map((display, index) => ({
+      index,
+      role: display.id === primaryDisplay.id ? 'primary' : 'secondary',
+      x: display.bounds.x - left,
+      y: display.bounds.y - top,
+      width: display.bounds.width,
+      height: display.bounds.height,
+      scaleFactor: display.scaleFactor,
+      workArea: {
+        x: display.workArea.x - left,
+        y: display.workArea.y - top,
+        width: display.workArea.width,
+        height: display.workArea.height
+      }
+    }))
   };
+}
+
+function loadNetworkIdentity() {
+  const identityPath = path.join(app.getPath('userData'), 'network-identity.json');
+  try {
+    const saved = JSON.parse(fs.readFileSync(identityPath, 'utf8'));
+    if (typeof saved.userId === 'string' && typeof saved.petId === 'string') return saved;
+  } catch {
+    // Create a stable local identity below.
+  }
+  const userId = crypto.randomUUID();
+  const identity = {
+    userId,
+    petId: `pet-${userId}`,
+    displayName: os.hostname().slice(0, 40)
+  };
+  fs.mkdirSync(path.dirname(identityPath), { recursive: true });
+  fs.writeFileSync(identityPath, JSON.stringify(identity, null, 2), 'utf8');
+  return identity;
+}
+
+function loadPetAsset() {
+  const assetPath = path.join(__dirname, '..', 'assets', 'pet.png');
+  const data = fs.readFileSync(assetPath);
+  return {
+    hash: crypto.createHash('sha256').update(data).digest('hex'),
+    mimeType: 'image/png',
+    dataUrl: `data:image/png;base64,${data.toString('base64')}`
+  };
+}
+
+function sendNetworkStatus(status = networkManager?.status()) {
+  if (!status) return;
+  if (networkPanel && !networkPanel.isDestroyed()) {
+    networkPanel.webContents.send('network:status', status);
+  }
+}
+
+function createNetworkManager() {
+  networkManager = new PetNetworkManager({
+    identity: loadNetworkIdentity(),
+    asset: loadPetAsset()
+  });
+  networkManager.on('remote-pet-snapshot', (pet) => {
+    if (overlay && !overlay.isDestroyed()) overlay.webContents.send('network:remote-pet', pet);
+  });
+  networkManager.on('remote-pet-removed', (petId) => {
+    if (overlay && !overlay.isDestroyed()) overlay.webContents.send('network:remote-pet-removed', petId);
+  });
+  networkManager.on('pet-interaction', (event) => {
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.webContents.send('network:pet-interaction', {
+        ...event,
+        targetLocal: event.targetPetId === networkManager.identity.petId
+      });
+    }
+  });
+  networkManager.on('status', sendNetworkStatus);
+}
+
+function createNetworkPanel() {
+  if (networkPanel && !networkPanel.isDestroyed()) {
+    networkPanel.show();
+    networkPanel.focus();
+    return;
+  }
+  networkPanel = new BrowserWindow({
+    width: 620,
+    height: 650,
+    minWidth: 520,
+    minHeight: 560,
+    title: '桌宠网络',
+    backgroundColor: '#17110c',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'network-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+  networkPanel.loadFile(path.join(__dirname, 'network-panel.html'));
+  networkPanel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  networkPanel.webContents.on('will-navigate', (event) => event.preventDefault());
+  networkPanel.webContents.on('did-finish-load', () => sendNetworkStatus());
+  networkPanel.on('closed', () => { networkPanel = null; });
 }
 
 function sendDesktopBounds() {
@@ -217,6 +334,7 @@ function createTray() {
     },
     { label: '把小鸟送回弹弓', click: () => overlay.webContents.send('pet-command', 'reset') },
     { label: '随机发射一次', click: () => overlay.webContents.send('pet-command', 'launch') },
+    { label: '桌宠网络…', click: createNetworkPanel },
     { type: 'separator' },
     { label: '退出', click: () => { isQuitting = true; app.quit(); } }
   ]));
@@ -238,10 +356,68 @@ ipcMain.on('show-pet-menu', () => {
   menu.popup({ window: overlay });
 });
 
-app.whenReady().then(() => {
+ipcMain.on('show-remote-pet-menu', (_event, targetPetId) => {
+  if (typeof targetPetId !== 'string' || targetPetId.length > 100) return;
+  const interact = (action) => {
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.webContents.send('remote-interaction-command', { targetPetId, action });
+    }
+  };
+  Menu.buildFromTemplate([
+    { label: '🔨 锤一下', click: () => interact('punch') },
+    { label: '❤️ 送爱心', click: () => interact('heart') }
+  ]).popup({ window: overlay });
+});
+
+ipcMain.on('network:pet-snapshot', (_event, snapshot) => {
+  networkManager?.updateLocalPet(snapshot);
+});
+
+ipcMain.on('network:send-interaction', (_event, targetPetId, action) => {
+  networkManager?.sendInteraction(targetPetId, action);
+});
+
+ipcMain.handle('network:get-status', () => networkManager?.status() || null);
+ipcMain.handle('network:start-server', async (_event, port) => {
+  try {
+    await networkManager.startServer(Number(port));
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+ipcMain.handle('network:connect', (_event, url) => {
+  try {
+    return { ok: true, url: networkManager.connect(url) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+ipcMain.handle('network:disconnect', (_event, url) => {
+  try {
+    networkManager.disconnect(url);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+ipcMain.handle('network:copy', (_event, text) => {
+  if (typeof text === 'string' && text.length < 1000) clipboard.writeText(text);
+  return { ok: true };
+});
+
+app.whenReady().then(async () => {
+  createNetworkManager();
   createOverlay();
   if (!smokeTest) createTray();
   startWindowScanner();
+  if (!smokeTest) {
+    try {
+      await networkManager.startServer(17654);
+    } catch (error) {
+      console.error(`NETWORK_SERVER_FAILED ${error.message}`);
+    }
+  }
   screen.on('display-added', sendDesktopBounds);
   screen.on('display-removed', sendDesktopBounds);
   screen.on('display-metrics-changed', sendDesktopBounds);
@@ -254,6 +430,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   isQuitting = true;
   stopWindowScanner();
+  networkManager?.shutdown().catch(() => {});
 });
 
 app.on('activate', () => {
