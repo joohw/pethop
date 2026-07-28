@@ -94,6 +94,7 @@
     y: 0,
     width: window.innerWidth,
     height: window.innerHeight,
+    selectedDisplayId: null,
     primary: { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight },
     displays: [{
       index: 0,
@@ -106,7 +107,6 @@
     }]
   };
   let dpr = Math.max(1, window.devicePixelRatio || 1);
-  let windowRects = [];
   let lastTime = performance.now();
   let interactive = false;
   let pointerMode = null;
@@ -118,6 +118,7 @@
   let petHovered = false;
   let remoteHovered = null;
   let networkSequence = 0;
+  let receivedDesktopBounds = false;
   let lastNetworkPublish = 0;
 
   const remotePets = new Map();
@@ -271,6 +272,24 @@
       x >= display.x && x < display.x + display.width &&
       y >= display.y && y < display.y + display.height
     ) || displays()[0];
+  }
+
+  function selectedDisplay() {
+    return displays().find((display) =>
+      String(display.id) === String(desktop.selectedDisplayId)
+    ) || displays().find((display) => display.role === 'primary') || displays()[0];
+  }
+
+  function clampPetToSelectedDisplay() {
+    const display = selectedDisplay();
+    pet.x = Math.max(
+      display.x + PET_RADIUS,
+      Math.min(display.x + display.width - PET_RADIUS, pet.x)
+    );
+    pet.y = Math.max(
+      display.y + PET_RADIUS,
+      Math.min(display.y + display.height - PET_RADIUS, pet.y)
+    );
   }
 
   function pointToNetworkSpace(x, y, vx, vy) {
@@ -461,9 +480,10 @@
   }
 
   function defaultSlingPoint() {
+    const display = selectedDisplay();
     return {
-      x: desktop.primary.x + 94,
-      y: desktop.primary.y + desktop.primary.height - 70
+      x: display.x + 94,
+      y: display.y + display.height - 70
     };
   }
 
@@ -472,8 +492,9 @@
   }
 
   function clampSling() {
-    sling.x = Math.max(55, Math.min(desktop.width - 55, sling.x));
-    sling.y = Math.max(115, Math.min(desktop.height - 35, sling.y));
+    const display = selectedDisplay();
+    sling.x = Math.max(display.x + 55, Math.min(display.x + display.width - 55, sling.x));
+    sling.y = Math.max(display.y + 115, Math.min(display.y + display.height - 35, sling.y));
   }
 
   function loadSlingPosition() {
@@ -629,6 +650,7 @@
       }
       pet.x = x;
       pet.y = y;
+      clampPetToSelectedDisplay();
       const intendedX = anchor.x - pet.x;
       if (Math.abs(intendedX) < 18) {
         fsm.transition(State.AIM_UP, 'aim-vertical');
@@ -640,8 +662,9 @@
     }
 
     if (pointerMode === 'pet') {
-      pet.x = Math.max(PET_RADIUS, Math.min(desktop.width - PET_RADIUS, event.clientX - dragOffset.x));
-      pet.y = Math.max(PET_RADIUS, Math.min(desktop.height - PET_RADIUS, event.clientY - dragOffset.y));
+      pet.x = event.clientX - dragOffset.x;
+      pet.y = event.clientY - dragOffset.y;
+      clampPetToSelectedDisplay();
       fsm.setDragDirection(dxPointer, dyPointer);
     }
   }
@@ -712,81 +735,121 @@
   function collideDesktop() {
     const r = PET_RADIUS;
     const restitution = pet.skill?.id === 'bounce' ? 0.93 : 0.68;
-    if (pet.x - r < 0) {
-      pet.x = r;
+    const display = selectedDisplay();
+    const left = display.x;
+    const top = display.y;
+    const right = display.x + display.width;
+    const bottom = display.y + display.height;
+    if (pet.x - r < left) {
+      pet.x = left + r;
       bounce(1, 0, restitution);
-    } else if (pet.x + r > desktop.width) {
-      pet.x = desktop.width - r;
+    } else if (pet.x + r > right) {
+      pet.x = right - r;
       bounce(-1, 0, restitution);
     }
-    if (pet.y - r < 0) {
-      pet.y = r;
+    if (pet.y - r < top) {
+      pet.y = top + r;
       bounce(0, 1, restitution);
-    } else if (pet.y + r > desktop.height) {
-      pet.y = desktop.height - r;
+    } else if (pet.y + r > bottom) {
+      pet.y = bottom - r;
       bounce(0, -1, restitution);
       pet.vx *= 0.88;
     }
   }
 
-  function collideWindows() {
-    const r = PET_RADIUS;
-    const restitution = pet.skill?.id === 'bounce' ? 0.92 : 0.62;
-    for (const rect of windowRects) {
-      const left = rect.x - desktop.x;
-      const top = rect.y - desktop.y;
-      const right = left + rect.width;
-      const bottom = top + rect.height;
-      const xOverlap = pet.x + r > left && pet.x - r < right;
-      const yOverlap = pet.y + r > top && pet.y - r < bottom;
+  class PetCollisionEngine {
+    constructor(radius, onImpact = () => {}) {
+      this.radius = radius;
+      this.onImpact = onImpact;
+      this.activeContacts = new Set();
+      this.collisionCount = 0;
+    }
 
-      if (xOverlap && pet.prevY + r <= top && pet.y + r >= top && pet.vy > 0) {
-        pet.y = top - r;
-        bounce(0, -1, restitution);
-        pet.vx *= 0.93;
-      } else if (xOverlap && pet.prevY - r >= bottom && pet.y - r <= bottom && pet.vy < 0) {
-        pet.y = bottom + r;
-        bounce(0, 1, restitution);
-      } else if (yOverlap && pet.prevX + r <= left && pet.x + r >= left && pet.vx > 0) {
-        pet.x = left - r;
-        bounce(-1, 0, restitution);
-      } else if (yOverlap && pet.prevX - r >= right && pet.x - r <= right && pet.vx < 0) {
-        pet.x = right + r;
-        bounce(1, 0, restitution);
+    resolve(localPet, remotes, velocityOverride = null) {
+      const nextContacts = new Set();
+      const contacts = [];
+      const minimumDistance = this.radius * 2;
+
+      for (const remote of remotes.values()) {
+        let dx = localPet.x - remote.x;
+        let dy = localPet.y - remote.y;
+        let distance = Math.hypot(dx, dy);
+        if (distance >= minimumDistance) continue;
+
+        if (distance < 0.001) {
+          dx = localPet.direction < 0 ? -1 : 1;
+          dy = 0;
+          distance = 1;
+        }
+
+        const nx = dx / distance;
+        const ny = dy / distance;
+        const overlap = minimumDistance - distance;
+        const correction = Math.max(0, overlap - 0.4) * 0.92 + Math.min(overlap, 0.4);
+        localPet.x += nx * correction;
+        localPet.y += ny * correction;
+
+        const localVx = velocityOverride?.vx ?? localPet.vx;
+        const localVy = velocityOverride?.vy ?? localPet.vy;
+        const relativeVx = localVx - (remote.vx || 0);
+        const relativeVy = localVy - (remote.vy || 0);
+        const normalSpeed = relativeVx * nx + relativeVy * ny;
+        const impactSpeed = Math.max(0, -normalSpeed);
+
+        if (normalSpeed < 0) {
+          const restitution = impactSpeed > 500 ? 0.78 : impactSpeed > 120 ? 0.58 : 0.34;
+          const normalImpulse = -(1 + restitution) * normalSpeed / 2;
+          localPet.vx = localVx + normalImpulse * nx;
+          localPet.vy = localVy + normalImpulse * ny;
+
+          const tx = -ny;
+          const ty = nx;
+          const tangentSpeed = relativeVx * tx + relativeVy * ty;
+          const rawFrictionImpulse = -tangentSpeed / 2;
+          const frictionLimit = normalImpulse * 0.18;
+          const frictionImpulse = Math.max(
+            -frictionLimit,
+            Math.min(frictionLimit, rawFrictionImpulse)
+          );
+          localPet.vx += frictionImpulse * tx;
+          localPet.vy += frictionImpulse * ty;
+        }
+
+        const contactStarted = !this.activeContacts.has(remote.petId);
+        nextContacts.add(remote.petId);
+        remote.hit = Math.max(remote.hit, Math.min(1, impactSpeed / 420 + 0.28));
+        if (contactStarted) {
+          this.collisionCount += 1;
+          if (impactSpeed > 90) this.onImpact(impactSpeed);
+        }
+        contacts.push({ remote, nx, ny, impactSpeed, contactStarted });
       }
+
+      this.activeContacts = nextContacts;
+      return contacts;
     }
   }
 
-  function collideRemotePets() {
-    for (const remote of remotePets.values()) {
-      const dx = pet.x - remote.x;
-      const dy = pet.y - remote.y;
-      const minimumDistance = PET_RADIUS * 2;
-      const distanceSquared = dx * dx + dy * dy;
-      if (distanceSquared >= minimumDistance * minimumDistance) continue;
-
-      const distance = Math.sqrt(distanceSquared) || 0.001;
-      const nx = dx / distance;
-      const ny = dy / distance;
-      const overlap = minimumDistance - distance;
-      pet.x += nx * overlap;
-      pet.y += ny * overlap;
-
-      const velocityAlongNormal = pet.vx * nx + pet.vy * ny;
-      if (velocityAlongNormal < 0) {
-        pet.vx -= 1.72 * velocityAlongNormal * nx;
-        pet.vy -= 1.72 * velocityAlongNormal * ny;
-        noteImpact(Math.abs(velocityAlongNormal));
-      }
-    }
+  function runCollisionEngineSelfTest() {
+    const engine = new PetCollisionEngine(40);
+    const local = { x: 0, y: 0, vx: 160, vy: 0, direction: 1 };
+    const remote = new Map([['remote', {
+      petId: 'remote',
+      x: 70,
+      y: 0,
+      vx: -160,
+      vy: 0,
+      hit: 0
+    }]]);
+    const contacts = engine.resolve(local, remote);
+    return contacts.length === 1 &&
+      local.x < 0 &&
+      local.vx < 160 &&
+      engine.collisionCount === 1;
   }
 
-  function remotePetCollisionAt(x, y) {
-    for (const remote of remotePets.values()) {
-      if (Math.hypot(x - remote.x, y - remote.y) < PET_RADIUS * 2) return remote;
-    }
-    return null;
-  }
+  const collisionEngineSelfTestPassed = runCollisionEngineSelfTest();
+  const petCollisionEngine = new PetCollisionEngine(PET_RADIUS, noteImpact);
 
   function updateAirborne(dt) {
     pet.prevX = pet.x;
@@ -812,8 +875,6 @@
     pet.x += pet.vx * dt;
     pet.y += pet.vy * dt;
     collideDesktop();
-    collideWindows();
-    collideRemotePets();
 
     if (fsm.state === State.HEART) {
       if (fsm.age > 1.15) fsm.syncAirborne();
@@ -846,17 +907,13 @@
         fsm.transition(Math.random() < 0.5 ? State.WALK_LEFT : State.WALK_RIGHT, 'idle-wander');
       }
     } else if (fsm.state === State.WALK_LEFT || fsm.state === State.WALK_RIGHT) {
+      const display = selectedDisplay();
+      const left = display.x + PET_RADIUS;
+      const right = display.x + display.width - PET_RADIUS;
       pet.walkCountdown -= dt;
       pet.x += pet.direction * 36 * dt;
-      const remoteCollision = remotePetCollisionAt(pet.x, pet.y);
-      if (remoteCollision) {
-        pet.x = remoteCollision.x - pet.direction * (PET_RADIUS * 2 + 1);
-        fsm.transition(
-          pet.direction < 0 ? State.WALK_RIGHT : State.WALK_LEFT,
-          'pet-collision'
-        );
-      } else if (pet.x <= PET_RADIUS || pet.x >= desktop.width - PET_RADIUS) {
-        pet.x = Math.max(PET_RADIUS, Math.min(desktop.width - PET_RADIUS, pet.x));
+      if (pet.x <= left || pet.x >= right) {
+        pet.x = Math.max(left, Math.min(right, pet.x));
         fsm.transition(
           pet.direction < 0 ? State.WALK_RIGHT : State.WALK_LEFT,
           'walk-screen-edge'
@@ -887,6 +944,8 @@
       if (particle.age >= particle.life) interactionParticles.splice(index, 1);
     }
 
+    const walkingBeforeUpdate = fsm.state === State.WALK_LEFT || fsm.state === State.WALK_RIGHT;
+    const walkingDirection = pet.direction;
     fsm.tick(dt);
     pet.squish = Math.max(0, pet.squish - dt * 4.7);
     if (fsm.state === State.HEART) {
@@ -897,6 +956,23 @@
       fsm.state !== State.SLING_READY && fsm.state !== State.SLING_MOVING) {
       updateGrounded(dt);
     }
+
+    const contacts = petCollisionEngine.resolve(
+      pet,
+      remotePets,
+      walkingBeforeUpdate ? { vx: walkingDirection * 36, vy: 0 } : null
+    );
+    if (walkingBeforeUpdate && contacts.length > 0 &&
+        fsm.state !== State.IMPACT &&
+        fsm.state !== State.PUNCHED_LEFT &&
+        fsm.state !== State.PUNCHED_RIGHT) {
+      const strongestContact = contacts.reduce((best, contact) =>
+        contact.impactSpeed > best.impactSpeed ? contact : best
+      );
+      const moveAway = strongestContact.nx < 0 ? -1 : 1;
+      fsm.transition(moveAway < 0 ? State.WALK_LEFT : State.WALK_RIGHT, 'pet-collision');
+    }
+    collideDesktop();
   }
 
   function roundRect(x, y, width, height, radius) {
@@ -1230,18 +1306,25 @@
     window.__petDebug.transitionCount = fsm.transitionCount;
     window.__petDebug.sling = { x: sling.x, y: sling.y };
     window.__petDebug.remotePetCount = remotePets.size;
+    window.__petDebug.petCollisionEngine = true;
+    window.__petDebug.collisionEngineSelfTestPassed = collisionEngineSelfTestPassed;
+    window.__petDebug.petCollisionCount = petCollisionEngine.collisionCount;
     requestAnimationFrame(frame);
   }
 
   window.desktopPet.onDesktopBounds((value) => {
     const wasMounted = fsm.state === State.SLING_READY || fsm.state === State.SLING_MOVING;
+    const displayChanged = receivedDesktopBounds &&
+      String(desktop.selectedDisplayId) !== String(value.selectedDisplayId);
     desktop = value;
+    receivedDesktopBounds = true;
     resize();
     loadSlingPosition();
+    if (displayChanged) Object.assign(sling, defaultSlingPoint());
     clampSling();
-    if (wasMounted) resetPet(false);
-    pet.x = Math.max(PET_RADIUS, Math.min(desktop.width - PET_RADIUS, pet.x));
-    pet.y = Math.max(PET_RADIUS, Math.min(desktop.height - PET_RADIUS, pet.y));
+    if (displayChanged) saveSlingPosition();
+    if (wasMounted || displayChanged) resetPet(false);
+    clampPetToSelectedDisplay();
     for (const remote of remotePets.values()) {
       if (!remote.space) continue;
       const target = networkSpaceToPoint(remote.space, remote.targetDisplayId);
@@ -1257,10 +1340,6 @@
         remote.targetSlingY = slingTarget.y;
       }
     }
-  });
-
-  window.desktopPet.onWindowRects((value) => {
-    windowRects = value.filter((rect) => rect.width > 80 && rect.height > 40);
   });
 
   window.desktopPet.onCommand((command) => {

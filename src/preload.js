@@ -9,7 +9,6 @@ contextBridge.exposeInMainWorld('desktopPet', {
     ipcRenderer.send('network:send-interaction', targetPetId, action);
   },
   onDesktopBounds: (callback) => ipcRenderer.on('desktop-bounds', (_event, value) => callback(value)),
-  onWindowRects: (callback) => ipcRenderer.on('window-rects', (_event, value) => callback(value)),
   onCommand: (callback) => ipcRenderer.on('pet-command', (_event, value) => callback(value)),
   onRemotePet: (callback) => ipcRenderer.on('network:remote-pet', (_event, value) => callback(value)),
   onRemotePetRemoved: (callback) => {

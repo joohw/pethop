@@ -28,15 +28,6 @@
       "assets/**/*",
       "package.json"
     ],
-    "extraResources": [
-      {
-        "from": "runtime",
-        "to": "runtime",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ],
     "win": {
       "icon": "assets/pet-hd.png",
       "target": [

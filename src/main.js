@@ -12,8 +12,6 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
-const readline = require('node:readline');
 const { PetNetworkManager } = require('./network-manager');
 
 // Transparent, click-through canvases can disappear on some Windows GPU/driver
@@ -23,9 +21,9 @@ app.disableHardwareAcceleration();
 
 let overlay;
 let tray;
-let scanner;
 let networkPanel;
 let networkManager;
+let selectedDisplayId = null;
 const remoteDisplayAssignments = new Map();
 let isQuitting = false;
 const smokeTest = process.argv.includes('--smoke-test');
@@ -40,12 +38,16 @@ function virtualDesktopBounds() {
   const right = Math.max(...displays.map((d) => d.bounds.x + d.bounds.width));
   const bottom = Math.max(...displays.map((d) => d.bounds.y + d.bounds.height));
   const primaryDisplay = screen.getPrimaryDisplay();
+  const selectedDisplay = displays.find((display) => String(display.id) === String(selectedDisplayId)) ||
+    primaryDisplay;
+  selectedDisplayId = selectedDisplay.id;
   const primary = primaryDisplay.bounds;
   return {
     x: left,
     y: top,
     width: right - left,
     height: bottom - top,
+    selectedDisplayId: selectedDisplay.id,
     primary: {
       x: primary.x - left,
       y: primary.y - top,
@@ -69,6 +71,49 @@ function virtualDesktopBounds() {
       }
     }))
   };
+}
+
+function displayPreferencePath() {
+  return path.join(app.getPath('userData'), 'display-preference.json');
+}
+
+function loadDisplayPreference() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(displayPreferencePath(), 'utf8'));
+    if (saved?.displayId !== undefined && saved?.displayId !== null) {
+      selectedDisplayId = saved.displayId;
+    }
+  } catch {
+    // The primary display is selected when there is no valid saved preference.
+  }
+}
+
+function saveDisplayPreference() {
+  const preferencePath = displayPreferencePath();
+  fs.mkdirSync(path.dirname(preferencePath), { recursive: true });
+  fs.writeFileSync(preferencePath, JSON.stringify({ displayId: selectedDisplayId }, null, 2), 'utf8');
+}
+
+function selectDisplay(displayId) {
+  const display = screen.getAllDisplays().find((candidate) =>
+    String(candidate.id) === String(displayId)
+  );
+  if (!display) return;
+  selectedDisplayId = display.id;
+  saveDisplayPreference();
+  sendDesktopBounds();
+  refreshTrayMenu();
+}
+
+function displayMenuItems() {
+  const primaryId = screen.getPrimaryDisplay().id;
+  return screen.getAllDisplays().map((display, index) => ({
+    label: `显示器 ${index + 1}${display.id === primaryId ? '（主显示器）' : ''} · ` +
+      `${display.bounds.width}×${display.bounds.height}`,
+    type: 'radio',
+    checked: String(display.id) === String(selectedDisplayId),
+    click: () => selectDisplay(display.id)
+  }));
 }
 
 function loadNetworkIdentity() {
@@ -265,7 +310,9 @@ function createOverlay() {
               state.debug.frames < 1 || !state.debug.spriteLoaded ||
               !state.debug.stateMachine || !state.debug.state ||
               !state.debug.selfTestPassed || state.debug.stateCount < 19 ||
-              !state.debug.slingMovable || !state.slingMoved ||
+              !state.debug.slingMovable || !state.debug.petCollisionEngine ||
+              !state.debug.collisionEngineSelfTestPassed ||
+              !state.slingMoved ||
               state.skillPromptPresent) {
             throw new Error('Renderer did not initialize the desktop pet');
           }
@@ -288,47 +335,6 @@ function createOverlay() {
   });
 }
 
-function scannerPath() {
-  return app.isPackaged
-    ? path.join(process.resourcesPath, 'runtime', 'window-scanner.ps1')
-    : path.join(__dirname, '..', 'runtime', 'window-scanner.ps1');
-}
-
-function startWindowScanner() {
-  stopWindowScanner();
-  scanner = spawn('powershell.exe', [
-    '-NoLogo',
-    '-NoProfile',
-    '-NonInteractive',
-    '-ExecutionPolicy',
-    'Bypass',
-    '-File',
-    scannerPath(),
-    '-ExcludedProcessId',
-    String(process.pid)
-  ], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
-
-  const lines = readline.createInterface({ input: scanner.stdout });
-  lines.on('line', (line) => {
-    if (!overlay || overlay.isDestroyed() || !line.trim()) return;
-    try {
-      const windows = JSON.parse(line);
-      overlay.webContents.send('window-rects', Array.isArray(windows) ? windows : []);
-    } catch {
-      // Ignore a partial line; the next scan replaces it.
-    }
-  });
-  scanner.once('exit', () => {
-    scanner = null;
-    if (!isQuitting) setTimeout(startWindowScanner, 1500);
-  });
-}
-
-function stopWindowScanner() {
-  if (scanner && !scanner.killed) scanner.kill();
-  scanner = null;
-}
-
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'pet.png')).resize({
     width: 20,
@@ -337,6 +343,12 @@ function createTray() {
   });
   tray = new Tray(icon);
   tray.setToolTip('愤怒小橙鸟桌宠');
+  refreshTrayMenu();
+  tray.on('double-click', () => overlay.webContents.send('pet-command', 'reset'));
+}
+
+function refreshTrayMenu() {
+  if (!tray || tray.isDestroyed()) return;
   tray.setContextMenu(Menu.buildFromTemplate([
     {
       label: '显示桌宠',
@@ -347,11 +359,11 @@ function createTray() {
     },
     { label: '把小鸟送回弹弓', click: () => overlay.webContents.send('pet-command', 'reset') },
     { label: '随机发射一次', click: () => overlay.webContents.send('pet-command', 'launch') },
+    { label: '切换显示器', submenu: displayMenuItems() },
     { label: '桌宠网络…', click: createNetworkPanel },
     { type: 'separator' },
     { label: '退出', click: () => { isQuitting = true; app.quit(); } }
   ]));
-  tray.on('double-click', () => overlay.webContents.send('pet-command', 'reset'));
 }
 
 ipcMain.on('pointer-mode', (_event, interactive) => {
@@ -363,6 +375,7 @@ ipcMain.on('show-pet-menu', () => {
   const menu = Menu.buildFromTemplate([
     { label: '回到弹弓', click: () => overlay.webContents.send('pet-command', 'reset') },
     { label: '随机发射', click: () => overlay.webContents.send('pet-command', 'launch') },
+    { label: '切换显示器', submenu: displayMenuItems() },
     { type: 'separator' },
     { label: '退出桌宠', click: () => { isQuitting = true; app.quit(); } }
   ]);
@@ -420,10 +433,10 @@ ipcMain.handle('network:copy', (_event, text) => {
 });
 
 app.whenReady().then(async () => {
+  loadDisplayPreference();
   createNetworkManager();
   createOverlay();
   if (!smokeTest) createTray();
-  startWindowScanner();
   if (!smokeTest) {
     try {
       await networkManager.startServer(17654);
@@ -431,9 +444,13 @@ app.whenReady().then(async () => {
       console.error(`NETWORK_SERVER_FAILED ${error.message}`);
     }
   }
-  screen.on('display-added', sendDesktopBounds);
-  screen.on('display-removed', sendDesktopBounds);
-  screen.on('display-metrics-changed', sendDesktopBounds);
+  const handleDisplayChange = () => {
+    sendDesktopBounds();
+    refreshTrayMenu();
+  };
+  screen.on('display-added', handleDisplayChange);
+  screen.on('display-removed', handleDisplayChange);
+  screen.on('display-metrics-changed', handleDisplayChange);
 });
 
 app.on('window-all-closed', () => {
@@ -442,7 +459,6 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
-  stopWindowScanner();
   networkManager?.shutdown().catch(() => {});
 });
 
