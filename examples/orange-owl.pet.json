@@ -3,8 +3,5 @@
   "name": "愤怒小橙鸟",
   "pet": {
     "image": "../assets/pet.png"
-  },
-  "launcher": {
-    "type": "slingshot"
   }
 }

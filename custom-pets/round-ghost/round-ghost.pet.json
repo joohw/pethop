@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "圆灵团团",
+  "pet": {
+    "image": "./round-ghost.png"
+  },
+  "launcher": {
+    "type": "slingshot"
+  }
+}

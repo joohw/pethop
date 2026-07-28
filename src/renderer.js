@@ -6,19 +6,12 @@
   const hint = document.getElementById('hint');
   const sprite = new Image();
   sprite.src = '../assets/pet.png';
-  const launcherImage = new Image();
-  let petProfile = {
-    version: 1,
-    name: '愤怒小橙鸟',
-    launcher: { type: 'slingshot' }
-  };
 
   const PET_RADIUS = 40;
   const PET_SIZE = 88;
   const PET_COLLIDER_PADDING = 2;
   const MAX_PULL = 150;
   const GRAVITY = 920;
-  const SLING_STORAGE_KEY = 'angry-owl-sling-position-v2';
 
   const State = Object.freeze({
     SLING_READY: 'sling-ready',
@@ -47,7 +40,7 @@
 
   const stateLabels = Object.freeze({
     [State.SLING_READY]: '等待发射',
-    [State.SLING_MOVING]: '跟随弹弓',
+    [State.SLING_MOVING]: '准备弹射',
     [State.AIM_LEFT]: '瞄准左侧',
     [State.AIM_RIGHT]: '瞄准右侧',
     [State.AIM_UP]: '向上蓄力',
@@ -120,8 +113,6 @@
   let dragOffset = { x: 0, y: 0 };
   let previousPointer = { x: 0, y: 0 };
   let settleTime = 0;
-  let slingLoaded = false;
-  let slingHovered = false;
   let petHovered = false;
   let remoteHovered = null;
   let networkSequence = 0;
@@ -137,7 +128,7 @@
     offsetY: 0
   };
 
-  const sling = { x: 94, y: 500 };
+  const launchAnchorPoint = { x: 94, y: 423 };
   const pet = {
     x: 94,
     y: 423,
@@ -157,7 +148,7 @@
 
   class PetStateMachine {
     constructor() {
-      this.state = State.SLING_READY;
+      this.state = State.IDLE;
       this.previous = null;
       this.age = 0;
       this.reason = 'startup';
@@ -249,7 +240,7 @@
     results.push(Object.values(State).every((state) => Boolean(stateLabels[state])));
     pet.vx = 0;
     pet.vy = 0;
-    fsm.transition(State.SLING_READY, 'self-test-complete');
+    fsm.transition(State.IDLE, 'self-test-complete');
     return results.every(Boolean);
   }
 
@@ -260,10 +251,11 @@
     stateMachine: true,
     selfTestPassed: fsmSelfTestPassed,
     stateCount: Object.values(State).length,
-    slingMovable: true,
+    launchObjectVisible: false,
+    stateActionLaunch: true,
     state: fsm.state,
     transitionCount: 0,
-    sling: { x: sling.x, y: sling.y }
+    launchPoint: { x: launchAnchorPoint.x, y: launchAnchorPoint.y }
   };
 
   function displays() {
@@ -291,6 +283,18 @@
     return displays().find((display) =>
       String(display.id) === String(desktop.selectedDisplayId)
     ) || displays().find((display) => display.role === 'primary') || displays()[0];
+  }
+
+  function relativePositionInDisplay(point, display) {
+    return {
+      u: Math.max(0, Math.min(1, (point.x - display.x) / display.width)),
+      v: Math.max(0, Math.min(1, (point.y - display.y) / display.height))
+    };
+  }
+
+  function movePointToDisplay(point, relativePosition, display) {
+    point.x = display.x + relativePosition.u * display.width;
+    point.y = display.y + relativePosition.v * display.height;
   }
 
   function updatePetColliderFromSprite() {
@@ -456,11 +460,7 @@
 
   function applyPetProfile(profile) {
     if (!profile?.pet?.dataUrl) return;
-    petProfile = profile;
     sprite.src = profile.pet.dataUrl;
-    const customAsset = profile.launcher?.type === 'custom' && profile.launcher.asset;
-    if (customAsset?.dataUrl) launcherImage.src = customAsset.dataUrl;
-    resetPet(false);
   }
 
   function remotePetAt(x, y) {
@@ -549,43 +549,8 @@
     if (event.action === 'punch') target.hit = 1;
   }
 
-  function defaultSlingPoint() {
-    const display = selectedDisplay();
-    return {
-      x: display.x + 94,
-      y: display.y + display.height - 70
-    };
-  }
-
-  function slingAnchor() {
-    return { x: sling.x, y: sling.y - 66 };
-  }
-
-  function clampSling() {
-    const display = selectedDisplay();
-    sling.x = Math.max(display.x + 55, Math.min(display.x + display.width - 55, sling.x));
-    sling.y = Math.max(display.y + 115, Math.min(display.y + display.height - 35, sling.y));
-  }
-
-  function loadSlingPosition() {
-    if (slingLoaded) return;
-    slingLoaded = true;
-    try {
-      const stored = JSON.parse(localStorage.getItem(SLING_STORAGE_KEY));
-      if (Number.isFinite(stored?.x) && Number.isFinite(stored?.y)) {
-        sling.x = stored.x;
-        sling.y = stored.y;
-      } else {
-        Object.assign(sling, defaultSlingPoint());
-      }
-    } catch {
-      Object.assign(sling, defaultSlingPoint());
-    }
-    clampSling();
-  }
-
-  function saveSlingPosition() {
-    localStorage.setItem(SLING_STORAGE_KEY, JSON.stringify({ x: sling.x, y: sling.y }));
+  function launchAnchor() {
+    return { x: launchAnchorPoint.x, y: launchAnchorPoint.y };
   }
 
   function resize() {
@@ -598,7 +563,10 @@
   }
 
   function resetPet(showHelp = true) {
-    const anchor = slingAnchor();
+    clampPetToSelectedDisplay();
+    launchAnchorPoint.x = pet.x;
+    launchAnchorPoint.y = pet.y;
+    const anchor = launchAnchor();
     pet.x = anchor.x;
     pet.y = anchor.y;
     pet.prevX = pet.x;
@@ -630,13 +598,6 @@
     fsm.syncAirborne();
   }
 
-  function randomLaunch() {
-    resetPet(false);
-    const speed = 760 + Math.random() * 430;
-    const angle = -(0.35 + Math.random() * 0.65);
-    launch(Math.cos(angle) * speed, Math.sin(angle) * speed);
-  }
-
   function petHitTest(x, y) {
     const shape = currentPetCollisionShape();
     return Math.hypot(
@@ -645,26 +606,8 @@
     ) <= 1;
   }
 
-  function slingHandleHitTest(x, y) {
-    if (petProfile.launcher?.type === 'none') return false;
-    return x >= sling.x - 46 && x <= sling.x + 46 &&
-      y >= sling.y - 22 && y <= sling.y + 38;
-  }
-
-  function slingVisualHitTest(x, y) {
-    if (petProfile.launcher?.type === 'none') return false;
-    if (petProfile.launcher?.type === 'custom') {
-      const width = petProfile.launcher.width || 96;
-      const height = petProfile.launcher.height || 128;
-      return x >= sling.x - width / 2 && x <= sling.x + width / 2 &&
-        y >= sling.y - height && y <= sling.y + height * 0.2;
-    }
-    return x >= sling.x - 48 && x <= sling.x + 48 &&
-      y >= sling.y - 112 && y <= sling.y + 40;
-  }
-
   function hitTest(x, y) {
-    return petHitTest(x, y) || slingVisualHitTest(x, y) || Boolean(remotePetAt(x, y));
+    return petHitTest(x, y) || Boolean(remotePetAt(x, y));
   }
 
   function setInteractive(value) {
@@ -676,16 +619,6 @@
   function beginPointer(event) {
     previousPointer.x = event.clientX;
     previousPointer.y = event.clientY;
-
-    if (slingHandleHitTest(event.clientX, event.clientY)) {
-      pointerMode = 'sling';
-      dragOffset.x = event.clientX - sling.x;
-      dragOffset.y = event.clientY - sling.y;
-      if (fsm.state === State.SLING_READY) {
-        fsm.transition(State.SLING_MOVING, 'sling-drag-start');
-      }
-      return;
-    }
 
     if (!petHitTest(event.clientX, event.clientY)) return;
     dragOffset.x = event.clientX - pet.x;
@@ -707,20 +640,8 @@
     previousPointer.x = event.clientX;
     previousPointer.y = event.clientY;
 
-    if (pointerMode === 'sling') {
-      sling.x = event.clientX - dragOffset.x;
-      sling.y = event.clientY - dragOffset.y;
-      clampSling();
-      if (fsm.state === State.SLING_MOVING) {
-        const anchor = slingAnchor();
-        pet.x = anchor.x;
-        pet.y = anchor.y;
-      }
-      return;
-    }
-
     if (pointerMode === 'aim') {
-      const anchor = slingAnchor();
+      const anchor = launchAnchor();
       let x = event.clientX - dragOffset.x;
       let y = event.clientY - dragOffset.y;
       const dx = x - anchor.x;
@@ -752,17 +673,14 @@
   }
 
   function endPointer(event) {
-    if (pointerMode === 'sling') {
-      saveSlingPosition();
-      if (fsm.state === State.SLING_MOVING) fsm.transition(State.SLING_READY, 'sling-drag-end');
-    } else if (pointerMode === 'aim') {
-      const anchor = slingAnchor();
+    if (pointerMode === 'aim') {
+      const anchor = launchAnchor();
       const dx = anchor.x - pet.x;
       const dy = anchor.y - pet.y;
       if (Math.hypot(dx, dy) > 12) launch(dx * 7.2, dy * 7.2);
       else resetPet(false);
     } else if (pointerMode === 'pet') {
-      const anchor = slingAnchor();
+      const anchor = launchAnchor();
       if (Math.hypot(pet.x - anchor.x, pet.y - anchor.y) < 98) {
         resetPet(false);
       } else {
@@ -775,10 +693,9 @@
 
   window.addEventListener('mousemove', (event) => {
     petHovered = petHitTest(event.clientX, event.clientY);
-    slingHovered = slingVisualHitTest(event.clientX, event.clientY);
     remoteHovered = remotePetAt(event.clientX, event.clientY)?.petId || null;
     if (pointerMode) updatePointer(event);
-    else setInteractive(petHovered || slingHovered || Boolean(remoteHovered));
+    else setInteractive(petHovered || Boolean(remoteHovered));
   });
 
   window.addEventListener('mousedown', (event) => {
@@ -1090,137 +1007,80 @@
     collideDesktop();
   }
 
-  function roundRect(x, y, width, height, radius) {
-    ctx.beginPath();
-    ctx.roundRect(x, y, width, height, radius);
-  }
-
-  function positionHintAboveSling() {
+  function positionHintAboveLaunchPoint() {
     const hintWidth = Math.max(120, hint.offsetWidth);
     const hintHeight = Math.max(32, hint.offsetHeight);
     const halfWidth = Math.min(hintWidth / 2, desktop.width / 2 - 12);
-    const x = Math.max(halfWidth + 12, Math.min(desktop.width - halfWidth - 12, sling.x));
-    const y = Math.max(10, sling.y - 120 - hintHeight);
+    const x = Math.max(
+      halfWidth + 12,
+      Math.min(desktop.width - halfWidth - 12, launchAnchorPoint.x)
+    );
+    const y = Math.max(10, launchAnchorPoint.y - 120 - hintHeight);
     hint.style.left = `${x}px`;
     hint.style.top = `${y}px`;
   }
 
-  function drawSling() {
-    const anchor = slingAnchor();
-    positionHintAboveSling();
-    if (petProfile.launcher?.type === 'none') {
-      if (fsm.state === State.SLING_READY) {
-        pet.x = anchor.x;
-        pet.y = anchor.y;
-      }
-      return;
-    }
-    if (petProfile.launcher?.type === 'custom') {
-      const config = petProfile.launcher;
-      const width = config.width || 96;
-      const height = config.height || 128;
-      if (launcherImage.complete && launcherImage.naturalWidth > 0) {
-        ctx.save();
-        ctx.globalAlpha = slingHovered || pointerMode === 'sling' ? 1 : 0.9;
-        ctx.imageSmoothingEnabled = true;
-        ctx.drawImage(launcherImage, sling.x - width / 2, sling.y - height, width, height);
-        ctx.restore();
-      }
-      if (pointerMode === 'aim') {
-        const configuredAnchorX = Number(config.anchorX);
-        const configuredAnchorY = Number(config.anchorY);
-        const attachX = sling.x + width * (Number.isFinite(configuredAnchorX) ? configuredAnchorX : 0);
-        const attachY = sling.y + height *
-          (Number.isFinite(configuredAnchorY) ? configuredAnchorY : -0.52);
-        ctx.save();
-        ctx.strokeStyle = 'rgba(79, 43, 28, 0.85)';
-        ctx.lineWidth = 7;
-        ctx.beginPath();
-        ctx.moveTo(attachX, attachY);
-        ctx.lineTo(pet.x, pet.y);
-        ctx.stroke();
-        ctx.restore();
-      }
-      if (fsm.state === State.SLING_READY) {
-        pet.x = anchor.x;
-        pet.y = anchor.y;
-      }
-      return;
-    }
+  function isLaunchState(state) {
+    return state === State.SLING_READY ||
+      state === State.SLING_MOVING ||
+      aimingStates.has(state);
+  }
+
+  function drawStateSlingshot(anchor, petPosition, state, alpha = 0.82) {
+    const baseX = anchor.x;
+    const baseY = anchor.y + 66;
     ctx.save();
+    ctx.globalAlpha = alpha;
     ctx.lineCap = 'round';
 
-    if (pointerMode === 'aim') {
+    if (aimingStates.has(state)) {
       ctx.strokeStyle = '#4f2b1c';
       ctx.lineWidth = 8;
       ctx.beginPath();
-      ctx.moveTo(sling.x - 25, sling.y - 76);
-      ctx.lineTo(pet.x, pet.y + 4);
-      ctx.lineTo(sling.x + 25, sling.y - 76);
+      ctx.moveTo(baseX - 25, baseY - 76);
+      ctx.lineTo(petPosition.x, petPosition.y + 4);
+      ctx.lineTo(baseX + 25, baseY - 76);
       ctx.stroke();
     }
 
     ctx.strokeStyle = '#6b321c';
     ctx.lineWidth = 18;
     ctx.beginPath();
-    ctx.moveTo(sling.x, sling.y + 17);
-    ctx.lineTo(sling.x, sling.y - 47);
-    ctx.moveTo(sling.x, sling.y - 40);
-    ctx.lineTo(sling.x - 28, sling.y - 82);
-    ctx.moveTo(sling.x, sling.y - 40);
-    ctx.lineTo(sling.x + 28, sling.y - 82);
+    ctx.moveTo(baseX, baseY + 17);
+    ctx.lineTo(baseX, baseY - 47);
+    ctx.moveTo(baseX, baseY - 40);
+    ctx.lineTo(baseX - 28, baseY - 82);
+    ctx.moveTo(baseX, baseY - 40);
+    ctx.lineTo(baseX + 28, baseY - 82);
     ctx.stroke();
 
     ctx.strokeStyle = '#c56c32';
     ctx.lineWidth = 7;
     ctx.beginPath();
-    ctx.moveTo(sling.x - 4, sling.y + 18);
-    ctx.lineTo(sling.x - 4, sling.y - 42);
-    ctx.moveTo(sling.x - 5, sling.y - 43);
-    ctx.lineTo(sling.x - 29, sling.y - 82);
-    ctx.moveTo(sling.x + 4, sling.y - 43);
-    ctx.lineTo(sling.x + 29, sling.y - 82);
+    ctx.moveTo(baseX - 4, baseY + 18);
+    ctx.lineTo(baseX - 4, baseY - 42);
+    ctx.moveTo(baseX - 5, baseY - 43);
+    ctx.lineTo(baseX - 29, baseY - 82);
+    ctx.moveTo(baseX + 4, baseY - 43);
+    ctx.lineTo(baseX + 29, baseY - 82);
     ctx.stroke();
-
-    ctx.fillStyle = 'rgba(28, 13, 4, 0.28)';
-    ctx.beginPath();
-    ctx.ellipse(sling.x, sling.y + 28, 48, 10, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    const handleActive = slingHovered || pointerMode === 'sling';
-    ctx.globalAlpha = handleActive ? 1 : 0.72;
-    ctx.fillStyle = handleActive ? 'rgba(255, 183, 64, 0.96)' : 'rgba(63, 38, 18, 0.86)';
-    roundRect(sling.x - 30, sling.y - 12, 60, 34, 13);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 240, 196, 0.8)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = handleActive ? '#3b210f' : '#fff2cf';
-    ctx.font = 'bold 19px "Segoe UI Symbol", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('↔', sling.x, sling.y + 5);
-
-    if (handleActive && pointerMode !== 'aim') {
-      ctx.globalAlpha = 0.96;
-      ctx.fillStyle = 'rgba(38, 23, 10, 0.9)';
-      roundRect(sling.x - 42, sling.y + 33, 84, 24, 12);
-      ctx.fill();
-      ctx.fillStyle = '#fff3d1';
-      ctx.font = '12px "Microsoft YaHei UI", sans-serif';
-      ctx.fillText('拖动弹弓', sling.x, sling.y + 45);
-    }
     ctx.restore();
+  }
 
-    if (fsm.state === State.SLING_READY) {
-      pet.x = anchor.x;
-      pet.y = anchor.y;
+  function drawLaunchStates() {
+    for (const remote of remotePets.values()) {
+      if (isLaunchState(remote.state)) {
+        drawStateSlingshot(remote, remote, remote.state, 0.62);
+      }
+    }
+    if (isLaunchState(fsm.state)) {
+      drawStateSlingshot(launchAnchorPoint, pet, fsm.state, 0.88);
     }
   }
 
   function drawAimGuide() {
     if (pointerMode !== 'aim') return;
-    const anchor = slingAnchor();
+    const anchor = launchAnchor();
     const vx = (anchor.x - pet.x) * 7.2;
     const vy = (anchor.y - pet.y) * 7.2;
     ctx.save();
@@ -1399,9 +1259,15 @@
     const dt = Math.min(0.032, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
     update(dt);
+    if (fsm.state === State.SLING_READY) {
+      const anchor = launchAnchor();
+      pet.x = anchor.x;
+      pet.y = anchor.y;
+    }
     ctx.clearRect(0, 0, desktop.width, desktop.height);
+    positionHintAboveLaunchPoint();
     drawAimGuide();
-    drawSling();
+    drawLaunchStates();
     drawRemotePets(now);
     drawPet(now);
     drawInteractionParticles();
@@ -1411,7 +1277,9 @@
     window.__petDebug.spriteLoaded = sprite.complete && sprite.naturalWidth > 0;
     window.__petDebug.state = fsm.state;
     window.__petDebug.transitionCount = fsm.transitionCount;
-    window.__petDebug.sling = { x: sling.x, y: sling.y };
+    window.__petDebug.launchObjectVisible = isLaunchState(fsm.state);
+    window.__petDebug.launchPoint = { x: launchAnchorPoint.x, y: launchAnchorPoint.y };
+    window.__petDebug.pet = { x: pet.x, y: pet.y };
     window.__petDebug.remotePetCount = remotePets.size;
     window.__petDebug.petCollisionEngine = true;
     window.__petDebug.collisionEngineSelfTestPassed = collisionEngineSelfTestPassed;
@@ -1421,17 +1289,22 @@
 
   window.desktopPet.onDesktopBounds((value) => {
     const wasMounted = fsm.state === State.SLING_READY || fsm.state === State.SLING_MOVING;
-    const displayChanged = receivedDesktopBounds &&
-      String(desktop.selectedDisplayId) !== String(value.selectedDisplayId);
+    const hadDesktopBounds = receivedDesktopBounds;
+    const previousDisplay = hadDesktopBounds ? selectedDisplay() : null;
+    const petRelativePosition = previousDisplay
+      ? relativePositionInDisplay(pet, previousDisplay)
+      : null;
     desktop = value;
     receivedDesktopBounds = true;
     resize();
-    loadSlingPosition();
-    if (displayChanged) Object.assign(sling, defaultSlingPoint());
-    clampSling();
-    if (displayChanged) saveSlingPosition();
-    if (wasMounted || displayChanged) resetPet(false);
+    if (hadDesktopBounds) {
+      const nextDisplay = selectedDisplay();
+      movePointToDisplay(pet, petRelativePosition, nextDisplay);
+      pet.prevX = pet.x;
+      pet.prevY = pet.y;
+    }
     clampPetToSelectedDisplay();
+    if (wasMounted) resetPet(false);
     for (const remote of remotePets.values()) {
       if (!remote.space) continue;
       const target = networkSpaceToPoint(remote.space, remote.targetDisplayId);
@@ -1445,7 +1318,6 @@
   window.desktopPet.onPetProfile(applyPetProfile);
   window.desktopPet.onCommand((command) => {
     if (command === 'reset') resetPet(true);
-    if (command === 'launch') randomLaunch();
   });
 
   window.desktopPet.onRemotePet(receiveRemotePet);
@@ -1459,7 +1331,8 @@
 
   window.addEventListener('resize', resize);
   resize();
-  loadSlingPosition();
-  resetPet(true);
+  clampPetToSelectedDisplay();
+  pet.prevX = pet.x;
+  pet.prevY = pet.y;
   requestAnimationFrame(frame);
 })();

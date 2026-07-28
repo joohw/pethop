@@ -223,8 +223,7 @@ function defaultPetProfile() {
   return {
     version: 1,
     name: '愤怒小橙鸟',
-    pet: imageAsset(path.join(__dirname, '..', 'assets', 'pet.png')),
-    launcher: { type: 'slingshot' }
+    pet: imageAsset(path.join(__dirname, '..', 'assets', 'pet.png'))
   };
 }
 
@@ -233,27 +232,10 @@ function normalizePetProfile(manifest, manifestPath) {
   const baseDirectory = path.dirname(manifestPath);
   const petImage = String(manifest.pet?.image || manifest.image || '').trim();
   if (!petImage) throw new Error('宠物包缺少 pet.image');
-  const launcherType = String(manifest.launcher?.type || 'slingshot').toLowerCase();
-  if (!['slingshot', 'custom', 'none'].includes(launcherType)) {
-    throw new Error('launcher.type 仅支持 slingshot、custom 或 none');
-  }
-  const launcher = { type: launcherType };
-  if (launcherType === 'custom') {
-    const launcherImage = String(manifest.launcher?.image || '').trim();
-    if (!launcherImage) throw new Error('自定义发射器缺少 launcher.image');
-    launcher.asset = imageAsset(path.resolve(baseDirectory, launcherImage));
-    launcher.width = Math.max(24, Math.min(240, Number(manifest.launcher.width) || 96));
-    launcher.height = Math.max(24, Math.min(240, Number(manifest.launcher.height) || 128));
-    const anchorX = Number(manifest.launcher.anchorX);
-    const anchorY = Number(manifest.launcher.anchorY);
-    launcher.anchorX = Math.max(-1, Math.min(1, Number.isFinite(anchorX) ? anchorX : 0));
-    launcher.anchorY = Math.max(-1, Math.min(1, Number.isFinite(anchorY) ? anchorY : -0.52));
-  }
   return {
     version: 1,
     name: String(manifest.name || path.basename(manifestPath, path.extname(manifestPath))).slice(0, 60),
-    pet: imageAsset(path.resolve(baseDirectory, petImage)),
-    launcher
+    pet: imageAsset(path.resolve(baseDirectory, petImage))
   };
 }
 
@@ -279,8 +261,7 @@ function loadPetProfileFromPath(filePath) {
   return {
     version: 1,
     name: path.basename(filePath, path.extname(filePath)).slice(0, 60),
-    pet: imageAsset(filePath),
-    launcher: { type: 'slingshot' }
+    pet: imageAsset(filePath)
   };
 }
 
@@ -467,14 +448,21 @@ function createOverlay() {
     if (smokeTest) {
       setTimeout(async () => {
         try {
+          const initialState = await overlay.webContents.executeJavaScript(`({
+            state: window.__petDebug.state,
+            launchObjectVisible: window.__petDebug.launchObjectVisible
+          })`);
+          overlay.webContents.send('pet-command', 'reset');
           const state = await overlay.webContents.executeJavaScript(`(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 50));
             const canvas = document.getElementById('world');
-            const before = { ...window.__petDebug.sling };
+            const before = { ...window.__petDebug.pet };
+            const launchVisibleBefore = window.__petDebug.launchObjectVisible;
             const moveX = before.x < window.innerWidth / 2 ? 120 : -120;
             const moveY = before.y > 180 ? -75 : 75;
             window.dispatchEvent(new MouseEvent('mousedown', {
               clientX: before.x,
-              clientY: before.y + 5,
+              clientY: before.y,
               button: 0,
               bubbles: true
             }));
@@ -491,7 +479,6 @@ function createOverlay() {
               bubbles: true
             }));
             await new Promise((resolve) => setTimeout(resolve, 80));
-            const after = { ...window.__petDebug.sling };
             const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
             let painted = false;
             for (let i = 3; i < data.length; i += 4) {
@@ -500,7 +487,9 @@ function createOverlay() {
             return {
               canvas: Boolean(canvas),
               painted,
-              slingMoved: Math.hypot(after.x - before.x, after.y - before.y) > 50,
+              initialState: ${JSON.stringify(initialState)},
+              launchVisibleBefore,
+              stateActionTriggered: window.__petDebug.state !== 'sling-ready',
               skillPromptPresent: Boolean(document.getElementById('skill')) ||
                 document.body.innerText.includes('本次技能'),
               debug: window.__petDebug || null,
@@ -512,9 +501,13 @@ function createOverlay() {
               state.debug.frames < 1 || !state.debug.spriteLoaded ||
               !state.debug.stateMachine || !state.debug.state ||
               !state.debug.selfTestPassed || state.debug.stateCount < 19 ||
-              !state.debug.slingMovable || !state.debug.petCollisionEngine ||
+              state.debug.launchObjectVisible || !state.debug.stateActionLaunch ||
+              !state.debug.petCollisionEngine ||
               !state.debug.collisionEngineSelfTestPassed ||
-              !state.slingMoved ||
+              state.initialState.state !== 'idle' ||
+              state.initialState.launchObjectVisible ||
+              !state.launchVisibleBefore ||
+              !state.stateActionTriggered ||
               state.skillPromptPresent) {
             throw new Error('Renderer did not initialize the desktop pet');
           }
@@ -551,7 +544,6 @@ function createTray() {
 
 function refreshTrayMenu() {
   if (!tray || tray.isDestroyed()) return;
-  const launcherLabel = petProfile?.launcher?.type === 'none' ? '起始位置' : '发射器';
   tray.setContextMenu(Menu.buildFromTemplate([
     {
       label: '显示桌宠',
@@ -560,8 +552,7 @@ function refreshTrayMenu() {
         sendDesktopBounds();
       }
     },
-    { label: `让宠物回到${launcherLabel}`, click: () => overlay.webContents.send('pet-command', 'reset') },
-    { label: '让宠物随机出发', click: () => overlay.webContents.send('pet-command', 'launch') },
+    { label: '让宠物进入弹射状态', click: () => overlay.webContents.send('pet-command', 'reset') },
     { label: `当前宠物：${petProfile?.name || '默认宠物'}`, enabled: false },
     { label: '选择宠物包或图片…', click: choosePetProfile },
     { label: '恢复默认宠物', click: resetPetProfile },
@@ -578,10 +569,8 @@ ipcMain.on('pointer-mode', (_event, interactive) => {
 });
 
 ipcMain.on('show-pet-menu', () => {
-  const launcherLabel = petProfile?.launcher?.type === 'none' ? '起始位置' : '发射器';
   const menu = Menu.buildFromTemplate([
-    { label: `回到${launcherLabel}`, click: () => overlay.webContents.send('pet-command', 'reset') },
-    { label: '随机出发', click: () => overlay.webContents.send('pet-command', 'launch') },
+    { label: '进入弹射状态', click: () => overlay.webContents.send('pet-command', 'reset') },
     { label: '选择宠物包或图片…', click: choosePetProfile },
     { label: '切换显示器', submenu: displayMenuItems() },
     { type: 'separator' },
