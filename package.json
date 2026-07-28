@@ -7,7 +7,8 @@
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
-    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer.js && node --check src/network-manager.js && node --check src/network-preload.js && node --check src/network-panel.js",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer.js && node --check src/network-manager.js && node --check src/network-preload.js && node --check src/network-panel.js && node --check scripts/mock-client.js",
+    "mock-client": "node scripts/mock-client.js",
     "test:network": "node scripts/network-smoke.js",
     "dist": "electron-builder --win portable --x64 --publish never"
   },
