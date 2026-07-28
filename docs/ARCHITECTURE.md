@@ -1,0 +1,156 @@
+# 大宠物时代：联网架构草案
+
+## 当前结论
+
+第一阶段采用中心化 WebSocket 房间服务，不让两台电脑直接暴露端口，也不把桌面画面传到网络。
+
+推荐实现为：
+
+- Electron 客户端负责本地物理、动画、窗口碰撞和最终渲染。
+- 每对情侣、同事或小组对应一个 `roomId`。
+- 每个房间有一个有序的 WebSocket 协调单元，负责身份、在线状态、序列号、状态转发和断线恢复。
+- 服务端在 MVP 阶段不逐帧模拟物理，只验证和转发状态快照。
+- 图片不放进高频 WebSocket 消息。图片上传到对象存储/CDN，WebSocket 只同步 `assetId`、内容哈希和版本号，客户端本地缓存。
+
+Cloudflare Durable Objects 的模型与此很贴合：一个 Durable Object 可以对应一个房间，串行协调多个客户端，并使用 WebSocket Hibernation 在空闲时休眠而不断开连接。
+
+参考：
+
+- [Cloudflare Durable Objects WebSockets](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
+- [Cloudflare WebSocket Hibernation 示例](https://developers.cloudflare.com/durable-objects/examples/websocket-hibernation-server/)
+- [WebRTC 信令说明](https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Signaling_and_video_calling)
+
+## 为什么第一版不直接用 P2P
+
+WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
+
+- 两端仍需要中心信令服务。
+- NAT、防火墙和企业网络可能要求 TURN 中继。
+- 邀请、在线状态、重连、封禁、房间权限和多成员互动仍需要服务端。
+- 当前同步数据很小，中心 WebSocket 的带宽不是瓶颈。
+
+后续如果加入语音、大文件或高频双人小游戏，可以保留中心 WebSocket 做身份和信令，再为特定房间协商 WebRTC。
+
+## 桌面空间同步
+
+不要直接发送绝对像素坐标。每个客户端先发布自己的桌面拓扑：
+
+```json
+{
+  "virtualBounds": { "width": 3840, "height": 1080 },
+  "displays": [
+    {
+      "displayId": "local-only-id",
+      "role": "primary",
+      "x": 0,
+      "y": 0,
+      "width": 1920,
+      "height": 1080,
+      "scaleFactor": 1,
+      "workArea": { "x": 0, "y": 0, "width": 1920, "height": 1032 }
+    }
+  ]
+}
+```
+
+宠物位置使用“显示器局部归一化坐标”：
+
+```json
+{
+  "displayRole": "primary",
+  "u": 0.32,
+  "v": 0.78,
+  "velocityU": 0.18,
+  "velocityV": -0.41
+}
+```
+
+映射原则：
+
+1. 主屏优先映射到对方主屏。
+2. 其他屏幕按相对位置、宽高比和分辨率最接近原则匹配。
+3. 对方屏幕数量更少时，将缺失屏幕折叠到最邻近显示器，并保持 `u/v`。
+4. 碰撞只在接收方本地重新计算；不要同步窗口标题、窗口坐标或桌面内容。
+5. Windows 缩放差异通过 `scaleFactor` 和归一化坐标消除。
+
+## 状态同步协议
+
+客户端拥有当前宠物的模拟权，每 50–100 ms 发送一次快照，接收端插值显示：
+
+```json
+{
+  "type": "pet.snapshot",
+  "protocolVersion": 1,
+  "roomId": "room_xxx",
+  "petId": "pet_xxx",
+  "ownerId": "user_xxx",
+  "seq": 1842,
+  "sentAt": 1785200000000,
+  "state": "fly-fall-right",
+  "stateAgeMs": 230,
+  "displayRole": "primary",
+  "u": 0.32,
+  "v": 0.78,
+  "velocityU": 0.18,
+  "velocityV": 0.41,
+  "direction": 1,
+  "animationSeed": 71642,
+  "asset": {
+    "assetId": "sprite_xxx",
+    "sha256": "...",
+    "version": 3
+  }
+}
+```
+
+协议规则：
+
+- `seq` 防止乱序消息覆盖新状态。
+- `sentAt` 用于延迟估算，不直接相信客户端时间决定胜负。
+- 普通桌宠以客户端所有权为准；抢夺或传送时由服务端发放短期 `leaseToken`。
+- 接收端保留 100–150 ms 插值缓冲，短暂断网时使用最后速度外推，随后平滑停下。
+- 状态枚举和协议版本必须独立于 UI 文案。
+- 高频位置可使用二进制编码；房间控制、邀请和错误信息继续使用 JSON。
+
+## 小游戏演进
+
+### 阶段 1：桌宠串门
+
+- 邀请码/房间链接
+- 在线状态
+- 宠物进入对方桌面
+- 状态、位置和素材同步
+- 断线重连与最后状态恢复
+
+### 阶段 2：轻互动
+
+- 抚摸、投食、表情、礼物
+- 双人弹射目标
+- 同事房间的宠物追逐
+- 互动事件由服务端排序，物理仍由本地渲染
+
+### 阶段 3：有胜负的小游戏
+
+- 服务端权威房间状态
+- 固定 tick 或事件驱动模拟
+- 输入同步而不是直接相信位置
+- 回放、反作弊和观战
+
+## 安全边界
+
+- 远端用户只能发送经过协议验证的宠物事件，不能执行脚本、读取窗口或控制鼠标。
+- 自定义图片需要限制尺寸、格式和文件大小，并在服务端重新编码。
+- 房间必须有成员身份和撤销机制；邀请链接需要过期时间。
+- 日志不记录窗口标题、桌面截图和绝对本地路径。
+- 所有 WebSocket 使用 TLS，并为每次连接签发短期令牌。
+
+## 推荐技术路线
+
+MVP 推荐：
+
+- 房间与 WebSocket：Cloudflare Workers + Durable Objects Hibernation
+- 用户与关系数据：D1、PostgreSQL 或现有身份服务
+- 图片：R2 或兼容 S3 的对象存储
+- 客户端协议：TypeScript + JSON Schema/Zod
+
+如果团队更熟悉传统 Node.js，也可以先部署单实例 `ws`/Socket.IO 服务验证产品，但应尽早把房间状态抽象成独立 actor，避免扩容时依赖单进程内存。
