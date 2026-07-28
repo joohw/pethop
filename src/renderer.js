@@ -6,6 +6,12 @@
   const hint = document.getElementById('hint');
   const sprite = new Image();
   sprite.src = '../assets/pet.png';
+  const launcherImage = new Image();
+  let petProfile = {
+    version: 1,
+    name: '愤怒小橙鸟',
+    launcher: { type: 'slingshot' }
+  };
 
   const PET_RADIUS = 40;
   const PET_SIZE = 88;
@@ -362,6 +368,8 @@
       seq: -1,
       image: sprite,
       assetHash: null,
+      launcher: { type: 'slingshot' },
+      launcherImage: null,
       space: snapshot.space,
       slingSpace: snapshot.slingSpace || null,
       targetDisplayId: snapshot.targetDisplayId,
@@ -391,7 +399,26 @@
       remote.image = remoteImage;
       remote.assetHash = snapshot.asset.hash;
     }
+    if (snapshot.asset?.profile?.launcher) {
+      remote.launcher = snapshot.asset.profile.launcher;
+      const launcherAsset = remote.launcher.asset;
+      if (launcherAsset?.dataUrl && launcherAsset.hash !== remote.launcherAssetHash) {
+        const remoteLauncherImage = new Image();
+        remoteLauncherImage.src = launcherAsset.dataUrl;
+        remote.launcherImage = remoteLauncherImage;
+        remote.launcherAssetHash = launcherAsset.hash;
+      }
+    }
     remotePets.set(snapshot.petId, remote);
+  }
+
+  function applyPetProfile(profile) {
+    if (!profile?.pet?.dataUrl) return;
+    petProfile = profile;
+    sprite.src = profile.pet.dataUrl;
+    const customAsset = profile.launcher?.type === 'custom' && profile.launcher.asset;
+    if (customAsset?.dataUrl) launcherImage.src = customAsset.dataUrl;
+    resetPet(false);
   }
 
   function remotePetAt(x, y) {
@@ -572,11 +599,19 @@
   }
 
   function slingHandleHitTest(x, y) {
+    if (petProfile.launcher?.type === 'none') return false;
     return x >= sling.x - 46 && x <= sling.x + 46 &&
       y >= sling.y - 22 && y <= sling.y + 38;
   }
 
   function slingVisualHitTest(x, y) {
+    if (petProfile.launcher?.type === 'none') return false;
+    if (petProfile.launcher?.type === 'custom') {
+      const width = petProfile.launcher.width || 96;
+      const height = petProfile.launcher.height || 128;
+      return x >= sling.x - width / 2 && x <= sling.x + width / 2 &&
+        y >= sling.y - height && y <= sling.y + height * 0.2;
+    }
     return x >= sling.x - 48 && x <= sling.x + 48 &&
       y >= sling.y - 112 && y <= sling.y + 40;
   }
@@ -993,6 +1028,45 @@
   function drawSling() {
     const anchor = slingAnchor();
     positionHintAboveSling();
+    if (petProfile.launcher?.type === 'none') {
+      if (fsm.state === State.SLING_READY) {
+        pet.x = anchor.x;
+        pet.y = anchor.y;
+      }
+      return;
+    }
+    if (petProfile.launcher?.type === 'custom') {
+      const config = petProfile.launcher;
+      const width = config.width || 96;
+      const height = config.height || 128;
+      if (launcherImage.complete && launcherImage.naturalWidth > 0) {
+        ctx.save();
+        ctx.globalAlpha = slingHovered || pointerMode === 'sling' ? 1 : 0.9;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(launcherImage, sling.x - width / 2, sling.y - height, width, height);
+        ctx.restore();
+      }
+      if (pointerMode === 'aim') {
+        const configuredAnchorX = Number(config.anchorX);
+        const configuredAnchorY = Number(config.anchorY);
+        const attachX = sling.x + width * (Number.isFinite(configuredAnchorX) ? configuredAnchorX : 0);
+        const attachY = sling.y + height *
+          (Number.isFinite(configuredAnchorY) ? configuredAnchorY : -0.52);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(79, 43, 28, 0.85)';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(attachX, attachY);
+        ctx.lineTo(pet.x, pet.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (fsm.state === State.SLING_READY) {
+        pet.x = anchor.x;
+        pet.y = anchor.y;
+      }
+      return;
+    }
     ctx.save();
     ctx.lineCap = 'round';
 
@@ -1181,6 +1255,20 @@
 
   function drawRemoteSlings() {
     for (const remote of remotePets.values()) {
+      const launcher = remote.launcher || { type: 'slingshot' };
+      if (launcher.type === 'none') continue;
+      if (launcher.type === 'custom') {
+        const image = remote.launcherImage;
+        if (image?.complete && image.naturalWidth > 0) {
+          const width = launcher.width || 96;
+          const height = launcher.height || 128;
+          ctx.save();
+          ctx.globalAlpha = 0.78;
+          ctx.drawImage(image, remote.slingX - width / 2, remote.slingY - height, width, height);
+          ctx.restore();
+        }
+        continue;
+      }
       ctx.save();
       ctx.globalAlpha = 0.68;
       ctx.lineCap = 'round';
@@ -1342,6 +1430,7 @@
     }
   });
 
+  window.desktopPet.onPetProfile(applyPetProfile);
   window.desktopPet.onCommand((command) => {
     if (command === 'reset') resetPet(true);
     if (command === 'launch') randomLaunch();

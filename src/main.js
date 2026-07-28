@@ -6,7 +6,8 @@ const {
   ipcMain,
   screen,
   nativeImage,
-  clipboard
+  clipboard,
+  dialog
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -14,15 +15,22 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { PetNetworkManager } = require('./network-manager');
 
+const isWindows = process.platform === 'win32';
+const isMac = process.platform === 'darwin';
+
 // Transparent, click-through canvases can disappear on some Windows GPU/driver
 // combinations. Software compositing is a little less efficient but is much
 // more reliable for a small desktop pet.
-app.disableHardwareAcceleration();
+if (isWindows) app.disableHardwareAcceleration();
+
+// Keep the macOS app out of the Dock while it runs as a menu-bar desktop pet.
+if (isMac) app.setActivationPolicy('accessory');
 
 let overlay;
 let tray;
 let networkPanel;
 let networkManager;
+let petProfile;
 let selectedDisplayId = null;
 const remoteDisplayAssignments = new Map();
 let isQuitting = false;
@@ -135,14 +143,136 @@ function loadNetworkIdentity() {
   return identity;
 }
 
-function loadPetAsset() {
-  const assetPath = path.join(__dirname, '..', 'assets', 'pet.png');
-  const data = fs.readFileSync(assetPath);
+function imageAsset(filePath) {
+  const extension = path.extname(filePath).toLowerCase();
+  const mimeTypes = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp'
+  };
+  const mimeType = mimeTypes[extension];
+  if (!mimeType) throw new Error('宠物素材仅支持 PNG、JPEG 或 WebP');
+  const data = fs.readFileSync(filePath);
+  if (data.length > 850000) throw new Error('单张宠物素材不能超过 850 KB');
   return {
     hash: crypto.createHash('sha256').update(data).digest('hex'),
-    mimeType: 'image/png',
-    dataUrl: `data:image/png;base64,${data.toString('base64')}`
+    mimeType,
+    dataUrl: `data:${mimeType};base64,${data.toString('base64')}`
   };
+}
+
+function defaultPetProfile() {
+  return {
+    version: 1,
+    name: '愤怒小橙鸟',
+    pet: imageAsset(path.join(__dirname, '..', 'assets', 'pet.png')),
+    launcher: { type: 'slingshot' }
+  };
+}
+
+function normalizePetProfile(manifest, manifestPath) {
+  if (!manifest || typeof manifest !== 'object') throw new Error('宠物包格式无效');
+  const baseDirectory = path.dirname(manifestPath);
+  const petImage = String(manifest.pet?.image || manifest.image || '').trim();
+  if (!petImage) throw new Error('宠物包缺少 pet.image');
+  const launcherType = String(manifest.launcher?.type || 'slingshot').toLowerCase();
+  if (!['slingshot', 'custom', 'none'].includes(launcherType)) {
+    throw new Error('launcher.type 仅支持 slingshot、custom 或 none');
+  }
+  const launcher = { type: launcherType };
+  if (launcherType === 'custom') {
+    const launcherImage = String(manifest.launcher?.image || '').trim();
+    if (!launcherImage) throw new Error('自定义发射器缺少 launcher.image');
+    launcher.asset = imageAsset(path.resolve(baseDirectory, launcherImage));
+    launcher.width = Math.max(24, Math.min(240, Number(manifest.launcher.width) || 96));
+    launcher.height = Math.max(24, Math.min(240, Number(manifest.launcher.height) || 128));
+    const anchorX = Number(manifest.launcher.anchorX);
+    const anchorY = Number(manifest.launcher.anchorY);
+    launcher.anchorX = Math.max(-1, Math.min(1, Number.isFinite(anchorX) ? anchorX : 0));
+    launcher.anchorY = Math.max(-1, Math.min(1, Number.isFinite(anchorY) ? anchorY : -0.52));
+  }
+  return {
+    version: 1,
+    name: String(manifest.name || path.basename(manifestPath, path.extname(manifestPath))).slice(0, 60),
+    pet: imageAsset(path.resolve(baseDirectory, petImage)),
+    launcher
+  };
+}
+
+function petPreferencePath() {
+  return path.join(app.getPath('userData'), 'pet-preference.json');
+}
+
+function loadPetProfile() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(petPreferencePath(), 'utf8'));
+    if (typeof saved.path === 'string') return loadPetProfileFromPath(saved.path);
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error(`PET_PROFILE_FALLBACK ${error.message}`);
+  }
+  return defaultPetProfile();
+}
+
+function loadPetProfileFromPath(filePath) {
+  if (path.extname(filePath).toLowerCase() === '.json') {
+    const manifest = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return normalizePetProfile(manifest, filePath);
+  }
+  return {
+    version: 1,
+    name: path.basename(filePath, path.extname(filePath)).slice(0, 60),
+    pet: imageAsset(filePath),
+    launcher: { type: 'slingshot' }
+  };
+}
+
+function profileNetworkAsset(profile = petProfile) {
+  return {
+    ...profile.pet,
+    profile: {
+      version: profile.version,
+      name: profile.name,
+      launcher: profile.launcher
+    }
+  };
+}
+
+function sendPetProfile() {
+  if (overlay && !overlay.isDestroyed()) overlay.webContents.send('pet-profile', petProfile);
+}
+
+async function choosePetProfile() {
+  const result = await dialog.showOpenDialog({
+    title: '选择宠物包或宠物图片',
+    properties: ['openFile'],
+    filters: [
+      { name: '宠物包或图片', extensions: ['pet.json', 'json', 'png', 'jpg', 'jpeg', 'webp'] }
+    ]
+  });
+  if (result.canceled || !result.filePaths[0]) return;
+  try {
+    petProfile = loadPetProfileFromPath(result.filePaths[0]);
+    fs.mkdirSync(path.dirname(petPreferencePath()), { recursive: true });
+    fs.writeFileSync(petPreferencePath(), JSON.stringify({ path: result.filePaths[0] }, null, 2));
+    networkManager?.setAsset(profileNetworkAsset());
+    sendPetProfile();
+    refreshTrayMenu();
+  } catch (error) {
+    dialog.showErrorBox('无法加载宠物', error.message);
+  }
+}
+
+function resetPetProfile() {
+  petProfile = defaultPetProfile();
+  try {
+    fs.unlinkSync(petPreferencePath());
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  networkManager?.setAsset(profileNetworkAsset());
+  sendPetProfile();
+  refreshTrayMenu();
 }
 
 function sendNetworkStatus(status = networkManager?.status()) {
@@ -155,7 +285,7 @@ function sendNetworkStatus(status = networkManager?.status()) {
 function createNetworkManager() {
   networkManager = new PetNetworkManager({
     identity: loadNetworkIdentity(),
-    asset: loadPetAsset()
+    asset: profileNetworkAsset()
   });
   networkManager.on('remote-pet-snapshot', (pet) => {
     const availableDisplays = screen.getAllDisplays();
@@ -262,6 +392,7 @@ function createOverlay() {
   });
   overlay.webContents.on('did-finish-load', () => {
     overlay.webContents.send('desktop-bounds', bounds);
+    sendPetProfile();
     if (smokeTest) {
       setTimeout(async () => {
         try {
@@ -349,6 +480,7 @@ function createTray() {
 
 function refreshTrayMenu() {
   if (!tray || tray.isDestroyed()) return;
+  const launcherLabel = petProfile?.launcher?.type === 'none' ? '起始位置' : '发射器';
   tray.setContextMenu(Menu.buildFromTemplate([
     {
       label: '显示桌宠',
@@ -357,8 +489,11 @@ function refreshTrayMenu() {
         sendDesktopBounds();
       }
     },
-    { label: '把小鸟送回弹弓', click: () => overlay.webContents.send('pet-command', 'reset') },
-    { label: '随机发射一次', click: () => overlay.webContents.send('pet-command', 'launch') },
+    { label: `让宠物回到${launcherLabel}`, click: () => overlay.webContents.send('pet-command', 'reset') },
+    { label: '让宠物随机出发', click: () => overlay.webContents.send('pet-command', 'launch') },
+    { label: `当前宠物：${petProfile?.name || '默认宠物'}`, enabled: false },
+    { label: '选择宠物包或图片…', click: choosePetProfile },
+    { label: '恢复默认宠物', click: resetPetProfile },
     { label: '切换显示器', submenu: displayMenuItems() },
     { label: '桌宠网络…', click: createNetworkPanel },
     { type: 'separator' },
@@ -372,9 +507,11 @@ ipcMain.on('pointer-mode', (_event, interactive) => {
 });
 
 ipcMain.on('show-pet-menu', () => {
+  const launcherLabel = petProfile?.launcher?.type === 'none' ? '起始位置' : '发射器';
   const menu = Menu.buildFromTemplate([
-    { label: '回到弹弓', click: () => overlay.webContents.send('pet-command', 'reset') },
-    { label: '随机发射', click: () => overlay.webContents.send('pet-command', 'launch') },
+    { label: `回到${launcherLabel}`, click: () => overlay.webContents.send('pet-command', 'reset') },
+    { label: '随机出发', click: () => overlay.webContents.send('pet-command', 'launch') },
+    { label: '选择宠物包或图片…', click: choosePetProfile },
     { label: '切换显示器', submenu: displayMenuItems() },
     { type: 'separator' },
     { label: '退出桌宠', click: () => { isQuitting = true; app.quit(); } }
@@ -434,6 +571,7 @@ ipcMain.handle('network:copy', (_event, text) => {
 
 app.whenReady().then(async () => {
   loadDisplayPreference();
+  petProfile = loadPetProfile();
   createNetworkManager();
   createOverlay();
   if (!smokeTest) createTray();

@@ -49,7 +49,12 @@ function waitFor(register, timeoutMs = 3000) {
 async function main() {
   const asset = {
     hash: 'test-asset',
-    dataUrl: 'data:image/png;base64,iVBORw0KGgo='
+    dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    profile: {
+      version: 1,
+      name: 'Test Pet',
+      launcher: { type: 'none' }
+    }
   };
   const alpha = new PetNetworkManager({ identity: identity('Alpha'), asset });
   const beta = new PetNetworkManager({ identity: identity('Beta'), asset });
@@ -64,7 +69,9 @@ async function main() {
       });
     });
     alpha.connect(`ws://127.0.0.1:${beta.serverPort}`);
-    assert.equal((await betaSeenByAlpha).asset.hash, asset.hash);
+    const initialBeta = await betaSeenByAlpha;
+    assert.equal(initialBeta.asset.hash, asset.hash);
+    assert.equal(initialBeta.asset.profile.launcher.type, 'none');
 
     const alphaSeenByBeta = waitFor((done) => {
       beta.on('remote-pet-snapshot', (pet) => {
@@ -75,6 +82,30 @@ async function main() {
     const receivedAlpha = await alphaSeenByBeta;
     assert.equal(receivedAlpha.ownerId, alpha.identity.userId);
     assert.equal(receivedAlpha.slingSpace.u, 0.1);
+
+    const changedAssetSeenByBeta = waitFor((done) => {
+      beta.on('remote-pet-snapshot', (pet) => {
+        if (pet.petId === alpha.identity.petId && pet.asset?.hash === 'changed-asset') done(pet);
+      });
+    });
+    assert.equal(alpha.setAsset({
+      hash: 'changed-asset',
+      dataUrl: asset.dataUrl,
+      profile: {
+        version: 1,
+        name: 'Launcher Pet',
+        launcher: {
+          type: 'custom',
+          width: 96,
+          height: 128,
+          asset: {
+            hash: 'launcher-asset',
+            dataUrl: asset.dataUrl
+          }
+        }
+      }
+    }), true);
+    assert.equal((await changedAssetSeenByBeta).asset.profile.launcher.type, 'custom');
 
     const interactionSeenByBeta = waitFor((done) => {
       beta.on('pet-interaction', (event) => {

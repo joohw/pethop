@@ -1,7 +1,7 @@
 {
   "name": "angry-owl-desktop-pet",
   "version": "2.0.1",
-  "description": "A dual-monitor Windows desktop pet with slingshot physics.",
+  "description": "A cross-platform desktop pet with slingshot physics for Windows and macOS.",
   "main": "src/main.js",
   "author": "Codex",
   "license": "UNLICENSED",
@@ -10,11 +10,13 @@
     "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer.js && node --check src/network-manager.js && node --check src/network-preload.js && node --check src/network-panel.js && node --check scripts/mock-client.js",
     "mock-client": "node scripts/mock-client.js",
     "test:network": "node scripts/network-smoke.js",
-    "dist": "electron-builder --win portable --x64 --publish never"
+    "dist": "npm run dist:win",
+    "dist:win": "electron-builder --win portable --x64 --publish never",
+    "dist:mac": "electron-builder --mac dmg zip --publish never"
   },
   "devDependencies": {
     "electron": "^43.2.0",
-    "electron-builder": "^26.0.20"
+    "electron-builder": "26.15.3"
   },
   "build": {
     "appId": "com.codex.angryowlpet",
@@ -26,6 +28,7 @@
     "files": [
       "src/**/*",
       "assets/**/*",
+      "examples/**/*",
       "package.json"
     ],
     "win": {
@@ -39,6 +42,15 @@
         }
       ],
       "artifactName": "AngryOwlPet-${version}-portable.${ext}"
+    },
+    "mac": {
+      "icon": "assets/pet-hd.png",
+      "category": "public.app-category.entertainment",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "artifactName": "AngryOwlPet-${version}-${arch}.${ext}"
     }
   },
   "dependencies": {

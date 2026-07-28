@@ -63,7 +63,7 @@ class PetNetworkManager extends EventEmitter {
       const server = new WebSocketServer({
         host: '0.0.0.0',
         port: requestedPort,
-        maxPayload: 1024 * 1024,
+        maxPayload: 3 * 1024 * 1024,
         perMessageDeflate: false
       });
       this.server = server;
@@ -152,7 +152,13 @@ class PetNetworkManager extends EventEmitter {
           pet.ownerId !== socket.meta.userId ||
           pet.petId !== socket.meta.petId) return;
       const previous = this.serverPets.get(pet.petId);
-      if (previous && Number(pet.seq) <= Number(previous.seq)) return;
+      const incomingAssetValid = this.validAsset(pet.asset);
+      const assetChanged = incomingAssetValid && pet.asset.hash !== socket.meta.asset?.hash;
+      if (previous && (
+        Number(pet.seq) < Number(previous.seq) ||
+        (Number(pet.seq) === Number(previous.seq) && !assetChanged)
+      )) return;
+      if (incomingAssetValid) socket.meta.asset = pet.asset;
       const accepted = {
         ...pet,
         displayName: socket.meta.displayName,
@@ -182,7 +188,7 @@ class PetNetworkManager extends EventEmitter {
     const existing = this.outbound.get(url);
     if (existing && existing.readyState !== WebSocket.CLOSED) return url;
 
-    const socket = new WebSocket(url, { maxPayload: 1024 * 1024, perMessageDeflate: false });
+    const socket = new WebSocket(url, { maxPayload: 3 * 1024 * 1024, perMessageDeflate: false });
     socket.meta = { url };
     this.outbound.set(url, socket);
     socket.on('open', () => {
@@ -256,6 +262,24 @@ class PetNetworkManager extends EventEmitter {
     for (const socket of this.outbound.values()) {
       this.send(socket, { type: 'pet.snapshot', pet });
     }
+  }
+
+  setAsset(asset) {
+    if (!this.validAsset(asset)) return false;
+    this.asset = asset;
+    if (this.localSnapshot) {
+      this.serverPets.set(this.identity.petId, {
+        ...this.withLocalIdentity(this.localSnapshot),
+        asset
+      });
+      const message = {
+        type: 'pet.snapshot',
+        pet: { ...this.withLocalIdentity(this.localSnapshot), asset }
+      };
+      this.broadcastInbound(message);
+      for (const socket of this.outbound.values()) this.send(socket, message);
+    }
+    return true;
   }
 
   withLocalIdentity(snapshot) {
@@ -342,7 +366,22 @@ class PetNetworkManager extends EventEmitter {
 
   validAsset(asset) {
     return asset && typeof asset.hash === 'string' &&
-      typeof asset.dataUrl === 'string' && asset.dataUrl.length < 900000;
+      typeof asset.dataUrl === 'string' &&
+      /^data:image\/(?:png|jpeg|webp);base64,/i.test(asset.dataUrl) &&
+      asset.dataUrl.length < 1200000 &&
+      (!asset.profile || this.validProfile(asset.profile));
+  }
+
+  validProfile(profile) {
+    if (!profile || typeof profile !== 'object') return false;
+    const launcher = profile.launcher || { type: 'slingshot' };
+    if (!['slingshot', 'custom', 'none'].includes(launcher.type)) return false;
+    if (launcher.type !== 'custom') return true;
+    return launcher.asset &&
+      typeof launcher.asset.hash === 'string' &&
+      typeof launcher.asset.dataUrl === 'string' &&
+      /^data:image\/(?:png|jpeg|webp);base64,/i.test(launcher.asset.dataUrl) &&
+      launcher.asset.dataUrl.length < 1200000;
   }
 
   validPet(pet) {

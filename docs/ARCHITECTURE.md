@@ -9,7 +9,7 @@
 - 宠物所有者是权威端：只在自己的电脑上执行完整状态机、拖拽和弹射模拟。
 - 接收方缓存图片和最后状态，按 100 ms 快照插值渲染远程宠物。
 - 互动采用离散事件，目前仅允许 `punch` 和 `heart`。
-- 弹弓使用独立的 `slingSpace` 相对坐标随快照同步；远程弹弓只渲染，不接受本地拖拽。
+- 发射器属于宠物包的一部分，支持内置弹弓、自定义图片或无发射器。它使用独立的 `slingSpace` 相对坐标随快照同步；远程发射器只渲染，不接受本地拖拽。字段名为兼容协议版本 1 仍保留 `slingSpace`。
 - `punched-left`、`punched-right`、`heart` 是正式同步状态，不是接收方自行显示的临时提示。
 - 本机宠物将远程宠物副本作为圆形刚体，使用相对速度、弹性冲量、切向摩擦、穿透修正和接触去抖求解；远程宠物位置不会被本机直接改写。
 - 桌面应用窗口不参与物理，也不再启动窗口扫描进程；场景边界只来自选中的物理显示器。
@@ -92,6 +92,43 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 6. Windows 缩放差异通过 `scaleFactor` 和归一化坐标消除。
 
 ## 状态同步协议
+
+### 宠物包与握手
+
+协议版本 1 在 `hello.asset` 中传递角色素材，并通过可选的 `profile` 描述发射器。没有 `profile` 的旧客户端按内置弹弓处理：
+
+```json
+{
+  "type": "hello",
+  "protocolVersion": 1,
+  "userId": "user_xxx",
+  "petId": "pet_xxx",
+  "displayName": "示例用户",
+  "asset": {
+    "hash": "...",
+    "mimeType": "image/png",
+    "dataUrl": "data:image/png;base64,...",
+    "profile": {
+      "version": 1,
+      "name": "示例宠物",
+      "launcher": {
+        "type": "custom",
+        "width": 110,
+        "height": 140,
+        "anchorX": 0,
+        "anchorY": -0.52,
+        "asset": {
+          "hash": "...",
+          "mimeType": "image/png",
+          "dataUrl": "data:image/png;base64,..."
+        }
+      }
+    }
+  }
+}
+```
+
+`launcher.type` 为 `slingshot`、`custom` 或 `none`。素材只在握手、首次快照或宠物包变更时发送，高频快照不重复携带图片。
 
 客户端拥有当前宠物的模拟权，每 50–100 ms 发送一次快照，接收端插值显示：
 
