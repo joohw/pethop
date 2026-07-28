@@ -26,6 +26,7 @@ let tray;
 let scanner;
 let networkPanel;
 let networkManager;
+const remoteDisplayAssignments = new Map();
 let isQuitting = false;
 const smokeTest = process.argv.includes('--smoke-test');
 if (smokeTest) {
@@ -52,6 +53,7 @@ function virtualDesktopBounds() {
       height: primary.height
     },
     displays: displays.map((display, index) => ({
+      id: display.id,
       index,
       role: display.id === primaryDisplay.id ? 'primary' : 'secondary',
       x: display.bounds.x - left,
@@ -111,9 +113,20 @@ function createNetworkManager() {
     asset: loadPetAsset()
   });
   networkManager.on('remote-pet-snapshot', (pet) => {
-    if (overlay && !overlay.isDestroyed()) overlay.webContents.send('network:remote-pet', pet);
+    const availableDisplays = screen.getAllDisplays();
+    const assignedId = remoteDisplayAssignments.get(pet.petId);
+    const assignedDisplay = availableDisplays.find((display) => display.id === assignedId) ||
+      screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    remoteDisplayAssignments.set(pet.petId, assignedDisplay.id);
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.webContents.send('network:remote-pet', {
+        ...pet,
+        targetDisplayId: assignedDisplay.id
+      });
+    }
   });
   networkManager.on('remote-pet-removed', (petId) => {
+    remoteDisplayAssignments.delete(petId);
     if (overlay && !overlay.isDestroyed()) overlay.webContents.send('network:remote-pet-removed', petId);
   });
   networkManager.on('pet-interaction', (event) => {

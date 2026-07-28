@@ -270,11 +270,16 @@
     };
   }
 
-  function networkSpaceToPoint(space) {
+  function networkSpaceToPoint(space, targetDisplayId = null) {
     const available = displays();
-    let display = available.find((candidate) =>
-      candidate.role === space.displayRole && candidate.index === space.displayIndex
-    );
+    let display = targetDisplayId === null
+      ? null
+      : available.find((candidate) => candidate.id === targetDisplayId);
+    if (!display) {
+      display = available.find((candidate) =>
+        candidate.role === space.displayRole && candidate.index === space.displayIndex
+      );
+    }
     if (!display && space.displayRole === 'primary') {
       display = available.find((candidate) => candidate.role === 'primary');
     }
@@ -286,9 +291,11 @@
     }
     const u = Math.max(0, Math.min(1, Number(space.u) || 0));
     const v = Math.max(0, Math.min(1, Number(space.v) || 0));
+    const usableWidth = Math.max(1, display.width - PET_RADIUS * 2);
+    const usableHeight = Math.max(1, display.height - PET_RADIUS * 2);
     return {
-      x: display.x + u * display.width,
-      y: display.y + v * display.height,
+      x: display.x + PET_RADIUS + u * usableWidth,
+      y: display.y + PET_RADIUS + v * usableHeight,
       vx: (Number(space.velocityU) || 0) * display.width,
       vy: (Number(space.velocityV) || 0) * display.height
     };
@@ -298,7 +305,7 @@
     if (!snapshot || typeof snapshot.petId !== 'string' || !snapshot.space) return;
     const existing = remotePets.get(snapshot.petId);
     if (existing && Number(snapshot.seq) <= Number(existing.seq)) return;
-    const target = networkSpaceToPoint(snapshot.space);
+    const target = networkSpaceToPoint(snapshot.space, snapshot.targetDisplayId);
     const remote = existing || {
       petId: snapshot.petId,
       ownerId: snapshot.ownerId,
@@ -315,6 +322,7 @@
       image: sprite,
       assetHash: null,
       space: snapshot.space,
+      targetDisplayId: snapshot.targetDisplayId,
       hit: 0,
       lastSeen: performance.now()
     };
@@ -327,6 +335,7 @@
     remote.seq = Number(snapshot.seq);
     remote.displayName = snapshot.displayName || remote.displayName;
     remote.space = snapshot.space;
+    remote.targetDisplayId = snapshot.targetDisplayId;
     remote.lastSeen = performance.now();
 
     if (snapshot.asset?.dataUrl && snapshot.asset.hash !== remote.assetHash) {
@@ -1115,7 +1124,7 @@
     pet.y = Math.max(PET_RADIUS, Math.min(desktop.height - PET_RADIUS, pet.y));
     for (const remote of remotePets.values()) {
       if (!remote.space) continue;
-      const target = networkSpaceToPoint(remote.space);
+      const target = networkSpaceToPoint(remote.space, remote.targetDisplayId);
       remote.x = target.x;
       remote.y = target.y;
       remote.targetX = target.x;
