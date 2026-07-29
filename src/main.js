@@ -17,6 +17,32 @@ const { checkDesktopUpdate, downloadAndLaunchDesktopUpdate } = require('./deskto
 
 const isWindows = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
+const BUILT_IN_PETS = Object.freeze([
+  {
+    id: 'orange-owl',
+    name: '橙色猫头鹰',
+    manifestPath: path.join(
+      __dirname,
+      '..',
+      'assets',
+      'pets',
+      'default',
+      'default.pet.json'
+    )
+  },
+  {
+    id: 'aurora-owl',
+    name: '极光雪鸮',
+    manifestPath: path.join(
+      __dirname,
+      '..',
+      'assets',
+      'pets',
+      'aurora-owl',
+      'aurora-owl.pet.json'
+    )
+  }
+]);
 
 // Transparent, click-through canvases can disappear on some Windows GPU/driver
 // combinations. Software compositing is a little less efficient but is much
@@ -31,6 +57,7 @@ let tray;
 let networkPanel;
 let networkManager;
 let petProfile;
+let petProfileSelection = { kind: 'built-in', id: 'orange-owl' };
 let selectedDisplayId = null;
 const remoteDisplayAssignments = new Map();
 let isQuitting = false;
@@ -168,17 +195,15 @@ function imageAsset(filePath) {
 }
 
 function defaultPetProfile() {
-  const manifestPath = path.join(
-    __dirname,
-    '..',
-    'assets',
-    'pets',
-    'default',
-    'default.pet.json'
-  );
+  return builtInPetProfile('orange-owl');
+}
+
+function builtInPetProfile(id) {
+  const definition = BUILT_IN_PETS.find((pet) => pet.id === id);
+  if (!definition) throw new Error(`内置宠物不存在：${id}`);
   return normalizePetProfile(
-    JSON.parse(fs.readFileSync(manifestPath, 'utf8')),
-    manifestPath
+    JSON.parse(fs.readFileSync(definition.manifestPath, 'utf8')),
+    definition.manifestPath
   );
 }
 
@@ -283,10 +308,20 @@ function petPreferencePath() {
 function loadPetProfile() {
   try {
     const saved = JSON.parse(fs.readFileSync(petPreferencePath(), 'utf8'));
-    if (typeof saved.path === 'string') return loadPetProfileFromPath(saved.path);
+    if (typeof saved.builtInId === 'string') {
+      const profile = builtInPetProfile(saved.builtInId);
+      petProfileSelection = { kind: 'built-in', id: saved.builtInId };
+      return profile;
+    }
+    if (typeof saved.path === 'string') {
+      const profile = loadPetProfileFromPath(saved.path);
+      petProfileSelection = { kind: 'custom', path: saved.path };
+      return profile;
+    }
   } catch (error) {
     if (error.code !== 'ENOENT') console.error(`PET_PROFILE_FALLBACK ${error.message}`);
   }
+  petProfileSelection = { kind: 'built-in', id: 'orange-owl' };
   return defaultPetProfile();
 }
 
@@ -318,9 +353,31 @@ function sendPetProfile() {
   if (overlay && !overlay.isDestroyed()) overlay.webContents.send('pet-profile', petProfile);
 }
 
-async function choosePetProfile() {
+function activatePetProfile(profile, preference, selection) {
+  petProfile = profile;
+  petProfileSelection = selection;
+  fs.mkdirSync(path.dirname(petPreferencePath()), { recursive: true });
+  fs.writeFileSync(petPreferencePath(), JSON.stringify(preference, null, 2), 'utf8');
+  networkManager?.setAsset(profileNetworkAsset());
+  sendPetProfile();
+  refreshTrayMenu();
+}
+
+function switchBuiltInPet(id) {
+  try {
+    activatePetProfile(
+      builtInPetProfile(id),
+      { builtInId: id },
+      { kind: 'built-in', id }
+    );
+  } catch (error) {
+    dialog.showErrorBox('无法切换宠物', error.message);
+  }
+}
+
+async function importPetProfile() {
   const result = await dialog.showOpenDialog({
-    title: '选择宠物包或宠物图片',
+    title: '导入宠物包',
     properties: ['openFile'],
     filters: [
       { name: 'pethop 宠物包', extensions: ['pet.json', 'json'] }
@@ -328,27 +385,40 @@ async function choosePetProfile() {
   });
   if (result.canceled || !result.filePaths[0]) return;
   try {
-    petProfile = loadPetProfileFromPath(result.filePaths[0]);
-    fs.mkdirSync(path.dirname(petPreferencePath()), { recursive: true });
-    fs.writeFileSync(petPreferencePath(), JSON.stringify({ path: result.filePaths[0] }, null, 2));
-    networkManager?.setAsset(profileNetworkAsset());
-    sendPetProfile();
-    refreshTrayMenu();
+    const filePath = result.filePaths[0];
+    activatePetProfile(
+      loadPetProfileFromPath(filePath),
+      { path: filePath },
+      { kind: 'custom', path: filePath }
+    );
   } catch (error) {
-    dialog.showErrorBox('无法加载宠物', error.message);
+    dialog.showErrorBox('无法导入宠物', error.message);
   }
 }
 
-function resetPetProfile() {
-  petProfile = defaultPetProfile();
-  try {
-    fs.unlinkSync(petPreferencePath());
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+function petSwitchMenuItems() {
+  const items = BUILT_IN_PETS.map((pet) => ({
+    label: pet.name,
+    type: 'radio',
+    checked: petProfileSelection.kind === 'built-in' && petProfileSelection.id === pet.id,
+    click: () => switchBuiltInPet(pet.id)
+  }));
+  if (petProfileSelection.kind === 'custom') {
+    items.push(
+      { type: 'separator' },
+      {
+        label: `自定义：${petProfile?.name || path.basename(petProfileSelection.path)}`,
+        type: 'radio',
+        checked: true,
+        enabled: false
+      }
+    );
   }
-  networkManager?.setAsset(profileNetworkAsset());
-  sendPetProfile();
-  refreshTrayMenu();
+  return items;
+}
+
+function petImportMenuItem() {
+  return { label: '导入宠物包…', click: importPetProfile };
 }
 
 function sendNetworkStatus(status = networkManager?.status()) {
@@ -557,7 +627,6 @@ function createOverlay() {
               viewport: [window.innerWidth, window.innerHeight]
             };
           })()`);
-          console.log(`SMOKE_OK ${JSON.stringify(state)}`);
           if (!state.canvas || !state.painted || !state.debug ||
               state.debug.frames < 1 || !state.debug.spriteLoaded ||
               !state.debug.stateMachine || !state.debug.state ||
@@ -574,6 +643,31 @@ function createOverlay() {
               state.skillPromptPresent) {
             throw new Error('Renderer did not initialize the desktop pet');
           }
+          const auroraItem = petSwitchMenuItems().find((item) => item.label === '极光雪鸮');
+          if (!auroraItem || auroraItem.type !== 'radio' || typeof auroraItem.click !== 'function') {
+            throw new Error('Tray pet switch menu is missing Aurora Owl');
+          }
+          auroraItem.click();
+          const selectedAurora = petSwitchMenuItems().find((item) => item.label === '极光雪鸮');
+          if (petProfile.id !== 'aurora-owl' || !selectedAurora?.checked) {
+            throw new Error('Tray pet switch did not activate Aurora Owl');
+          }
+          const orangeItem = petSwitchMenuItems().find((item) => item.label === '橙色猫头鹰');
+          orangeItem?.click();
+          const selectedOrange = petSwitchMenuItems().find((item) => item.label === '橙色猫头鹰');
+          if (petProfile.id !== 'orange-owl' || !selectedOrange?.checked) {
+            throw new Error('Tray pet switch did not restore the default pet');
+          }
+          if (petSwitchMenuItems().some((item) => item.label?.includes('导入'))) {
+            throw new Error('Tray pet import action is mixed into the switch submenu');
+          }
+          const importItem = petImportMenuItem();
+          if (importItem.label !== '导入宠物包…' || importItem.click !== importPetProfile) {
+            throw new Error('Tray pet import action is missing');
+          }
+          state.petSwitchPassed = true;
+          state.petImportSeparated = true;
+          console.log(`SMOKE_OK ${JSON.stringify(state)}`);
           isQuitting = true;
           app.quit();
         } catch (error) {
@@ -657,9 +751,11 @@ function refreshTrayMenu() {
         sendDesktopBounds();
       }
     },
-    { label: `当前宠物：${petProfile?.name || '默认宠物'}`, enabled: false },
-    { label: '选择宠物包或图片…', click: choosePetProfile },
-    { label: '恢复默认宠物', click: resetPetProfile },
+    {
+      label: `切换宠物（当前：${petProfile?.name || '默认宠物'}）`,
+      submenu: petSwitchMenuItems()
+    },
+    petImportMenuItem(),
     ...(displays.length > 1
       ? [{ label: '切换显示器', submenu: displayMenuItems() }]
       : []),
@@ -711,7 +807,11 @@ ipcMain.on('show-pet-menu', () => {
         }
       ]
     },
-    { label: '选择宠物包或图片…', click: choosePetProfile },
+    {
+      label: `切换宠物（当前：${petProfile?.name || '默认宠物'}）`,
+      submenu: petSwitchMenuItems()
+    },
+    petImportMenuItem(),
     { type: 'separator' },
     { label: '退出桌宠', click: () => { isQuitting = true; app.quit(); } }
   ]);

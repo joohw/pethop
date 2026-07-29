@@ -60,21 +60,406 @@ function localAddresses(port) {
   return [...addresses];
 }
 
+function stripAsset(value) {
+  const { asset: _asset, ...wireValue } = value;
+  return wireValue;
+}
+
+function parseWireMessage(raw) {
+  try {
+    return JSON.parse(Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw));
+  } catch {
+    return null;
+  }
+}
+
+function validAsset(asset) {
+  return asset && typeof asset.hash === 'string' &&
+    typeof asset.dataUrl === 'string' &&
+    /^data:image\/(?:png|jpeg|webp);base64,/i.test(asset.dataUrl) &&
+    asset.dataUrl.length < 1200000 &&
+    (!asset.profile || validProfile(asset.profile));
+}
+
+function validProfile(profile) {
+  if (!profile || typeof profile !== 'object') return false;
+  let serializedLength;
+  try {
+    serializedLength = JSON.stringify(profile).length;
+  } catch {
+    return false;
+  }
+  if (serializedLength > 12000 ||
+      Number(profile.formatVersion) !== 3 ||
+      typeof profile.id !== 'string' ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(profile.id) ||
+      typeof profile.name !== 'string' ||
+      profile.sprite?.cellWidth !== 192 ||
+      profile.sprite?.cellHeight !== 208 ||
+      profile.sprite?.columns !== 8 ||
+      !Number.isFinite(Number(profile.sprite?.anchor?.x)) ||
+      !Number.isFinite(Number(profile.sprite?.anchor?.y)) ||
+      Number(profile.sprite.anchor.x) < 0 ||
+      Number(profile.sprite.anchor.x) > 1 ||
+      Number(profile.sprite.anchor.y) < 0 ||
+      Number(profile.sprite.anchor.y) > 1 ||
+      !profile.animations ||
+      typeof profile.animations !== 'object' ||
+      Array.isArray(profile.animations) ||
+      !profile.animations.idle ||
+      !profile.animations['move-right']) return false;
+  for (const [name, animation] of Object.entries(profile.animations)) {
+    if (!ANIMATION_ROWS.has(name) || !animation || typeof animation !== 'object') return false;
+    if (animation.source !== undefined) {
+      if (!ANIMATION_ROWS.has(animation.source) ||
+          !profile.animations[animation.source] ||
+          animation.row !== undefined ||
+          animation.frames !== undefined ||
+          animation.fps !== undefined ||
+          animation.playback !== undefined) return false;
+      continue;
+    }
+    if (Number(animation.row) !== ANIMATION_ROWS.get(name) ||
+        !Array.isArray(animation.frames) ||
+        animation.frames.length < 1 ||
+        animation.frames.length > 8 ||
+        animation.frames.some((frame) =>
+          !Number.isInteger(frame) || frame < 0 || frame > 7
+        ) ||
+        !Number.isFinite(Number(animation.fps)) ||
+        Number(animation.fps) <= 0 ||
+        Number(animation.fps) > 30 ||
+        !['loop', 'once', 'once-hold'].includes(animation.playback)) return false;
+  }
+  return profile.defaultAnimation === 'idle';
+}
+
+function validPet(pet) {
+  return pet && typeof pet === 'object' &&
+    typeof pet.petId === 'string' &&
+    typeof pet.ownerId === 'string' &&
+    typeof pet.state === 'string' &&
+    Number.isFinite(Number(pet.seq)) &&
+    pet.space && Number.isFinite(Number(pet.space.u)) &&
+    Number.isFinite(Number(pet.space.v));
+}
+
+function validPose(pose) {
+  return pose && typeof pose === 'object' &&
+    typeof pose.petId === 'string' &&
+    typeof pose.ownerId === 'string' &&
+    Number.isFinite(Number(pose.seq)) &&
+    typeof pose.sceneId === 'string' &&
+    /^[a-z][a-z0-9-]{0,39}$/.test(pose.sceneId) &&
+    typeof pose.sessionId === 'string' &&
+    pose.sessionId.length > 0 &&
+    pose.sessionId.length <= 100 &&
+    typeof pose.scenePose === 'string' &&
+    /^[a-z][a-z0-9-]{0,63}$/.test(pose.scenePose) &&
+    BASE_POSES.has(pose.basePose) &&
+    (!pose.sceneSpace || (
+      typeof pose.sceneSpace === 'object' &&
+      Number(pose.sceneSpace.coordinateVersion) === 1 &&
+      Number.isFinite(Number(pose.sceneSpace.u)) &&
+      Number.isFinite(Number(pose.sceneSpace.v)) &&
+      Number.isFinite(Number(pose.sceneSpace.velocityU || 0)) &&
+      Number.isFinite(Number(pose.sceneSpace.velocityV || 0))
+    )) &&
+    pose.space &&
+    Number.isFinite(Number(pose.space.u)) &&
+    Number.isFinite(Number(pose.space.v)) &&
+    (!pose.transform || (
+      typeof pose.transform === 'object' &&
+      Number.isFinite(Number(pose.transform.rotation || 0)) &&
+      Number.isFinite(Number(pose.transform.opacity ?? 1))
+    ));
+}
+
+function validInteraction(event) {
+  return event && typeof event.eventId === 'string' &&
+    ALLOWED_INTERACTIONS.has(event.action) &&
+    typeof event.targetPetId === 'string' &&
+    typeof event.actorPetId === 'string' &&
+    typeof event.actorOwnerId === 'string';
+}
+
+function validGameEvent(event) {
+  return event && typeof event === 'object' &&
+    typeof event.eventId === 'string' &&
+    /^[a-z][a-z0-9-]{0,39}$/.test(event.gameId) &&
+    typeof event.sessionId === 'string' &&
+    event.sessionId.length > 0 &&
+    event.sessionId.length <= 100 &&
+    Number.isInteger(Number(event.seq)) &&
+    Number(event.seq) > 0 &&
+    ALLOWED_GAME_EVENTS.has(event.kind) &&
+    typeof event.actorPetId === 'string' &&
+    typeof event.actorOwnerId === 'string' &&
+    (!event.payload || (
+      typeof event.payload === 'object' &&
+      JSON.stringify(event.payload).length <= 16000
+    ));
+}
+
+class PetRelayServer {
+  constructor() {
+    this.server = null;
+    this.port = null;
+    this.error = null;
+    this.clients = new Set();
+    this.pets = new Map();
+    this.poses = new Map();
+    this.assets = new Map();
+    this.activeGameSessions = new Map();
+    this.onStatus = () => {};
+  }
+
+  async start(port = NETWORK_PORT) {
+    const requestedPort = Number(port);
+    if (!Number.isInteger(requestedPort) ||
+        (requestedPort !== 0 && requestedPort < 1024) ||
+        requestedPort > 65535) {
+      throw new Error('端口必须在 1024–65535 之间');
+    }
+    await this.stop();
+    this.error = null;
+    await new Promise((resolve, reject) => {
+      const server = new WebSocketServer({
+        host: '0.0.0.0',
+        port: requestedPort,
+        maxPayload: 3 * 1024 * 1024,
+        perMessageDeflate: false
+      });
+      this.server = server;
+      const onError = (error) => {
+        server.off('listening', onListening);
+        this.error = error.message;
+        this.server = null;
+        this.port = null;
+        this.onStatus();
+        reject(error);
+      };
+      const onListening = () => {
+        server.off('error', onError);
+        this.port = server.address().port;
+        server.on('connection', (socket) => this.accept(socket));
+        server.on('error', (error) => {
+          this.error = error.message;
+          this.onStatus();
+        });
+        this.onStatus();
+        resolve();
+      };
+      server.once('error', onError);
+      server.once('listening', onListening);
+    });
+  }
+
+  async stop() {
+    if (!this.server) return;
+    const server = this.server;
+    this.server = null;
+    this.port = null;
+    for (const socket of this.clients) socket.close(1001, 'server-restart');
+    this.clients.clear();
+    this.pets.clear();
+    this.poses.clear();
+    this.assets.clear();
+    this.activeGameSessions.clear();
+    await new Promise((resolve) => server.close(() => resolve()));
+    this.onStatus();
+  }
+
+  accept(socket) {
+    socket.meta = {
+      authenticated: false,
+      userId: null,
+      petId: null,
+      displayName: null
+    };
+    this.clients.add(socket);
+    socket.on('message', (data) => this.handleMessage(socket, data));
+    socket.on('close', () => {
+      this.clients.delete(socket);
+      if (socket.meta.authenticated && socket.meta.petId) {
+        const petId = socket.meta.petId;
+        this.pets.delete(petId);
+        this.poses.delete(petId);
+        this.assets.delete(petId);
+        this.broadcast({ type: 'pet.remove', petId }, socket);
+      }
+      this.onStatus();
+    });
+    socket.on('error', () => this.onStatus());
+    this.onStatus();
+  }
+
+  handleMessage(socket, raw) {
+    const message = parseWireMessage(raw);
+    if (!message) return;
+    if (message.type === 'hello') {
+      this.acceptHello(socket, message);
+      return;
+    }
+    if (!socket.meta.authenticated) return;
+
+    if (message.type === 'pet.snapshot') {
+      this.acceptSnapshot(socket, message.pet);
+    } else if (message.type === 'pet.pose') {
+      this.acceptPose(socket, message.pose);
+    } else if (message.type === 'pet.interaction') {
+      const event = message.event;
+      if (!validInteraction(event) ||
+          event.actorOwnerId !== socket.meta.userId ||
+          event.actorPetId !== socket.meta.petId) return;
+      this.broadcast(message, socket);
+    } else if (message.type === 'game.event') {
+      const event = message.event;
+      if (!validGameEvent(event) ||
+          event.actorOwnerId !== socket.meta.userId ||
+          event.actorPetId !== socket.meta.petId) return;
+      this.trackGameSession(event);
+      this.broadcast(message, socket);
+    }
+  }
+
+  acceptHello(socket, message) {
+    if (socket.meta.authenticated ||
+        message.protocolVersion !== PROTOCOL_VERSION ||
+        typeof message.userId !== 'string' ||
+        typeof message.petId !== 'string') {
+      socket.close(1008, 'invalid-hello');
+      return;
+    }
+    socket.meta = {
+      authenticated: true,
+      userId: message.userId,
+      petId: message.petId,
+      displayName: String(message.displayName || '远程用户').slice(0, 40)
+    };
+    if (validAsset(message.asset)) {
+      this.assets.set(message.petId, message.asset);
+    }
+    for (const pet of this.pets.values()) {
+      this.send(socket, {
+        type: 'pet.snapshot',
+        pet: this.withAsset(pet)
+      });
+    }
+    for (const pose of this.poses.values()) {
+      this.send(socket, {
+        type: 'pet.pose',
+        pose: this.pets.has(pose.petId) ? pose : this.withAsset(pose)
+      });
+    }
+    for (const event of this.activeGameSessions.values()) {
+      this.send(socket, { type: 'game.event', event });
+    }
+    this.onStatus();
+  }
+
+  acceptSnapshot(socket, pet) {
+    if (!validPet(pet) ||
+        pet.ownerId !== socket.meta.userId ||
+        pet.petId !== socket.meta.petId) return;
+    const previous = this.pets.get(pet.petId);
+    const incomingAssetValid = validAsset(pet.asset);
+    const previousAsset = this.assets.get(pet.petId);
+    const assetChanged = incomingAssetValid && pet.asset.hash !== previousAsset?.hash;
+    if (previous && (
+      Number(pet.seq) < Number(previous.seq) ||
+      (Number(pet.seq) === Number(previous.seq) && !assetChanged)
+    )) return;
+    if (incomingAssetValid) this.assets.set(pet.petId, pet.asset);
+    const accepted = {
+      ...stripAsset(pet),
+      displayName: socket.meta.displayName
+    };
+    this.pets.set(pet.petId, accepted);
+    this.broadcast({
+      type: 'pet.snapshot',
+      pet: previous && !assetChanged ? accepted : this.withAsset(accepted)
+    }, socket);
+  }
+
+  acceptPose(socket, pose) {
+    if (!validPose(pose) ||
+        pose.ownerId !== socket.meta.userId ||
+        pose.petId !== socket.meta.petId) return;
+    const previous = this.poses.get(pose.petId);
+    if (previous && Number(pose.seq) <= Number(previous.seq)) return;
+    const accepted = {
+      ...stripAsset(pose),
+      displayName: socket.meta.displayName
+    };
+    this.poses.set(pose.petId, accepted);
+    const needsAsset = !previous && !this.pets.has(pose.petId);
+    this.broadcast({
+      type: 'pet.pose',
+      pose: needsAsset ? this.withAsset(accepted) : accepted
+    }, socket);
+  }
+
+  withAsset(value) {
+    const asset = this.assets.get(value.petId);
+    return asset ? { ...value, asset } : value;
+  }
+
+  trackGameSession(event) {
+    if (event.kind === 'session.start') {
+      this.activeGameSessions.set(event.gameId, event);
+    } else if (event.kind === 'session.end' &&
+        this.activeGameSessions.get(event.gameId)?.sessionId === event.sessionId) {
+      this.activeGameSessions.delete(event.gameId);
+    }
+  }
+
+  hasUser(userId) {
+    return [...this.clients].some((socket) =>
+      isOpen(socket) &&
+      socket.meta.authenticated &&
+      socket.meta.userId === userId
+    );
+  }
+
+  countClientsExcept(userId) {
+    return [...this.clients].filter((socket) =>
+      isOpen(socket) &&
+      socket.meta.authenticated &&
+      socket.meta.userId !== userId
+    ).length;
+  }
+
+  broadcast(message, except = null) {
+    for (const socket of this.clients) {
+      if (socket !== except) this.send(socket, message);
+    }
+  }
+
+  send(socket, message) {
+    if (!isOpen(socket)) return;
+    try {
+      socket.send(JSON.stringify(message));
+    } catch {
+      // Close/error handlers update connection state.
+    }
+  }
+}
+
 class PetNetworkManager extends EventEmitter {
   constructor({ identity, asset }) {
     super();
     this.identity = identity;
     this.asset = asset;
-    this.server = null;
+    this.relayServer = new PetRelayServer();
+    this.relayServer.onStatus = () => this.emitStatus();
     this.serverPort = null;
-    this.serverError = null;
-    this.inbound = new Set();
     this.outbound = new Map();
-    this.serverPets = new Map();
-    this.serverPoses = new Map();
     this.activeGameSessions = new Map();
     this.remoteRoutes = new Map();
     this.localSnapshot = null;
+    this.localPose = null;
+    this.localRelayUrl = null;
     this.seenInteractions = new Set();
     this.seenGameEvents = new Set();
     this.discoverySocket = null;
@@ -93,39 +478,12 @@ class PetNetworkManager extends EventEmitter {
       throw new Error('端口必须在 1024–65535 之间');
     }
     await this.stopServer();
-    this.serverError = null;
-
-    await new Promise((resolve, reject) => {
-      const server = new WebSocketServer({
-        host: '0.0.0.0',
-        port: requestedPort,
-        maxPayload: 3 * 1024 * 1024,
-        perMessageDeflate: false
-      });
-      this.server = server;
-
-      const onError = (error) => {
-        server.off('listening', onListening);
-        this.serverError = error.message;
-        this.server = null;
-        this.serverPort = null;
-        this.emitStatus();
-        reject(error);
-      };
-      const onListening = () => {
-        server.off('error', onError);
-        this.serverPort = server.address().port;
-        server.on('connection', (socket) => this.acceptInbound(socket));
-        server.on('error', (error) => {
-          this.serverError = error.message;
-          this.emitStatus();
-        });
-        this.emitStatus();
-        resolve();
-      };
-      server.once('error', onError);
-      server.once('listening', onListening);
+    await this.relayServer.start(requestedPort);
+    this.serverPort = this.relayServer.port;
+    this.localRelayUrl = this.connect(`ws://127.0.0.1:${this.serverPort}`, {
+      localRelay: true
     });
+    this.emitStatus();
   }
 
   async startAutomaticNetworking() {
@@ -246,9 +604,7 @@ class PetNetworkManager extends EventEmitter {
   connectDiscoveredPeer(userId) {
     const peer = this.discoveredPeers.get(userId);
     if (!peer) throw new Error('该设备已离开局域网，请等待重新发现');
-    const alreadyInbound = [...this.inbound].some((socket) =>
-      isOpen(socket) && socket.meta?.userId === peer.userId
-    );
+    const alreadyInbound = this.relayServer.hasUser(peer.userId);
     if (alreadyInbound) return peer.url;
     return this.connect(peer.url, { peerUserId: peer.userId });
   }
@@ -286,139 +642,16 @@ class PetNetworkManager extends EventEmitter {
   }
 
   async stopServer() {
-    if (!this.server) return;
-    const server = this.server;
-    this.server = null;
+    if (this.localRelayUrl) {
+      const socket = this.outbound.get(this.localRelayUrl);
+      if (socket) socket.close(1000, 'local-relay-stop');
+      this.outbound.delete(this.localRelayUrl);
+      this.localRelayUrl = null;
+    }
+    if (!this.relayServer.server) return;
+    await this.relayServer.stop();
     this.serverPort = null;
-    for (const socket of this.inbound) socket.close(1001, 'server-restart');
-    this.inbound.clear();
-    await new Promise((resolve) => server.close(() => resolve()));
     this.emitStatus();
-  }
-
-  acceptInbound(socket) {
-    socket.meta = { userId: null, petId: null, asset: null };
-    this.inbound.add(socket);
-    socket.on('message', (data) => this.handleInboundMessage(socket, data));
-    socket.on('close', () => {
-      this.inbound.delete(socket);
-      if (socket.meta.petId) {
-        this.serverPets.delete(socket.meta.petId);
-        this.serverPoses.delete(socket.meta.petId);
-        this.remoteRoutes.delete(socket.meta.petId);
-        this.broadcastInbound({ type: 'pet.remove', petId: socket.meta.petId }, socket);
-        this.emit('remote-pet-removed', socket.meta.petId);
-      }
-      this.emitStatus();
-    });
-    socket.on('error', () => this.emitStatus());
-    this.emitStatus();
-  }
-
-  handleInboundMessage(socket, raw) {
-    const message = this.parseMessage(raw);
-    if (!message) return;
-
-    if (message.type === 'hello') {
-      if (message.protocolVersion !== PROTOCOL_VERSION ||
-          typeof message.userId !== 'string' ||
-          typeof message.petId !== 'string') {
-        socket.close(1008, 'invalid-hello');
-        return;
-      }
-      socket.meta = {
-        userId: message.userId,
-        petId: message.petId,
-        displayName: String(message.displayName || '远程用户').slice(0, 40),
-        asset: this.validAsset(message.asset) ? message.asset : null
-      };
-      for (const pet of this.serverPets.values()) {
-        this.send(socket, { type: 'pet.snapshot', pet });
-      }
-      for (const pose of this.serverPoses.values()) {
-        this.send(socket, {
-          type: 'pet.pose',
-          pose: this.withCachedPoseAsset(pose)
-        });
-      }
-      for (const event of this.activeGameSessions.values()) {
-        this.send(socket, {
-          type: 'game.event',
-          event
-        });
-      }
-      this.emitStatus();
-      return;
-    }
-
-    if (!socket.meta.userId) return;
-    if (message.type === 'pet.snapshot') {
-      const pet = message.pet;
-      if (!this.validPet(pet) ||
-          pet.ownerId !== socket.meta.userId ||
-          pet.petId !== socket.meta.petId) return;
-      const previous = this.serverPets.get(pet.petId);
-      const incomingAssetValid = this.validAsset(pet.asset);
-      const assetChanged = incomingAssetValid && pet.asset.hash !== socket.meta.asset?.hash;
-      if (previous && (
-        Number(pet.seq) < Number(previous.seq) ||
-        (Number(pet.seq) === Number(previous.seq) && !assetChanged)
-      )) return;
-      if (incomingAssetValid) socket.meta.asset = pet.asset;
-      const accepted = {
-        ...pet,
-        displayName: socket.meta.displayName,
-        asset: socket.meta.asset || previous?.asset || null
-      };
-      this.serverPets.set(pet.petId, accepted);
-      const isNewRemote = !this.remoteRoutes.has(pet.petId);
-      this.remoteRoutes.set(pet.petId, { kind: 'inbound', socket });
-      this.emit('remote-pet-snapshot', accepted);
-      if (isNewRemote) this.emitStatus();
-      this.broadcastInbound({
-        type: 'pet.snapshot',
-        pet: previous ? this.withoutAsset(accepted) : accepted
-      }, socket);
-      return;
-    }
-
-    if (message.type === 'pet.pose') {
-      const pose = message.pose;
-      if (!this.validPose(pose) ||
-          pose.ownerId !== socket.meta.userId ||
-          pose.petId !== socket.meta.petId) return;
-      const previous = this.serverPoses.get(pose.petId);
-      if (previous && Number(pose.seq) <= Number(previous.seq)) return;
-      const accepted = {
-        ...pose,
-        displayName: socket.meta.displayName,
-        asset: socket.meta.asset || previous?.asset || null
-      };
-      this.serverPoses.set(pose.petId, accepted);
-      const isNewRemote = !this.remoteRoutes.has(pose.petId);
-      this.remoteRoutes.set(pose.petId, { kind: 'inbound', socket });
-      this.emit('remote-pet-pose', accepted);
-      if (isNewRemote) this.emitStatus();
-      this.broadcastInbound({ type: 'pet.pose', pose: accepted }, socket);
-      return;
-    }
-
-    if (message.type === 'pet.interaction') {
-      if (!this.validInteraction(message.event) ||
-          message.event.actorOwnerId !== socket.meta.userId ||
-          message.event.actorPetId !== socket.meta.petId) return;
-      this.deliverInteraction(message.event);
-      this.broadcastInbound(message, socket);
-      return;
-    }
-
-    if (message.type === 'game.event') {
-      if (!this.validGameEvent(message.event) ||
-          message.event.actorOwnerId !== socket.meta.userId ||
-          message.event.actorPetId !== socket.meta.petId) return;
-      this.deliverGameEvent(message.event);
-      this.broadcastInbound(message, socket);
-    }
   }
 
   connect(value, metadata = {}) {
@@ -432,7 +665,8 @@ class PetNetworkManager extends EventEmitter {
     const socket = new WebSocket(url, { maxPayload: 3 * 1024 * 1024, perMessageDeflate: false });
     socket.meta = {
       url,
-      peerUserId: metadata.peerUserId || null
+      peerUserId: metadata.peerUserId || null,
+      localRelay: Boolean(metadata.localRelay)
     };
     this.outbound.set(url, socket);
     socket.on('open', () => {
@@ -445,7 +679,19 @@ class PetNetworkManager extends EventEmitter {
         asset: this.asset
       });
       if (this.localSnapshot) {
-        this.send(socket, { type: 'pet.snapshot', pet: this.withLocalIdentity(this.localSnapshot) });
+        this.send(socket, {
+          type: 'pet.snapshot',
+          pet: {
+            ...this.withLocalIdentity(this.localSnapshot),
+            asset: this.asset
+          }
+        });
+      }
+      if (this.localPose) {
+        this.send(socket, { type: 'pet.pose', pose: this.localPose });
+      }
+      for (const event of this.activeGameSessions.values()) {
+        this.send(socket, { type: 'game.event', event });
       }
       this.emitStatus();
     });
@@ -511,12 +757,6 @@ class PetNetworkManager extends EventEmitter {
     if (!this.validPet(snapshot)) return;
     const pet = this.withLocalIdentity(snapshot);
     this.localSnapshot = pet;
-    const hadLocalPet = this.serverPets.has(pet.petId);
-    this.serverPets.set(pet.petId, { ...pet, asset: this.asset });
-    this.broadcastInbound({
-      type: 'pet.snapshot',
-      pet: hadLocalPet ? pet : { ...pet, asset: this.asset }
-    });
     for (const socket of this.outbound.values()) {
       this.send(socket, { type: 'pet.snapshot', pet });
     }
@@ -531,11 +771,10 @@ class PetNetworkManager extends EventEmitter {
       displayName: this.identity.displayName,
       protocolVersion: PROTOCOL_VERSION
     };
-    const previous = this.serverPoses.get(accepted.petId);
+    const previous = this.localPose;
     if (previous && Number(accepted.seq) <= Number(previous.seq)) return false;
-    this.serverPoses.set(accepted.petId, accepted);
+    this.localPose = accepted;
     const message = { type: 'pet.pose', pose: accepted };
-    this.broadcastInbound(message);
     for (const socket of this.outbound.values()) this.send(socket, message);
     return true;
   }
@@ -544,15 +783,10 @@ class PetNetworkManager extends EventEmitter {
     if (!this.validAsset(asset)) return false;
     this.asset = asset;
     if (this.localSnapshot) {
-      this.serverPets.set(this.identity.petId, {
-        ...this.withLocalIdentity(this.localSnapshot),
-        asset
-      });
       const message = {
         type: 'pet.snapshot',
         pet: { ...this.withLocalIdentity(this.localSnapshot), asset }
       };
-      this.broadcastInbound(message);
       for (const socket of this.outbound.values()) this.send(socket, message);
     }
     return true;
@@ -568,19 +802,6 @@ class PetNetworkManager extends EventEmitter {
     };
   }
 
-  withoutAsset(pet) {
-    const { asset: _asset, ...wirePet } = pet;
-    return wirePet;
-  }
-
-  withCachedPoseAsset(pose) {
-    const cachedAsset = this.validAsset(pose.asset)
-      ? pose.asset
-      : this.serverPets.get(pose.petId)?.asset ||
-        (pose.petId === this.identity.petId ? this.asset : null);
-    return cachedAsset ? { ...pose, asset: cachedAsset } : pose;
-  }
-
   sendInteraction(targetPetId, action) {
     if (!ALLOWED_INTERACTIONS.has(action) || typeof targetPetId !== 'string') return;
     const event = {
@@ -593,14 +814,10 @@ class PetNetworkManager extends EventEmitter {
     };
     this.seenInteractions.add(event.eventId);
     const route = this.remoteRoutes.get(targetPetId);
-    if (route?.kind === 'inbound' && isOpen(route.socket)) {
-      this.broadcastInbound({ type: 'pet.interaction', event });
-      this.emit('pet-interaction', event);
-    } else if (route?.kind === 'outbound' && isOpen(route.socket)) {
+    if (route?.kind === 'outbound' && isOpen(route.socket)) {
       this.send(route.socket, { type: 'pet.interaction', event });
       this.emit('pet-interaction', event);
     } else {
-      this.broadcastInbound({ type: 'pet.interaction', event });
       for (const socket of this.outbound.values()) {
         this.send(socket, { type: 'pet.interaction', event });
       }
@@ -621,7 +838,6 @@ class PetNetworkManager extends EventEmitter {
     this.seenGameEvents.add(event.eventId);
     this.trackGameSession(event);
     const message = { type: 'game.event', event };
-    this.broadcastInbound(message);
     for (const socket of this.outbound.values()) this.send(socket, message);
     this.trimSeenGameEvents();
     return true;
@@ -637,7 +853,6 @@ class PetNetworkManager extends EventEmitter {
   deliverGameEvent(event) {
     if (this.seenGameEvents.has(event.eventId)) return;
     this.seenGameEvents.add(event.eventId);
-    this.trackGameSession(event);
     this.emit('game-event', event);
     this.trimSeenGameEvents();
   }
@@ -668,12 +883,6 @@ class PetNetworkManager extends EventEmitter {
     }
   }
 
-  broadcastInbound(message, except = null) {
-    for (const socket of this.inbound) {
-      if (socket !== except) this.send(socket, message);
-    }
-  }
-
   send(socket, message) {
     if (!isOpen(socket)) return;
     try {
@@ -684,168 +893,61 @@ class PetNetworkManager extends EventEmitter {
   }
 
   parseMessage(raw) {
-    try {
-      return JSON.parse(Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw));
-    } catch {
-      return null;
-    }
+    return parseWireMessage(raw);
   }
 
   validAsset(asset) {
-    return asset && typeof asset.hash === 'string' &&
-      typeof asset.dataUrl === 'string' &&
-      /^data:image\/(?:png|jpeg|webp);base64,/i.test(asset.dataUrl) &&
-      asset.dataUrl.length < 1200000 &&
-      (!asset.profile || this.validProfile(asset.profile));
+    return validAsset(asset);
   }
 
   validProfile(profile) {
-    if (!profile || typeof profile !== 'object') return false;
-    let serializedLength;
-    try {
-      serializedLength = JSON.stringify(profile).length;
-    } catch {
-      return false;
-    }
-    if (serializedLength > 12000 ||
-        Number(profile.formatVersion) !== 3 ||
-        typeof profile.id !== 'string' ||
-        !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(profile.id) ||
-        typeof profile.name !== 'string' ||
-        profile.sprite?.cellWidth !== 192 ||
-        profile.sprite?.cellHeight !== 208 ||
-        profile.sprite?.columns !== 8 ||
-        !Number.isFinite(Number(profile.sprite?.anchor?.x)) ||
-        !Number.isFinite(Number(profile.sprite?.anchor?.y)) ||
-        Number(profile.sprite.anchor.x) < 0 ||
-        Number(profile.sprite.anchor.x) > 1 ||
-        Number(profile.sprite.anchor.y) < 0 ||
-        Number(profile.sprite.anchor.y) > 1 ||
-        !profile.animations ||
-        typeof profile.animations !== 'object' ||
-        Array.isArray(profile.animations) ||
-        !profile.animations.idle ||
-        !profile.animations['move-right']) return false;
-    for (const [name, animation] of Object.entries(profile.animations)) {
-      if (!ANIMATION_ROWS.has(name) || !animation || typeof animation !== 'object') return false;
-      if (animation.source !== undefined) {
-        if (!ANIMATION_ROWS.has(animation.source) ||
-            !profile.animations[animation.source] ||
-            animation.row !== undefined ||
-            animation.frames !== undefined ||
-            animation.fps !== undefined ||
-            animation.playback !== undefined) return false;
-        continue;
-      }
-      if (Number(animation.row) !== ANIMATION_ROWS.get(name) ||
-          !Array.isArray(animation.frames) ||
-          animation.frames.length < 1 ||
-          animation.frames.length > 8 ||
-          animation.frames.some((frame) =>
-            !Number.isInteger(frame) || frame < 0 || frame > 7
-          ) ||
-          !Number.isFinite(Number(animation.fps)) ||
-          Number(animation.fps) <= 0 ||
-          Number(animation.fps) > 30 ||
-          !['loop', 'once', 'once-hold'].includes(animation.playback)) return false;
-    }
-    return profile.defaultAnimation === 'idle';
+    return validProfile(profile);
   }
 
   validPet(pet) {
-    return pet && typeof pet === 'object' &&
-      typeof pet.petId === 'string' &&
-      typeof pet.ownerId === 'string' &&
-      typeof pet.state === 'string' &&
-      Number.isFinite(Number(pet.seq)) &&
-      pet.space && Number.isFinite(Number(pet.space.u)) &&
-      Number.isFinite(Number(pet.space.v));
+    return validPet(pet);
   }
 
   validPose(pose) {
-    return pose && typeof pose === 'object' &&
-      typeof pose.petId === 'string' &&
-      typeof pose.ownerId === 'string' &&
-      Number.isFinite(Number(pose.seq)) &&
-      typeof pose.sceneId === 'string' &&
-      /^[a-z][a-z0-9-]{0,39}$/.test(pose.sceneId) &&
-      typeof pose.sessionId === 'string' &&
-      pose.sessionId.length > 0 &&
-      pose.sessionId.length <= 100 &&
-      typeof pose.scenePose === 'string' &&
-      /^[a-z][a-z0-9-]{0,63}$/.test(pose.scenePose) &&
-      BASE_POSES.has(pose.basePose) &&
-      (!pose.sceneSpace || (
-        typeof pose.sceneSpace === 'object' &&
-        Number(pose.sceneSpace.coordinateVersion) === 1 &&
-        Number.isFinite(Number(pose.sceneSpace.u)) &&
-        Number.isFinite(Number(pose.sceneSpace.v)) &&
-        Number.isFinite(Number(pose.sceneSpace.velocityU || 0)) &&
-        Number.isFinite(Number(pose.sceneSpace.velocityV || 0))
-      )) &&
-      pose.space &&
-      Number.isFinite(Number(pose.space.u)) &&
-      Number.isFinite(Number(pose.space.v)) &&
-      (!pose.transform || (
-        typeof pose.transform === 'object' &&
-        Number.isFinite(Number(pose.transform.rotation || 0)) &&
-        Number.isFinite(Number(pose.transform.opacity ?? 1))
-      ));
+    return validPose(pose);
   }
 
   validInteraction(event) {
-    return event && typeof event.eventId === 'string' &&
-      ALLOWED_INTERACTIONS.has(event.action) &&
-      typeof event.targetPetId === 'string' &&
-      typeof event.actorPetId === 'string' &&
-      typeof event.actorOwnerId === 'string';
+    return validInteraction(event);
   }
 
   validGameEvent(event) {
-    return event && typeof event === 'object' &&
-      typeof event.eventId === 'string' &&
-      /^[a-z][a-z0-9-]{0,39}$/.test(event.gameId) &&
-      typeof event.sessionId === 'string' &&
-      event.sessionId.length > 0 &&
-      event.sessionId.length <= 100 &&
-      Number.isInteger(Number(event.seq)) &&
-      Number(event.seq) > 0 &&
-      ALLOWED_GAME_EVENTS.has(event.kind) &&
-      typeof event.actorPetId === 'string' &&
-      typeof event.actorOwnerId === 'string' &&
-      (!event.payload || (
-        typeof event.payload === 'object' &&
-        JSON.stringify(event.payload).length <= 16000
-      ));
+    return validGameEvent(event);
   }
 
   status() {
     return {
       identity: this.identity,
       server: {
-        running: Boolean(this.server && this.serverPort),
+        running: Boolean(this.relayServer.server && this.relayServer.port),
         port: this.serverPort,
         addresses: this.serverPort ? localAddresses(this.serverPort) : [],
-        error: this.serverError
+        error: this.relayServer.error
       },
-      inboundCount: [...this.inbound].filter(isOpen).length,
-      outbound: [...this.outbound.entries()].map(([url, socket]) => ({
-        url,
-        state: ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'][socket.readyState] || 'UNKNOWN',
-        error: socket.lastError || null,
-        peerUserId: socket.meta?.peerUserId || null
-      })),
+      inboundCount: this.relayServer.countClientsExcept(this.identity.userId),
+      outbound: [...this.outbound.entries()]
+        .filter(([, socket]) => !socket.meta?.localRelay)
+        .map(([url, socket]) => ({
+          url,
+          state: ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'][socket.readyState] || 'UNKNOWN',
+          error: socket.lastError || null,
+          peerUserId: socket.meta?.peerUserId || null
+        })),
       discovery: {
         running: Boolean(this.discoverySocket && this.discoveryPort),
         port: this.discoveryPort,
         error: this.discoveryError,
         peers: [...this.discoveredPeers.values()].map((peer) => ({
           ...peer,
-          connected: [...this.inbound].some((socket) =>
-            isOpen(socket) && socket.meta?.userId === peer.userId
-          ) || [...this.outbound.values()].some((socket) =>
-            isOpen(socket) && socket.meta?.peerUserId === peer.userId
-          )
+          connected: this.relayServer.hasUser(peer.userId) ||
+            [...this.outbound.values()].some((socket) =>
+              isOpen(socket) && socket.meta?.peerUserId === peer.userId
+            )
         }))
       },
       remotePetCount: this.remoteRoutes.size
@@ -866,6 +968,7 @@ class PetNetworkManager extends EventEmitter {
 
 module.exports = {
   PetNetworkManager,
+  PetRelayServer,
   PROTOCOL_VERSION,
   NETWORK_PORT,
   DISCOVERY_PORT,

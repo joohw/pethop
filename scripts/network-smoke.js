@@ -193,6 +193,7 @@ async function main() {
     assert.equal(receivedPose.space.u, 0.44);
     assert.equal(receivedPose.sceneSpace.u, 0.44);
     assert.equal(receivedPose.sceneSpace.v, 0.35);
+    assert.equal(receivedPose.asset, undefined);
 
     assert.equal(alpha.status().remotePetCount, 1);
     assert.equal(beta.status().inboundCount, 1);

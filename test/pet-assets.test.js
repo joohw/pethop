@@ -6,6 +6,8 @@ const test = require('node:test');
 const assetRoot = path.join(__dirname, '..', 'assets', 'pets', 'default');
 const manifestPath = path.join(assetRoot, 'default.pet.json');
 const exampleManifestPath = path.join(__dirname, '..', 'examples', 'orange-owl.pet.json');
+const auroraRoot = path.join(__dirname, '..', 'assets', 'pets', 'aurora-owl');
+const auroraManifestPath = path.join(auroraRoot, 'aurora-owl.pet.json');
 
 function readWebpSize(filePath) {
   const webp = fs.readFileSync(filePath);
@@ -78,4 +80,20 @@ test('default pet is a pethop v3 animated atlas', () => {
     readWebpSize(path.join(assetRoot, manifest.sprite.image)),
     { width: 1536, height: 1872 }
   );
+});
+
+test('Aurora Owl is a complete selectable pethop v3 pet', () => {
+  const manifest = JSON.parse(fs.readFileSync(auroraManifestPath, 'utf8'));
+  assert.equal(manifest.formatVersion, 3);
+  assert.equal(manifest.id, 'aurora-owl');
+  assert.equal(manifest.name, '极光雪鸮');
+  assert.deepEqual(
+    Object.keys(manifest.animations),
+    ['idle', 'move-right', 'move-left', 'move-up', 'move-down', 'hit', 'dizzy', 'sleep', 'interact']
+  );
+  assert.deepEqual(
+    readWebpSize(path.join(auroraRoot, manifest.sprite.image)),
+    { width: 1536, height: 1872 }
+  );
+  assert.ok(fs.statSync(path.join(auroraRoot, manifest.sprite.image)).size < 900000);
 });

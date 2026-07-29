@@ -2,10 +2,63 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   PetNetworkManager,
+  PetRelayServer,
   PROTOCOL_VERSION,
   NETWORK_PORT,
   DISCOVERY_TYPE
 } = require('../src/network-manager');
+
+test('relay server keeps pet assets separate from high-frequency state', () => {
+  const relay = new PetRelayServer();
+  const messages = [];
+  relay.broadcast = (message) => messages.push(message);
+  const socket = {
+    meta: {
+      authenticated: true,
+      userId: 'owner-a',
+      petId: 'pet-a',
+      displayName: 'Alpha'
+    }
+  };
+  const asset = {
+    hash: 'asset-a',
+    dataUrl: 'data:image/png;base64,iVBORw0KGgo='
+  };
+  const space = { u: 0.2, v: 0.4 };
+
+  relay.assets.set('pet-a', asset);
+  relay.acceptSnapshot(socket, {
+    petId: 'pet-a',
+    ownerId: 'owner-a',
+    seq: 1,
+    state: 'idle',
+    space
+  });
+  relay.acceptSnapshot(socket, {
+    petId: 'pet-a',
+    ownerId: 'owner-a',
+    seq: 2,
+    state: 'move-right',
+    space
+  });
+  relay.acceptPose(socket, {
+    petId: 'pet-a',
+    ownerId: 'owner-a',
+    seq: 3,
+    sceneId: 'runner',
+    sessionId: 'shared-runner',
+    scenePose: 'runner-ground',
+    basePose: 'move-right',
+    space
+  });
+
+  assert.equal('identity' in relay, false);
+  assert.equal(relay.pets.get('pet-a').asset, undefined);
+  assert.equal(relay.poses.get('pet-a').asset, undefined);
+  assert.equal(messages[0].pet.asset.hash, 'asset-a');
+  assert.equal(messages[1].pet.asset, undefined);
+  assert.equal(messages[2].pose.asset, undefined);
+});
 
 function manager(userId = 'device-a') {
   return new PetNetworkManager({

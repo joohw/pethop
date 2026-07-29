@@ -235,6 +235,8 @@
 
   const NETWORK_SYNCED_GAME_IDS = new Set(['runner', 'ski-adventure']);
   const advertisedGameSessions = new Map();
+  const remoteScenePoses = new window.PetGameRuntime.RemoteScenePoseBuffer();
+  const remoteDesktopSnapshots = new Map();
   const remotePets = new Map();
   const interactionParticles = [];
   const petCollider = {
@@ -406,6 +408,7 @@
     slingshotLaunched = false;
     fsm.transition(State.IDLE, reason);
     gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
+    syncRemoteScenePresentations();
     setInteractive(petHovered || Boolean(remoteHovered));
   }
 
@@ -417,15 +420,18 @@
     if (advertisedSession && !options.sessionId) {
       if (gameRuntime.active?.gameId === advertisedSession.gameId &&
           gameRuntime.active?.sessionId === advertisedSession.sessionId) {
+        syncRemoteScenePresentations();
         setInteractive(true);
         return;
       }
       if (gameRuntime.join(advertisedSession)) {
+        syncRemoteScenePresentations();
         setInteractive(true);
         return;
       }
     }
     gameRuntime.start(gameId, options);
+    syncRemoteScenePresentations();
     setInteractive(true);
   }
 
@@ -741,10 +747,19 @@
   const coordinateMappingSelfTestPassed = runCoordinateMappingSelfTest();
   window.__petDebug.coordinateMappingSelfTestPassed = coordinateMappingSelfTestPassed;
 
-  function receiveRemotePet(snapshot) {
+  function receiveRemotePet(snapshot, options = {}) {
     if (!snapshot || typeof snapshot.petId !== 'string' || !snapshot.space) return;
     const existing = remotePets.get(snapshot.petId);
-    if (existing && Number(snapshot.seq) <= Number(existing.seq)) return;
+    const previousSequence = Number(existing?.seq);
+    if (existing && !options.force &&
+        Number(snapshot.seq) <= previousSequence) return;
+    if (!snapshot.publicPose && !options.skipDesktopCache) {
+      const previous = remoteDesktopSnapshots.get(snapshot.petId);
+      remoteDesktopSnapshots.set(snapshot.petId, {
+        ...snapshot,
+        ...(snapshot.asset ? {} : { asset: previous?.asset })
+      });
+    }
     const remote = existing || {
       petId: snapshot.petId,
       ownerId: snapshot.ownerId,
@@ -814,7 +829,9 @@
     remote.stateAgeMs = Number(snapshot.stateAgeMs) || 0;
     remote.stateReceivedAt = receivedAt;
     remote.direction = snapshot.direction || 1;
-    remote.seq = Number(snapshot.seq);
+    remote.seq = options.preserveSequence && Number.isFinite(previousSequence)
+      ? Math.max(previousSequence, Number(snapshot.seq))
+      : Number(snapshot.seq);
     remote.displayName = snapshot.displayName || remote.displayName;
     remote.space = snapshot.space;
     remote.targetDisplayId = snapshot.targetDisplayId;
@@ -970,9 +987,10 @@
     return states[basePose] || State.IDLE;
   }
 
-  function receiveRemotePose(pose) {
+  function applyRemoteScenePose(pose) {
     if (!pose || typeof pose.petId !== 'string' || !pose.space) return;
     const direction = Number(pose.transform?.direction) < 0 ? -1 : 1;
+    const existing = remotePets.get(pose.petId);
     receiveRemotePet({
       ...pose,
       publicPose: true,
@@ -980,6 +998,10 @@
       stateAgeMs: 0,
       direction,
       rotation: Number(pose.transform?.rotation) || 0
+    }, {
+      force: Boolean(existing &&
+        (existing.sceneId !== pose.sceneId ||
+         existing.sessionId !== pose.sessionId))
     });
     const remote = remotePets.get(pose.petId);
     if (!remote || Number(remote.seq) !== Number(pose.seq)) return;
@@ -990,6 +1012,37 @@
     remote.basePose = pose.basePose;
     remote.opacity = Math.max(0, Math.min(1, Number(pose.transform?.opacity) || 0));
     remote.publicRotation = Number(pose.transform?.rotation) || 0;
+  }
+
+  function receiveRemotePose(pose) {
+    if (!remoteScenePoses.update(pose)) return;
+    if (!window.PetGameRuntime.isSameSceneSession(gameRuntime.active, pose)) return;
+    applyRemoteScenePose(pose);
+  }
+
+  function restoreRemoteDesktopPresentation(petId) {
+    const snapshot = remoteDesktopSnapshots.get(petId);
+    if (!snapshot) {
+      remotePets.delete(petId);
+      return;
+    }
+    receiveRemotePet(snapshot, {
+      force: true,
+      preserveSequence: true,
+      skipDesktopCache: true
+    });
+  }
+
+  function syncRemoteScenePresentations() {
+    for (const remote of [...remotePets.values()]) {
+      if (remote.sceneId &&
+          !window.PetGameRuntime.isSameSceneSession(gameRuntime.active, remote)) {
+        restoreRemoteDesktopPresentation(remote.petId);
+      }
+    }
+    for (const pose of remoteScenePoses.matching(gameRuntime.active)) {
+      applyRemoteScenePose(pose);
+    }
   }
 
   function spawnHearts(x, y) {
@@ -1802,10 +1855,10 @@
     if (state === State.WALK_RIGHT || state === State.DRAG_RIGHT || state === State.AIM_RIGHT) {
       return 'move-right';
     }
-    if (state === State.DRAG_UP || state === State.AIM_UP ||
-        state === State.FLY_RISE_LEFT || state === State.FLY_RISE_RIGHT) return 'move-up';
-    if (state === State.DRAG_DOWN ||
-        state === State.FLY_FALL_LEFT || state === State.FLY_FALL_RIGHT) return 'move-down';
+    if (state === State.FLY_RISE_LEFT || state === State.FLY_RISE_RIGHT ||
+        state === State.FLY_FALL_LEFT || state === State.FLY_FALL_RIGHT) return 'move-up';
+    if (state === State.DRAG_DOWN) return 'move-down';
+    if (state === State.DRAG_UP || state === State.AIM_UP) return 'idle';
     if (state === State.IMPACT ||
         state === State.PUNCHED_LEFT || state === State.PUNCHED_RIGHT) return 'hit';
     if (state === State.HEART) return 'interact';
@@ -1991,6 +2044,8 @@
   window.desktopPet.onRemotePetPose(receiveRemotePose);
   window.desktopPet.onRemotePetRemoved((petId) => {
     remotePets.delete(petId);
+    remoteScenePoses.remove(petId);
+    remoteDesktopSnapshots.delete(petId);
   });
   window.desktopPet.onPetInteraction(applyInteraction);
   window.desktopPet.onGameEvent((event) => {
@@ -2005,11 +2060,13 @@
       if (advertised?.sessionId === event.sessionId) {
         advertisedGameSessions.delete(event.gameId);
       }
+      remoteScenePoses.clearSession(event.gameId, event.sessionId);
     }
     gameRuntime.receive(event);
     if (!gameRuntime.active) {
       fsm.transition(State.IDLE, 'remote-game-exit');
       gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
+      syncRemoteScenePresentations();
     }
   });
   window.desktopPet.onRemoteInteractionCommand(({ targetPetId, action }) => {

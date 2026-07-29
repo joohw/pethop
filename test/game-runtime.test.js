@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const {
   GameModeRuntime,
   GameRegistry,
+  RemoteScenePoseBuffer,
   ScenePetRegistry,
+  isSameSceneSession,
   normalizeSceneInput
 } = require('../src/game-runtime');
 const { RunnerGame, seededRandom } = require('../src/runner-game');
@@ -55,6 +57,52 @@ test('runtime emits ordered session and input events', () => {
     phase: 'trigger'
   });
   assert.deepEqual(inputs, [{ control: 'jump', phase: 'trigger' }]);
+});
+
+test('remote scene poses stay buffered until the local pet joins the same session', () => {
+  const poses = new RemoteScenePoseBuffer();
+  const pose = {
+    petId: 'remote-pet',
+    sceneId: 'ski-adventure',
+    sessionId: 'shared-slope',
+    seq: 4
+  };
+
+  assert.equal(poses.update(pose), true);
+  assert.equal(isSameSceneSession({
+    gameId: 'default',
+    sessionId: 'desktop-default'
+  }, pose), false);
+  assert.deepEqual(poses.matching({
+    gameId: 'default',
+    sessionId: 'desktop-default'
+  }), []);
+  assert.deepEqual(poses.matching({
+    gameId: 'ski-adventure',
+    sessionId: 'shared-slope'
+  }), [pose]);
+});
+
+test('remote scene pose buffer rejects stale poses and clears ended sessions', () => {
+  const poses = new RemoteScenePoseBuffer();
+  assert.equal(poses.update({
+    petId: 'remote-pet',
+    sceneId: 'runner',
+    sessionId: 'shared-run',
+    seq: 5
+  }), true);
+  assert.equal(poses.update({
+    petId: 'remote-pet',
+    sceneId: 'runner',
+    sessionId: 'shared-run',
+    seq: 4
+  }), false);
+
+  poses.clearSession('runner', 'shared-run');
+  assert.deepEqual(poses.matching({
+    gameId: 'runner',
+    sessionId: 'shared-run'
+  }), []);
 });
 
 test('runtime joins a remote session with the advertised seed and session id', () => {

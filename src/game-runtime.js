@@ -97,6 +97,52 @@
     }
   }
 
+  function isSameSceneSession(active, value) {
+    return Boolean(
+      active &&
+      active.gameId !== 'default' &&
+      value &&
+      value.sceneId === active.gameId &&
+      value.sessionId === active.sessionId
+    );
+  }
+
+  class RemoteScenePoseBuffer {
+    constructor() {
+      this.poses = new Map();
+    }
+
+    update(pose) {
+      if (!pose ||
+          typeof pose.petId !== 'string' ||
+          !pose.petId ||
+          typeof pose.sceneId !== 'string' ||
+          typeof pose.sessionId !== 'string') return false;
+      const previous = this.poses.get(pose.petId);
+      if (previous && Number(pose.seq) <= Number(previous.seq)) return false;
+      this.poses.set(pose.petId, pose);
+      return true;
+    }
+
+    remove(petId) {
+      return this.poses.delete(petId);
+    }
+
+    clearSession(gameId, sessionId) {
+      for (const [petId, pose] of this.poses) {
+        if (pose.sceneId === gameId && pose.sessionId === sessionId) {
+          this.poses.delete(petId);
+        }
+      }
+    }
+
+    matching(active) {
+      return [...this.poses.values()].filter((pose) =>
+        isSameSceneSession(active, pose)
+      );
+    }
+  }
+
   class GameModeRuntime {
     constructor({
       registry,
@@ -333,8 +379,10 @@
     GameModeRuntime,
     GameRegistry,
     InputPhase,
+    RemoteScenePoseBuffer,
     ScenePetRegistry,
     SessionState,
+    isSameSceneSession,
     normalizeSceneInput
   };
 });
