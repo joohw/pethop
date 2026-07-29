@@ -196,6 +196,13 @@ async function main() {
       kind: 'session.start',
       payload: { seed: 20260729 }
     }), true);
+    assert.equal(poseOnlyHost.sendGameEvent({
+      gameId: 'runner',
+      sessionId: 'late-runner-session',
+      seq: 1,
+      kind: 'session.start',
+      payload: { seed: 71642 }
+    }), true);
     await poseOnlyHost.startServer(0);
     const latePoseSeen = waitFor((done) => {
       lateClient.on('remote-pet-pose', (remotePose) => {
@@ -207,13 +214,21 @@ async function main() {
         if (event.sessionId === 'late-session') done(event);
       });
     });
+    const lateRunnerSessionSeen = waitFor((done) => {
+      lateClient.on('game-event', (event) => {
+        if (event.sessionId === 'late-runner-session') done(event);
+      });
+    });
     lateClient.connect(`ws://127.0.0.1:${poseOnlyHost.serverPort}`);
     const latePose = await latePoseSeen;
     const lateSession = await lateSessionSeen;
+    const lateRunnerSession = await lateRunnerSessionSeen;
     assert.equal(latePose.asset.hash, asset.hash);
     assert.ok(latePose.asset.profile.animations['move-up']);
     assert.equal(lateSession.kind, 'session.start');
     assert.equal(lateSession.payload.seed, 20260729);
+    assert.equal(lateRunnerSession.kind, 'session.start');
+    assert.equal(lateRunnerSession.payload.seed, 71642);
     assert.equal(poseOnlyHost.sendGameEvent({
       gameId: 'ski-adventure',
       sessionId: 'late-session',
@@ -221,7 +236,15 @@ async function main() {
       kind: 'session.end',
       payload: { reason: 'smoke-complete' }
     }), true);
-    assert.equal(poseOnlyHost.activeGameSession, null);
+    assert.equal(poseOnlyHost.activeGameSessions.size, 1);
+    assert.equal(poseOnlyHost.sendGameEvent({
+      gameId: 'runner',
+      sessionId: 'late-runner-session',
+      seq: 2,
+      kind: 'session.end',
+      payload: { reason: 'smoke-complete' }
+    }), true);
+    assert.equal(poseOnlyHost.activeGameSessions.size, 0);
 
     process.stdout.write('network smoke test passed\n');
   } finally {

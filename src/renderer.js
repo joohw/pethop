@@ -234,6 +234,7 @@
   let slingshotLaunched = false;
 
   const NETWORK_SYNCED_GAME_IDS = new Set(['runner', 'ski-adventure']);
+  const advertisedGameSessions = new Map();
   const remotePets = new Map();
   const interactionParticles = [];
   const petCollider = {
@@ -410,6 +411,20 @@
 
   function startGameMode(gameId, options = {}) {
     pointerMode = null;
+    const advertisedSession = NETWORK_SYNCED_GAME_IDS.has(gameId)
+      ? advertisedGameSessions.get(gameId)
+      : null;
+    if (advertisedSession && !options.sessionId) {
+      if (gameRuntime.active?.gameId === advertisedSession.gameId &&
+          gameRuntime.active?.sessionId === advertisedSession.sessionId) {
+        setInteractive(true);
+        return;
+      }
+      if (gameRuntime.join(advertisedSession)) {
+        setInteractive(true);
+        return;
+      }
+    }
     gameRuntime.start(gameId, options);
     setInteractive(true);
   }
@@ -1939,8 +1954,15 @@
   window.desktopPet.onGameEvent((event) => {
     if (event.kind === 'session.start' &&
         NETWORK_SYNCED_GAME_IDS.has(event.gameId)) {
-      if (gameRuntime.join(event)) setInteractive(true);
+      advertisedGameSessions.set(event.gameId, event);
       return;
+    }
+    if (event.kind === 'session.end' &&
+        NETWORK_SYNCED_GAME_IDS.has(event.gameId)) {
+      const advertised = advertisedGameSessions.get(event.gameId);
+      if (advertised?.sessionId === event.sessionId) {
+        advertisedGameSessions.delete(event.gameId);
+      }
     }
     gameRuntime.receive(event);
     if (!gameRuntime.active) {

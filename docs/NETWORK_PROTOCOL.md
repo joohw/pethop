@@ -355,7 +355,7 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 - `actorPetId` 和 `actorOwnerId` 是字符串；入站连接必须与 `hello` 身份一致。
 - 可选 `payload` 必须是对象，序列化后不超过 16 KB。
 
-网络管理器通过 `eventId` 防止 P2P 环路重复，游戏运行时再按每个参与者的 `seq` 拒绝乱序或重复事件。监听方缓存当前活动的 `session.start`，并在新连接完成 `hello` 后重放，因此晚加入客户端也能进入当前场景；匹配的 `session.end` 会清除缓存。Runner 和滑雪大冒险收到远程 `session.start` 后，会使用相同的 `gameId + sessionId + seed` 自动进入场景并回复 `session.join`；弹弓不会自动加入。参与者列表、邀请确认、逻辑 tick 和权威结算留给未来房间层。
+网络管理器按 `gameId` 缓存各活动会话的 `session.start`，并在新连接完成 `hello` 后逐一重放；匹配的 `session.end` 会清除对应游戏缓存。它同时通过 `eventId` 防止 P2P 环路重复，游戏运行时再按每个参与者的 `seq` 拒绝乱序或重复事件。Runner 和滑雪大冒险收到远程 `session.start` 后只记录可加入会话，不自动切换场景；本机用户之后主动进入同一种游戏时，才使用相同的 `gameId + sessionId + seed` 加入并回复 `session.join`。弹弓始终独立。参与者列表、邀请确认、逻辑 tick 和权威结算留给未来房间层。
 
 当 `kind` 为 `input` 时，运行时要求 `payload` 符合通用场景输入：
 

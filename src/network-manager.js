@@ -72,7 +72,7 @@ class PetNetworkManager extends EventEmitter {
     this.outbound = new Map();
     this.serverPets = new Map();
     this.serverPoses = new Map();
-    this.activeGameSession = null;
+    this.activeGameSessions = new Map();
     this.remoteRoutes = new Map();
     this.localSnapshot = null;
     this.seenInteractions = new Set();
@@ -341,10 +341,10 @@ class PetNetworkManager extends EventEmitter {
           pose: this.withCachedPoseAsset(pose)
         });
       }
-      if (this.activeGameSession) {
+      for (const event of this.activeGameSessions.values()) {
         this.send(socket, {
           type: 'game.event',
-          event: this.activeGameSession
+          event
         });
       }
       this.emitStatus();
@@ -644,11 +644,10 @@ class PetNetworkManager extends EventEmitter {
 
   trackGameSession(event) {
     if (event.kind === 'session.start') {
-      this.activeGameSession = event;
+      this.activeGameSessions.set(event.gameId, event);
     } else if (event.kind === 'session.end' &&
-        this.activeGameSession?.gameId === event.gameId &&
-        this.activeGameSession?.sessionId === event.sessionId) {
-      this.activeGameSession = null;
+        this.activeGameSessions.get(event.gameId)?.sessionId === event.sessionId) {
+      this.activeGameSessions.delete(event.gameId);
     }
   }
 
