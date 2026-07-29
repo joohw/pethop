@@ -5,6 +5,7 @@ const test = require('node:test');
 
 const assetRoot = path.join(__dirname, '..', 'assets', 'pets', 'default');
 const manifestPath = path.join(assetRoot, 'default.pet.json');
+const exampleManifestPath = path.join(__dirname, '..', 'examples', 'orange-owl.pet.json');
 
 function readWebpSize(filePath) {
   const webp = fs.readFileSync(filePath);
@@ -36,6 +37,7 @@ function readWebpSize(filePath) {
 
 test('default pet is a pethop v3 animated atlas', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const exampleManifest = JSON.parse(fs.readFileSync(exampleManifestPath, 'utf8'));
   assert.equal(manifest.formatVersion, 3);
   assert.equal(manifest.id, 'orange-owl');
   assert.deepEqual(manifest.sprite, {
@@ -53,6 +55,14 @@ test('default pet is a pethop v3 animated atlas', () => {
     source: 'move-right',
     flipX: true
   });
+  assert.deepEqual(
+    manifest.animations['move-down'].frames,
+    [0, 1, 2, 3, 2, 1, 0, 1]
+  );
+  assert.deepEqual(
+    exampleManifest.animations['move-down'].frames,
+    manifest.animations['move-down'].frames
+  );
   assert.deepEqual(Object.keys(manifest.animations), [
     'idle',
     'move-right',

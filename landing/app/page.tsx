@@ -1,53 +1,61 @@
 import Image from "next/image";
 
-const states = [
-  "等待装填",
-  "向上瞄准",
-  "左侧上升",
-  "右侧下落",
-  "碰撞反弹",
-  "落地缓冲",
-  "原地待机",
-  "左右爬行",
-];
+const windowsDownloadUrl =
+  "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/v2.0.2/AngryOwlPet-2.0.2-setup.exe";
+const macDownloadUrl =
+  "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/v2.0.2/AngryOwlPet-2.0.2-universal.dmg";
 
-const features = [
+const games = [
   {
     number: "01",
-    label: "弹射物理",
-    title: "拖住，瞄准，松手。",
-    copy: "一只弹弓，一条预测轨迹，再加一点随机技能。火箭冲刺、超级弹跳、低重力和混沌旋风，每次出发都不一样。",
+    label: "SLINGSHOT",
+    title: "弹弓互动",
+    copy: "拖拽宠物、调整方向，再松手发射。角色的动作、碰撞和落地反应都会进入玩法。",
+    visual: "physics",
   },
   {
     number: "02",
-    label: "有限状态机",
-    title: "不是贴纸，是会生活的角色。",
-    copy: "从装填、瞄准到飞行、碰撞、落地和爬行，清晰的状态让宠物对每一次拖拽和撞击都有自然回应。",
+    label: "RUNNER",
+    title: "桌面跑酷",
+    copy: "让自己的宠物跳过障碍、收集物品。小游戏沿用同一套角色形象与动画状态。",
+    visual: "states",
   },
   {
     number: "03",
-    label: "跨屏移动",
-    title: "桌面边界就是游乐场。",
-    copy: "支持 Windows 与 macOS，宠物和发射器都能跨显示器移动。它会撞向屏幕边缘，也会在停下后自己散步。",
+    label: "SKI",
+    title: "滑雪冒险",
+    copy: "把桌面变成雪坡，也可以继续扩展新的场景、规则和互动方式。",
+    visual: "games",
   },
+];
+
+const states = [
+  "好奇时主动靠近",
+  "兴奋时跑来跑去",
+  "困了会自己睡觉",
+  "被抓起来会挣扎",
+  "撞到边缘会闹脾气",
+  "收到爱心会回应",
+  "不同互动有不同反应",
+  "记住自己的当前状态",
 ];
 
 const pets = [
   {
     name: "熊猫团子",
-    type: "透明 PNG",
+    type: "透明图片示例",
     image: "/panda.png",
     tone: "panda",
   },
   {
     name: "仰头银渐层",
-    type: "照片宠物包",
+    type: "照片角色示例",
     image: "/silver-cat.png",
     tone: "cat",
   },
   {
     name: "圆灵团团",
-    type: "自定义角色",
+    type: "自定义角色示例",
     image: "/round-ghost.png",
     tone: "ghost",
   },
@@ -57,65 +65,55 @@ export default function Home() {
   return (
     <main>
       <header className="site-header">
-        <a className="brand" href="#top" aria-label="怒鸟桌宠首页">
+        <a className="brand" href="#top" aria-label="pethop 首页">
           <span className="brand-mark">
             <Image src="/owl.png" alt="" width={34} height={34} priority />
           </span>
-          <span>怒鸟桌宠</span>
-          <span className="version">2.0</span>
+          <span>pethop</span>
+          <span className="version">v2.0.2</span>
         </a>
         <nav aria-label="主要导航">
-          <a href="#features">玩法</a>
-          <a href="#pets">宠物包</a>
-          <a href="#network">桌宠网络</a>
+          <a href="#personality">个性脾气</a>
+          <a href="#pets">自定义角色</a>
+          <a href="#games">互动小游戏</a>
+          <a href="#network">朋友连线</a>
         </nav>
-        <a
-          className="header-cta"
-          href="https://github.com/joohw/pethop"
-          target="_blank"
-          rel="noreferrer"
-        >
-          GitHub <span>↗</span>
+        <a className="header-cta" href="#download">
+          下载体验 <span>↓</span>
         </a>
       </header>
 
       <section className="hero" id="top">
         <div className="hero-copy">
-          <div className="eyebrow">
-            <span className="live-dot" />
-            Windows · macOS · 多显示器
-          </div>
           <h1>
-            把你的宠物，
+            可以串门的
             <br />
-            <em>弹进桌面里。</em>
+            <em>桌面宠物</em>
           </h1>
           <p>
-            一款有真实物理、有脾气、还能串门的桌面宠物。
+            它会在桌面生活、陪你玩，
             <br />
-            拖住它，拉开弹弓，然后松手。
+            也会顺着一张邀请，跑去朋友那里串门。
           </p>
           <div className="hero-actions">
             <a
               className="button primary"
-              href="https://github.com/joohw/pethop"
+              href="#download"
+            >
+              把宠物放出来 <span>↓</span>
+            </a>
+            <a
+              className="button text-button"
+              href={windowsDownloadUrl}
               target="_blank"
               rel="noreferrer"
             >
-              获取桌宠 <span>↗</span>
+              下载 Windows 版 <span>↗</span>
             </a>
-            <a className="button text-button" href="#how">
-              看它怎么玩 <span>↓</span>
-            </a>
-          </div>
-          <div className="mini-proof">
-            <span>开源</span>
-            <span>本地运行</span>
-            <span>无需账号</span>
           </div>
         </div>
 
-        <div className="hero-stage" aria-label="桌宠弹射玩法示意">
+        <div className="hero-stage" aria-label="pethop 宠物去朋友桌面串门的场景示意">
           <div className="stage-glow" />
           <div className="desktop-window">
             <div className="window-bar">
@@ -124,133 +122,106 @@ export default function Home() {
                 <i />
                 <i />
               </div>
-              <span>MY DESKTOP / PET MODE</span>
-              <span className="window-status">● ACTIVE</span>
+              <span>PETHOP / FRIEND VISIT</span>
+              <span className="window-status">● CONNECTED</span>
             </div>
-            <div className="desktop-surface">
+            <div className="desktop-surface visit-surface">
               <div className="grid-lines" />
-              <div className="hint-card">
-                <span>当前技能</span>
-                <strong>超级弹跳</strong>
+              <div className="visit-screen visit-screen-home">
+                <span className="screen-owner">你的桌面</span>
+                <Image src="/owl.png" alt="你的 pethop 宠物" width={150} height={150} priority />
               </div>
-              <div className="state-chip">瞄准右侧</div>
-              <div className="trajectory" aria-hidden="true">
-                {Array.from({ length: 8 }).map((_, index) => (
-                  <i key={index} />
-                ))}
-              </div>
-              <div className="slingshot" aria-hidden="true">
-                <i className="fork left" />
-                <i className="fork right" />
-                <i className="stem" />
-                <i className="band" />
-              </div>
-              <div className="hero-pet">
-                <div className="pet-ring" />
-                <Image
-                  src="/owl.png"
-                  alt="愤怒小橙鸟桌宠"
-                  width={240}
-                  height={240}
-                  priority
-                />
-              </div>
-              <div className="cursor-hand">☝</div>
-              <div className="surface-caption">
-                <span>按住拖拽</span>
-                <i />
-                <span>松开发射</span>
+              <div className="visit-screen visit-screen-friend">
+                <span className="screen-owner">朋友的桌面</span>
+                <Image src="/panda.png" alt="朋友的 pethop 宠物" width={150} height={150} />
               </div>
             </div>
           </div>
           <div className="floating-note note-one">
-            <span>↗</span>
-            跨屏飞行
+            <span>✓</span>
+            分享你的宠物
           </div>
           <div className="floating-note note-two">
             <span>✦</span>
-            随机技能
+            和朋友一起玩
           </div>
         </div>
       </section>
 
-      <div className="ticker" aria-hidden="true">
-        <div>
-          <span>DRAG</span><i>✦</i><span>AIM</span><i>✦</i>
-          <span>LAUNCH</span><i>✦</i><span>BOUNCE</span><i>✦</i>
-          <span>WALK</span><i>✦</i><span>DRAG</span><i>✦</i>
-          <span>AIM</span><i>✦</i><span>LAUNCH</span>
-        </div>
+      <div className="release-strip" aria-label="pethop 产品愿景">
+        <span className="release-label">PETHOP VISION</span>
+        <strong>LIVE · VISIT · PLAY</strong>
+        <span>在桌面生活</span>
+        <span className="release-divider" />
+        <span>去朋友那里串门</span>
+        <span className="release-divider" />
+        <span>把每一只自定义角色变成真正的桌宠</span>
       </div>
 
-      <section className="section features-section" id="features">
-        <div className="section-heading split-heading">
-          <div>
-            <span className="section-index">01 / PLAY</span>
-            <h2>桌面，从此有点失控。</h2>
-          </div>
+      <section className="section machine-section" id="personality">
+        <div className="machine-copy">
+          <span className="section-index">01 / PERSONALITY</span>
+          <h2>
+            它在桌面上，
+            <br />
+            过自己的生活。
+          </h2>
           <p>
-            它不是永远贴在屏幕角落的小挂件。每次移动都有速度，每次落地都有重量。
+            它不是循环播放的贴图，而是一只有个性、有脾气的桌面宠物。
+            好奇时靠近你，兴奋时到处跑，困了自己睡觉，被抓起来还会挣扎。
           </p>
+          <div className="state-list">
+            {states.map((state, index) => (
+              <span key={state}>
+                <i>{String(index + 1).padStart(2, "0")}</i>
+                {state}
+              </span>
+            ))}
+          </div>
         </div>
-        <div className="feature-grid">
-          {features.map((feature) => (
-            <article className="feature-card" key={feature.number}>
-              <div className="feature-top">
-                <span>{feature.number}</span>
-                <span>{feature.label}</span>
-              </div>
-              <div className={`feature-visual visual-${feature.number}`}>
-                {feature.number === "01" && (
-                  <>
-                    <div className="mini-orbit" />
-                    <Image src="/owl.png" alt="" width={112} height={112} />
-                    <span className="speed-line line-a" />
-                    <span className="speed-line line-b" />
-                    <span className="speed-line line-c" />
-                  </>
-                )}
-                {feature.number === "02" && (
-                  <div className="state-orbit">
-                    <strong>IDLE</strong>
-                    <span>FLY</span>
-                    <span>WALK</span>
-                    <span>HIT</span>
-                  </div>
-                )}
-                {feature.number === "03" && (
-                  <div className="screens">
-                    <div><Image src="/owl.png" alt="" width={56} height={56} /></div>
-                    <div><Image src="/owl.png" alt="" width={56} height={56} /></div>
-                    <i>→</i>
-                  </div>
-                )}
-              </div>
-              <h3>{feature.title}</h3>
-              <p>{feature.copy}</p>
-            </article>
-          ))}
+        <div className="machine-visual" aria-label="pethop 宠物个性与状态示意">
+          <div className="machine-grid" />
+          <div className="machine-node node-main">
+            <Image src="/owl.png" alt="" width={118} height={118} />
+            <span>此刻心情</span>
+            <strong>READY TO PLAY</strong>
+          </div>
+          <div className="machine-node node-a">
+            <span>01</span><strong>CURIOUS</strong>
+          </div>
+          <div className="machine-node node-b">
+            <span>02</span><strong>EXCITED</strong>
+          </div>
+          <div className="machine-node node-c">
+            <span>03</span><strong>SLEEPY</strong>
+          </div>
+          <div className="machine-node node-d">
+            <span>04</span><strong>PLAYFUL</strong>
+          </div>
+          <div className="connector connector-a" />
+          <div className="connector connector-b" />
+          <div className="connector connector-c" />
+          <div className="connector connector-d" />
         </div>
       </section>
 
       <section className="section pets-section" id="pets">
         <div className="pets-intro">
-          <span className="section-index light">02 / YOUR PET</span>
-          <h2>
-            不止一只鸟。
-            <br />
-            <em>谁都能住进来。</em>
-          </h2>
+          <span className="section-index light">02 / CUSTOM PET</span>
+          <h2>自定义宠物角色</h2>
           <p>
-            选择一张透明图片，或者创建一个 `.pet.json` 宠物包。
-            名字、形象和状态都由你决定。
+            猫、狗、鸟、史莱姆，甚至你画出来的角色，都能住进桌面。
+            导入 PNG、JPEG、WebP，或制作带完整动作的 pethop v3 动画宠物包。
           </p>
           <div className="format-row">
-            <span>PNG</span>
-            <span>JPEG</span>
-            <span>WEBP</span>
-            <span>.PET.JSON</span>
+            <span>192 × 208 / CELL</span>
+            <span>8 COLUMNS</span>
+            <span>9 ANIMATIONS</span>
+            <span>FORMAT V3</span>
           </div>
+          <p className="section-note">
+            下方是可导入角色的视觉示例，不代表当前安装包已经内置全部角色。
+          </p>
         </div>
         <div className="pet-gallery">
           {pets.map((pet, index) => (
@@ -274,46 +245,53 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="section machine-section">
-        <div className="machine-copy">
-          <span className="section-index">03 / ALIVE</span>
-          <h2>每个动作，都有来由。</h2>
+      <section className="section features-section" id="games">
+        <div className="section-heading split-heading">
+          <div>
+            <span className="section-index">03 / CUSTOM MINI GAMES</span>
+            <h2>自定义互动小游戏</h2>
+          </div>
           <p>
-            显式有限状态机驱动角色的方向、翻转、旋转、挤压和弹跳姿态。
-            从被抓住到重新落地，每一步都清楚、可预测，也方便扩展。
+            桌面就是宠物的游乐场。角色形象、动作状态和互动规则可以一起进入小游戏。
           </p>
-          <div className="state-list">
-            {states.map((state, index) => (
-              <span key={state}>
-                <i>{String(index + 1).padStart(2, "0")}</i>
-                {state}
-              </span>
-            ))}
-          </div>
         </div>
-        <div className="machine-visual" aria-label="宠物状态流转示意">
-          <div className="machine-grid" />
-          <div className="machine-node node-main">
-            <Image src="/owl.png" alt="" width={118} height={118} />
-            <span>当前状态</span>
-            <strong>FLY_RISE_RIGHT</strong>
-          </div>
-          <div className="machine-node node-a">
-            <span>01</span><strong>AIM</strong>
-          </div>
-          <div className="machine-node node-b">
-            <span>02</span><strong>IMPACT</strong>
-          </div>
-          <div className="machine-node node-c">
-            <span>03</span><strong>LANDING</strong>
-          </div>
-          <div className="machine-node node-d">
-            <span>04</span><strong>WALK</strong>
-          </div>
-          <div className="connector connector-a" />
-          <div className="connector connector-b" />
-          <div className="connector connector-c" />
-          <div className="connector connector-d" />
+        <div className="feature-grid">
+          {games.map((game) => (
+            <article className="feature-card" key={game.number}>
+              <div className="feature-top">
+                <span>{game.number}</span>
+                <span>{game.label}</span>
+              </div>
+              <div className={`feature-visual visual-${game.number}`}>
+                {game.visual === "physics" && (
+                  <>
+                    <div className="mini-orbit" />
+                    <Image src="/owl.png" alt="" width={112} height={112} />
+                    <span className="speed-line line-a" />
+                    <span className="speed-line line-b" />
+                    <span className="speed-line line-c" />
+                  </>
+                )}
+                {game.visual === "states" && (
+                  <div className="state-orbit">
+                    <strong>RUN</strong>
+                    <span>JUMP</span>
+                    <span>HIT</span>
+                    <span>SCORE</span>
+                  </div>
+                )}
+                {game.visual === "games" && (
+                  <div className="game-stack" aria-hidden="true">
+                    <span>TURN</span>
+                    <span>BOOST</span>
+                    <span>FINISH</span>
+                  </div>
+                )}
+              </div>
+              <h3>{game.title}</h3>
+              <p>{game.copy}</p>
+            </article>
+          ))}
         </div>
       </section>
 
@@ -326,7 +304,7 @@ export default function Home() {
             <div className="radar-line" />
             <div className="radar-pet pet-local">
               <Image src="/owl.png" alt="" width={82} height={82} />
-              <span>你</span>
+              <span>本机</span>
             </div>
             <div className="radar-pet pet-remote">
               <Image src="/panda.png" alt="" width={74} height={74} />
@@ -337,62 +315,45 @@ export default function Home() {
           </div>
         </div>
         <div className="network-copy">
-          <span className="section-index light">04 / PET NETWORK</span>
-          <h2>让宠物去朋友桌面串门。</h2>
+          <span className="section-index light">04 / CONNECT FRIENDS</span>
+          <h2>和朋友连线</h2>
           <p>
-            在同一局域网内连接另一台电脑。宠物会带着自己的形象和状态出现，
-            还能碰撞、被锤一下，或者收到一颗爱心。
+            建一个房间、发出邀请，你的宠物就能带着自己的形象和动作出现在朋友桌面。
+            只分享宠物，不分享你的桌面画面。
           </p>
           <ul>
-            <li><span>01</span>只同步宠物素材与动作状态</li>
-            <li><span>02</span>不会传输桌面画面或窗口内容</li>
-            <li><span>03</span>自己的宠物，只有自己能拖动</li>
+            <li><span>01</span>碰个头、送爱心，或一起进入小游戏</li>
+            <li><span>02</span>只传递宠物素材与动作，不会看到你的桌面内容</li>
+            <li><span>03</span>宠物始终属于主人，别人不能擅自拖走它</li>
           </ul>
+          <div className="future-network">
+            <span>正在开发</span>
+            <strong>公网房间、邀请链接与 Steam 好友串门</strong>
+            <p>当前开发版已能在可信局域网直连；面向所有用户的无配置公网体验正在开发中。</p>
+          </div>
         </div>
       </section>
 
-      <section className="section how-section" id="how">
-        <div className="section-heading centered">
-          <span className="section-index">05 / START</span>
-          <h2>三步，放它出来。</h2>
+      <section className="final-cta" id="download">
+        <h2>领养你的桌面宠物吧</h2>
+        <div className="final-actions">
+          <a
+            className="button primary large"
+            href={windowsDownloadUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            下载 Windows 版 <span>↓</span>
+          </a>
+          <a
+            className="button dark-outline large"
+            href={macDownloadUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            下载 macOS 版 <span>↓</span>
+          </a>
         </div>
-        <div className="steps">
-          <article>
-            <span>01</span>
-            <div className="step-icon">↓</div>
-            <h3>下载并运行</h3>
-            <p>获取适用于 Windows 或 macOS 的桌面版本。</p>
-          </article>
-          <article>
-            <span>02</span>
-            <div className="step-icon">◎</div>
-            <h3>挑选宠物</h3>
-            <p>使用默认小橙鸟，或从托盘菜单导入自己的图片。</p>
-          </article>
-          <article>
-            <span>03</span>
-            <div className="step-icon">↗</div>
-            <h3>拉开弹弓</h3>
-            <p>拖住宠物向后拉，选择方向，松手发射。</p>
-          </article>
-        </div>
-      </section>
-
-      <section className="final-cta">
-        <div className="cta-orbit orbit-one" />
-        <div className="cta-orbit orbit-two" />
-        <Image src="/owl.png" alt="" width={170} height={170} />
-        <span className="section-index light">READY TO LAUNCH?</span>
-        <h2>你的桌面，缺一只会飞的宠物。</h2>
-        <p>开源、本地运行。现在就把它弹出去。</p>
-        <a
-          className="button primary large"
-          href="https://github.com/joohw/pethop"
-          target="_blank"
-          rel="noreferrer"
-        >
-          在 GitHub 获取 <span>↗</span>
-        </a>
       </section>
 
       <footer>
@@ -400,17 +361,11 @@ export default function Home() {
           <span className="brand-mark">
             <Image src="/owl.png" alt="" width={30} height={30} />
           </span>
-          <span>怒鸟桌宠</span>
+          <span>pethop</span>
         </a>
-        <p>把一点失控，留在桌面上。</p>
+        <p>让宠物在桌面生活，也去朋友那里串门。</p>
         <div>
-          <a
-            href="https://github.com/joohw/pethop"
-            target="_blank"
-            rel="noreferrer"
-          >
-            GitHub
-          </a>
+          <a href="#download">下载</a>
           <span>© 2026</span>
         </div>
       </footer>

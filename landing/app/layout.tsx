@@ -25,17 +25,17 @@ export async function generateMetadata(): Promise<Metadata> {
   const origin = `${protocol}://${host}`;
 
   return {
-    title: "怒鸟桌宠｜把你的宠物，弹进桌面里",
+    title: "pethop｜你的宠物，也想去朋友那里",
     description:
-      "一款支持弹弓物理、自定义宠物、有限状态机和局域网互动的 Windows 与 macOS 桌面宠物。",
+      "让宠物在桌面生活、陪你玩，也顺着一张邀请去朋友那里串门。支持自定义角色、桌面物理与轻量小游戏。",
     icons: {
       icon: "/owl.png",
       shortcut: "/owl.png",
       apple: "/owl.png",
     },
     openGraph: {
-      title: "怒鸟桌宠｜把你的宠物，弹进桌面里",
-      description: "有真实物理、有脾气、还能去朋友桌面串门的桌面宠物。",
+      title: "pethop｜你的宠物，也想去朋友那里",
+      description: "在桌面生活，也去朋友那里串门。认识一只有动作、有脾气、还能一起玩的桌宠。",
       type: "website",
       locale: "zh_CN",
       url: origin,
@@ -44,14 +44,14 @@ export async function generateMetadata(): Promise<Metadata> {
           url: `${origin}/og.png`,
           width: 1200,
           height: 630,
-          alt: "怒鸟桌宠——把你的宠物，弹进桌面里。",
+          alt: "pethop——你的宠物，也想去朋友那里。",
         },
       ],
     },
     twitter: {
       card: "summary_large_image",
-      title: "怒鸟桌宠｜把你的宠物，弹进桌面里",
-      description: "拖住它，拉开弹弓，然后松手。",
+      title: "pethop｜你的宠物，也想去朋友那里",
+      description: "在桌面生活，也去朋友那里串门。",
       images: [`${origin}/og.png`],
     },
   };
