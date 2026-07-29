@@ -42,6 +42,13 @@ function pose(sequence, x) {
       direction: 1,
       opacity: 1
     },
+    sceneSpace: {
+      coordinateVersion: 1,
+      u: x,
+      v: 0.35,
+      velocityU: 0,
+      velocityV: -0.4
+    },
     space: {
       coordinateVersion: 2,
       displayIndex: 0,
@@ -184,6 +191,8 @@ async function main() {
     assert.equal(receivedPose.scenePose, 'ski-jump-rise');
     assert.equal(receivedPose.basePose, 'move-up');
     assert.equal(receivedPose.space.u, 0.44);
+    assert.equal(receivedPose.sceneSpace.u, 0.44);
+    assert.equal(receivedPose.sceneSpace.v, 0.35);
 
     assert.equal(alpha.status().remotePetCount, 1);
     assert.equal(beta.status().inboundCount, 1);

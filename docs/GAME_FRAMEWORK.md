@@ -171,9 +171,9 @@ handleInput(input, {
 - `basePose` 是所有客户端都能解释的通用回退。
 - `transform` 是角色位置、速度和绘制变换，不携带场景资源。
 - `GameModeRuntime.publicPose()` 自动补充 `sceneId` 和 `sessionId`。
-- 渲染器把本地像素转换为显示器局部 `u/v` 后，通过 `pet.pose` 发布。
+- 渲染器同时发布两套归一化位置：`space` 用于未进入相同场景时的桌面回退；`sceneSpace` 直接相对于场景 viewport，用于相同 `sceneId + sessionId` 的参与者。
 
-因此滑雪玩家会看到完整雪山和雪坡；未进入滑雪场景的连接用户只看到该宠物的跳跃、翻转、阵亡、复活和位置变化。
+因此同一滑雪会话的玩家按场景 viewport 看到一致的角色坐标；未进入滑雪场景的连接用户仍按桌面映射看到该宠物的跳跃、翻转、阵亡、复活和位置变化。
 
 ## 一级动画解析
 

@@ -652,6 +652,27 @@
     };
   }
 
+  function pointToSceneSpace(x, y, vx, vy) {
+    const display = selectedDisplay();
+    return {
+      coordinateVersion: 1,
+      u: (x - display.x) / display.width,
+      v: (y - display.y) / display.height,
+      velocityU: vx / display.width,
+      velocityV: vy / display.height
+    };
+  }
+
+  function sceneSpaceToPoint(space) {
+    const display = selectedDisplay();
+    return {
+      x: display.x + Number(space.u) * display.width,
+      y: display.y + Number(space.v) * display.height,
+      vx: Number(space.velocityU || 0) * display.width,
+      vy: Number(space.velocityV || 0) * display.height
+    };
+  }
+
   function mapNetworkSpaceToDisplay(space, display, collider) {
     return window.PetScreenSpace.mapNetworkSpace(
       space,
@@ -681,6 +702,19 @@
         available[0];
     }
     return mapNetworkSpaceToDisplay(space, display, collider);
+  }
+
+  function targetForRemote(remote) {
+    const sameSceneSession = remote.sceneSpace &&
+      gameRuntime.active?.gameId === remote.sceneId &&
+      gameRuntime.active?.sessionId === remote.sessionId;
+    return sameSceneSession
+      ? sceneSpaceToPoint(remote.sceneSpace)
+      : networkSpaceToPoint(
+        remote.space,
+        remote.targetDisplayId,
+        remote.collider
+      );
   }
 
   function runCoordinateMappingSelfTest() {
@@ -733,6 +767,9 @@
       opacity: 1,
       publicRotation: null,
       animations: new Map(),
+      sceneId: null,
+      sessionId: null,
+      sceneSpace: null,
       stateAgeMs: Number(snapshot.stateAgeMs) || 0,
       stateReceivedAt: performance.now(),
       animationKey: null,
@@ -757,11 +794,14 @@
       remote.animationElapsedOffset = (Number(snapshot.stateAgeMs) || 0) / 1000;
       remote.animationStartedAt = receivedAt;
     }
-    const target = networkSpaceToPoint(
-      snapshot.space,
-      snapshot.targetDisplayId,
-      remote.collider
-    );
+    if (snapshot.publicPose) {
+      remote.sceneId = snapshot.sceneId;
+      remote.sessionId = snapshot.sessionId;
+      remote.sceneSpace = snapshot.sceneSpace || null;
+    }
+    remote.space = snapshot.space;
+    remote.targetDisplayId = snapshot.targetDisplayId;
+    const target = targetForRemote(remote);
     if (!existing) {
       remote.x = target.x;
       remote.y = target.y;
@@ -783,6 +823,8 @@
       remote.opacity = 1;
       remote.publicRotation = null;
       remote.sceneId = null;
+      remote.sessionId = null;
+      remote.sceneSpace = null;
       remote.scenePose = null;
       remote.basePose = basePoseForState(snapshot.state);
     } else {
@@ -805,11 +847,7 @@
           offsetX: 0,
           offsetY: 0
         };
-        const corrected = networkSpaceToPoint(
-          remote.space,
-          remote.targetDisplayId,
-          remote.collider
-        );
+        const corrected = targetForRemote(remote);
         remote.x = corrected.x;
         remote.y = corrected.y;
         remote.targetX = corrected.x;
@@ -901,6 +939,12 @@
         direction: Number(transform.direction) < 0 ? -1 : 1,
         opacity: Math.max(0, Math.min(1, Number(transform.opacity) || 0))
       },
+      sceneSpace: pointToSceneSpace(
+        Number(transform.x) || 0,
+        Number(transform.y) || 0,
+        Number(transform.vx) || 0,
+        Number(transform.vy) || 0
+      ),
       space: pointToNetworkSpace(
         Number(transform.x) || 0,
         Number(transform.y) || 0,
@@ -940,6 +984,8 @@
     const remote = remotePets.get(pose.petId);
     if (!remote || Number(remote.seq) !== Number(pose.seq)) return;
     remote.sceneId = pose.sceneId;
+    remote.sessionId = pose.sessionId;
+    remote.sceneSpace = pose.sceneSpace || null;
     remote.scenePose = pose.scenePose;
     remote.basePose = pose.basePose;
     remote.opacity = Math.max(0, Math.min(1, Number(pose.transform?.opacity) || 0));
@@ -1920,11 +1966,7 @@
     if (wasMounted) enterSlingshotScene();
     for (const remote of remotePets.values()) {
       if (!remote.space) continue;
-      const target = networkSpaceToPoint(
-        remote.space,
-        remote.targetDisplayId,
-        remote.collider
-      );
+      const target = targetForRemote(remote);
       remote.x = target.x;
       remote.y = target.y;
       remote.targetX = target.x;

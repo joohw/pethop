@@ -775,6 +775,14 @@ class PetNetworkManager extends EventEmitter {
       typeof pose.scenePose === 'string' &&
       /^[a-z][a-z0-9-]{0,63}$/.test(pose.scenePose) &&
       BASE_POSES.has(pose.basePose) &&
+      (!pose.sceneSpace || (
+        typeof pose.sceneSpace === 'object' &&
+        Number(pose.sceneSpace.coordinateVersion) === 1 &&
+        Number.isFinite(Number(pose.sceneSpace.u)) &&
+        Number.isFinite(Number(pose.sceneSpace.v)) &&
+        Number.isFinite(Number(pose.sceneSpace.velocityU || 0)) &&
+        Number.isFinite(Number(pose.sceneSpace.velocityV || 0))
+      )) &&
       pose.space &&
       Number.isFinite(Number(pose.space.u)) &&
       Number.isFinite(Number(pose.space.v)) &&

@@ -271,6 +271,13 @@ vy = velocityV × travel.height
       "direction": 1,
       "opacity": 1
     },
+    "sceneSpace": {
+      "coordinateVersion": 1,
+      "u": 0.18,
+      "v": 0.42,
+      "velocityU": 0,
+      "velocityV": -0.38
+    },
     "space": {
       "coordinateVersion": 2,
       "displayIndex": 0,
@@ -297,6 +304,8 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 3. 宠物包没有对应动画时，按 v3 回退规则选择移动动画或 `idle`。
 
 当前桌面回退直接使用固定一级动画。跑酷和滑雪的上升、下降、落地与受击分别发布 `move-up`、`move-down`、方向移动动画与 `hit`；细节由 `transform` 与场景状态表达。雪山、雪坡、树、岩石和雪板不会通过此事件发送。
+
+`sceneSpace` 是可选的场景 viewport 归一化坐标，不扣除宠物透明轮廓，也不携带绝对桌面像素。只有接收端当前处于相同 `sceneId + sessionId` 时才使用它，因此同一滑雪或 Runner 会话中的角色位置不会受双方宠物 collider、显示器尺寸或桌面 travel rect 影响。未进入相同会话时仍使用 `space`，保持桌面远程副本和跨版本回退行为。旧版协议 3 客户端会忽略该可选字段。
 
 入站监听方验证 `petId/ownerId` 与 `hello` 身份一致，并按 `seq` 拒绝旧姿态。场景公开姿态与普通快照使用同一渲染端远程宠物副本；进入游戏模式后仍然每约 50 ms 发布。
 
