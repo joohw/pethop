@@ -1,14 +1,40 @@
-# WebSocket 宠物事件协议 v2
+# PetHop 局域网发现与 WebSocket 宠物事件协议 v3
 
-本文记录 `src/network-manager.js` 当前实际接受和发送的协议，不是未来房间协议。传输为 WebSocket 文本帧，负载是 JSON；服务端关闭压缩并把单连接 `maxPayload` 设为 3 MiB。
+本文记录 `src/network-manager.js` 当前实际接受和发送的协议，不是未来房间协议。设备通过 UDP 自动发现，再使用 WebSocket 文本帧交换 JSON；服务端关闭压缩并把单连接 `maxPayload` 设为 3 MiB。
 
 ## 范围和信任模型
 
-- 每个应用既可以监听 WebSocket，也可以主动连接多个地址。
+- 每个应用自动监听固定 WebSocket 端口 `17654`，同时在 UDP `17655` 上发现同一局域网内的 PetHop。
+- 用户界面不提供自定义端口或手动地址输入；设备发现后由用户显式点击连接。
 - 入站监听方充当轻量中继，保存每只宠物最后一个快照并向其他入站连接广播。
 - 宠物所有者是状态和物理权威端。
 - 没有账号、令牌、房间、密码、TLS 强制或公网反作弊。
 - `userId`/`petId` 是本机首次启动生成并保存在 Electron `userData/network-identity.json` 的 UUID，不是经过认证的身份。
+
+## 局域网自动发现
+
+应用启动后在 `0.0.0.0:17654` 自动监听 WebSocket，并每 2.5 秒向组播地址 `239.255.176.54:17655` 和广播地址 `255.255.255.255:17655` 发送发现消息：
+
+```json
+{
+  "type": "pethop.discovery",
+  "discoveryVersion": 1,
+  "protocolVersion": 3,
+  "userId": "8d92...",
+  "petId": "pet-8d92...",
+  "displayName": "Alice-Mac",
+  "port": 17654
+}
+```
+
+接收规则：
+
+- `discoveryVersion` 和 `protocolVersion` 必须与本机一致。
+- 忽略本机 `userId`、非法端口和格式不完整的消息。
+- WebSocket 地址使用 UDP 数据包来源 IP 与消息中的固定监听端口组合，不接受消息提供任意主机名。
+- 发现消息只更新“附近设备”列表，不会自动建立 WebSocket。用户点击设备的“连接”按钮后，主进程根据已发现记录中的来源 IP 建立连接。
+- 设备超过 10 秒没有再次广播时从“附近设备”列表移除；已经建立的 WebSocket 连接由其自身生命周期管理。
+- UDP 发现信息未经认证，因此仅适用于可信局域网。防火墙或路由器禁用广播/组播时，设备可能无法互相发现。
 
 ## 会话时序
 

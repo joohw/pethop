@@ -24,7 +24,6 @@ body {
   inset: 0 0 auto;
   z-index: 10;
   height: 52px;
-  padding: 8px 0 0 12px;
   -webkit-app-region: drag;
   background: linear-gradient(
     to bottom,
@@ -35,26 +34,6 @@ body {
   pointer-events: none;
 }
 
-.window-icon {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  overflow: hidden;
-  border: 1px solid rgba(255, 190, 100, 0.22);
-  border-radius: 10px;
-  background:
-    radial-gradient(circle at 50% 35%, rgba(255, 193, 105, 0.26), transparent 60%),
-    rgba(73, 48, 27, 0.72);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
-}
-
-.window-icon img {
-  width: 25px;
-  height: 25px;
-  object-fit: contain;
-}
-
 main {
   width: min(100%, 620px);
   margin: 0 auto;
@@ -63,10 +42,8 @@ main {
 
 header,
 .section-title,
-.server-row,
-form,
-.connection,
-.address {
+.service-state,
+.device {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -89,14 +66,6 @@ h1 {
 
 h2 {
   font-size: 17px;
-}
-
-.eyebrow {
-  margin-bottom: 3px;
-  color: #ffad4d;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 2px;
 }
 
 .pill {
@@ -126,118 +95,115 @@ section {
   margin-bottom: 14px;
 }
 
-.section-title p,
-footer {
+.section-title p {
   margin-top: 5px;
   color: #bda98f;
   font-size: 12px;
   line-height: 1.55;
 }
 
-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #cbb99f;
-  font-size: 12px;
-}
-
-input,
-button {
-  height: 38px;
-  border-radius: 10px;
-  font: inherit;
-}
-
-input {
-  min-width: 0;
-  border: 1px solid rgba(255, 190, 100, 0.25);
-  outline: none;
-  background: #120d09;
-  color: #fff6e7;
-  padding: 0 11px;
-}
-
-input:focus {
-  border-color: #ff9e32;
-  box-shadow: 0 0 0 3px rgba(255, 158, 50, 0.12);
-}
-
-#server-port {
-  width: 100px;
-}
-
-#connect-url {
-  flex: 1;
-}
-
-button {
-  border: 0;
-  padding: 0 16px;
-  background: #f08a24;
-  color: #1a0f07;
-  cursor: pointer;
-  font-weight: 800;
-}
-
-button:hover {
-  filter: brightness(1.1);
-}
-
-button.secondary {
-  background: #4b3827;
-  color: #ffe2ba;
-}
-
-.address-list,
-.connection-list {
+.device-list {
   display: grid;
   gap: 8px;
   margin-top: 12px;
 }
 
-.history-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-top: 18px;
-  color: #ffe2ba;
-  font-size: 12px;
-}
-
-.history-heading span,
-.history-details span {
-  color: #9e8a72;
-  font-size: 10px;
-}
-
-.address,
-.connection {
-  padding: 9px 10px;
+.service-state,
+.device {
+  padding: 12px;
   border-radius: 10px;
   background: rgba(15, 10, 7, 0.55);
-  font-size: 12px;
 }
 
-.history-details {
+.service-state {
+  justify-content: flex-start;
+}
+
+.service-state div,
+.device-details {
   display: grid;
   min-width: 0;
   flex: 1;
-  gap: 3px;
+  gap: 4px;
 }
 
-.address code,
-.connection code {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.service-state strong,
+.device strong {
+  color: #ffe2ba;
+  font-size: 13px;
 }
 
-.mini {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 8px;
+.service-state span,
+.device span,
+.empty-state {
+  color: #9e8a72;
   font-size: 11px;
+}
+
+.pulse {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #ffad4d;
+  box-shadow: 0 0 0 0 rgba(255, 173, 77, 0.5);
+  animation: pulse 1.8s infinite;
+}
+
+.pulse.online {
+  background: #68dea1;
+}
+
+@keyframes pulse {
+  70% { box-shadow: 0 0 0 8px rgba(255, 173, 77, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 173, 77, 0); }
+}
+
+.device-state {
+  flex: 0 0 auto;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: #3a2b1e;
+  color: #ffd9a6 !important;
+}
+
+.device-state.online {
+  background: #163b2b;
+  color: #8df1bd !important;
+}
+
+.connect-button {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #f08a24;
+  color: #1a0f07;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.connect-button:hover {
+  filter: brightness(1.1);
+}
+
+.connect-button:disabled {
+  cursor: default;
+  filter: none;
+  opacity: 0.62;
+}
+
+.empty-state {
+  padding: 22px 12px;
+  border: 1px dashed rgba(255, 190, 100, 0.16);
+  border-radius: 10px;
+  text-align: center;
+}
+
+.empty-state[hidden] {
+  display: none;
 }
 
 .error {
@@ -266,9 +232,4 @@ button.secondary {
 .stats span {
   color: #bda98f;
   font-size: 12px;
-}
-
-footer {
-  padding: 16px 4px 0;
-  text-align: center;
 }

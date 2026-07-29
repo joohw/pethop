@@ -7,62 +7,48 @@
     <link rel="stylesheet" href="network-panel.css">
   </head>
   <body>
-    <div class="window-titlebar" aria-hidden="true">
-      <span class="window-icon">
-        <img src="../assets/pet.png" alt="">
-      </span>
-    </div>
+    <div class="window-titlebar" aria-hidden="true"></div>
     <main>
       <header>
-        <div>
-          <p class="eyebrow">PET NETWORK</p>
-          <h1>桌宠网络</h1>
-        </div>
+        <h1>桌宠网络</h1>
         <span id="overall-state" class="pill">初始化</span>
       </header>
 
       <section>
         <div class="section-title">
           <div>
-            <h2>本机服务器</h2>
-            <p>应用启动时自动监听，别人可以连接下面的局域网地址。</p>
+            <h2>网络服务</h2>
+            <p>PetHop 会自动开启服务器并发现同一局域网中的其他电脑，无需设置端口或输入地址。</p>
           </div>
         </div>
-        <div class="server-row">
-          <label>
-            端口
-            <input id="server-port" type="number" min="1024" max="65535" value="17654">
-          </label>
-          <button id="restart-server" class="secondary">重新监听</button>
+        <div class="service-state">
+          <span class="pulse" aria-hidden="true"></span>
+          <div>
+            <strong id="discovery-state">正在搜索附近的 PetHop</strong>
+            <span id="service-detail">自动监听与局域网发现正在启动</span>
+          </div>
         </div>
-        <div id="server-addresses" class="address-list"></div>
         <p id="server-error" class="error"></p>
       </section>
 
       <section>
         <div class="section-title">
           <div>
-            <h2>连接另一台电脑</h2>
-            <p>输入对方提供的地址，例如 <code>ws://192.168.1.8:17654</code>。</p>
+            <h2>附近的电脑</h2>
+            <p>发现设备后点击连接。请确保两台电脑位于同一局域网，并允许 PetHop 访问本地网络。</p>
           </div>
         </div>
-        <form id="connect-form">
-          <input id="connect-url" type="text" placeholder="ws://IP:17654" autocomplete="off">
-          <button type="submit">连接</button>
-        </form>
-        <p id="connect-error" class="error"></p>
-        <div id="connections" class="connection-list"></div>
-        <div class="history-heading">
-          <strong>历史服务器</strong>
-          <span>成功连接后自动保存</span>
+        <div id="nearby-empty" class="empty-state">
+          暂未发现其他电脑
         </div>
-        <div id="connection-history" class="connection-list"></div>
+        <div id="nearby-devices" class="device-list"></div>
+        <p id="connect-error" class="error"></p>
       </section>
 
       <section class="stats">
         <div>
-          <strong id="inbound-count">0</strong>
-          <span>连接到本机</span>
+          <strong id="nearby-count">0</strong>
+          <span>附近设备</span>
         </div>
         <div>
           <strong id="remote-pet-count">0</strong>
@@ -70,9 +56,6 @@
         </div>
       </section>
 
-      <footer>
-        只能拖动自己的宠物。右键远程宠物可以锤一下或送爱心。
-      </footer>
     </main>
     <script src="network-panel.js"></script>
   </body>

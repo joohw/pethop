@@ -1,9 +1,17 @@
 const { EventEmitter } = require('node:events');
 const os = require('node:os');
 const crypto = require('node:crypto');
+const dgram = require('node:dgram');
 const { WebSocket, WebSocketServer } = require('ws');
 
 const PROTOCOL_VERSION = 3;
+const NETWORK_PORT = 17654;
+const DISCOVERY_PORT = 17655;
+const DISCOVERY_GROUP = '239.255.176.54';
+const DISCOVERY_TYPE = 'pethop.discovery';
+const DISCOVERY_VERSION = 1;
+const DISCOVERY_INTERVAL_MS = 2500;
+const DISCOVERY_STALE_MS = 10000;
 const ALLOWED_INTERACTIONS = new Set(['punch', 'heart']);
 const ALLOWED_GAME_EVENTS = new Set([
   'session.start',
@@ -68,9 +76,15 @@ class PetNetworkManager extends EventEmitter {
     this.localSnapshot = null;
     this.seenInteractions = new Set();
     this.seenGameEvents = new Set();
+    this.discoverySocket = null;
+    this.discoveryPort = null;
+    this.discoveryError = null;
+    this.discoveryTimer = null;
+    this.discoveryCleanupTimer = null;
+    this.discoveredPeers = new Map();
   }
 
-  async startServer(port = 17654) {
+  async startServer(port = NETWORK_PORT) {
     const requestedPort = Number(port);
     if (!Number.isInteger(requestedPort) ||
         (requestedPort !== 0 && requestedPort < 1024) ||
@@ -111,6 +125,163 @@ class PetNetworkManager extends EventEmitter {
       server.once('error', onError);
       server.once('listening', onListening);
     });
+  }
+
+  async startAutomaticNetworking() {
+    await this.startServer(NETWORK_PORT);
+    await this.startDiscovery();
+  }
+
+  async startDiscovery({
+    port = DISCOVERY_PORT,
+    group = DISCOVERY_GROUP,
+    broadcastAddress = '255.255.255.255'
+  } = {}) {
+    await this.stopDiscovery();
+    this.discoveryError = null;
+    this.discoveryPort = Number(port);
+
+    await new Promise((resolve, reject) => {
+      const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      this.discoverySocket = socket;
+      socket.on('message', (data, rinfo) => this.handleDiscoveryMessage(data, rinfo));
+      const onError = (error) => {
+        socket.off('listening', onListening);
+        this.discoveryError = error.message;
+        this.discoverySocket = null;
+        this.discoveryPort = null;
+        socket.close();
+        this.emitStatus();
+        reject(error);
+      };
+      const onListening = () => {
+        socket.off('error', onError);
+        socket.on('error', (error) => {
+          this.discoveryError = error.message;
+          this.emitStatus();
+        });
+        try {
+          socket.setBroadcast(true);
+          socket.setMulticastTTL(1);
+          socket.setMulticastLoopback(true);
+          socket.addMembership(group);
+        } catch (error) {
+          this.discoveryError = error.message;
+        }
+        this.discoveryTargets = [
+          { port: this.discoveryPort, address: group },
+          { port: this.discoveryPort, address: broadcastAddress }
+        ];
+        this.announceDiscovery();
+        this.discoveryTimer = setInterval(
+          () => this.announceDiscovery(),
+          DISCOVERY_INTERVAL_MS
+        );
+        this.discoveryCleanupTimer = setInterval(
+          () => this.removeStalePeers(),
+          DISCOVERY_INTERVAL_MS
+        );
+        this.emitStatus();
+        resolve();
+      };
+      socket.once('error', onError);
+      socket.once('listening', onListening);
+      socket.bind(this.discoveryPort, '0.0.0.0');
+    });
+  }
+
+  discoveryAnnouncement() {
+    return {
+      type: DISCOVERY_TYPE,
+      discoveryVersion: DISCOVERY_VERSION,
+      protocolVersion: PROTOCOL_VERSION,
+      userId: this.identity.userId,
+      petId: this.identity.petId,
+      displayName: this.identity.displayName,
+      port: this.serverPort || NETWORK_PORT
+    };
+  }
+
+  announceDiscovery() {
+    if (!this.discoverySocket || !this.discoveryPort || !this.serverPort) return;
+    const payload = Buffer.from(JSON.stringify(this.discoveryAnnouncement()));
+    for (const target of this.discoveryTargets || []) {
+      this.discoverySocket.send(payload, target.port, target.address, () => {});
+    }
+  }
+
+  handleDiscoveryMessage(raw, rinfo) {
+    const message = this.parseMessage(raw);
+    if (!message ||
+        message.type !== DISCOVERY_TYPE ||
+        message.discoveryVersion !== DISCOVERY_VERSION ||
+        message.protocolVersion !== PROTOCOL_VERSION ||
+        typeof message.userId !== 'string' ||
+        typeof message.petId !== 'string' ||
+        message.userId === this.identity.userId ||
+        !Number.isInteger(Number(message.port)) ||
+        Number(message.port) < 1024 ||
+        Number(message.port) > 65535 ||
+        !rinfo || typeof rinfo.address !== 'string') return false;
+
+    const address = rinfo.address.startsWith('::ffff:')
+      ? rinfo.address.slice('::ffff:'.length)
+      : rinfo.address;
+    const url = `ws://${address}:${Number(message.port)}`;
+    const previous = this.discoveredPeers.get(message.userId);
+    this.discoveredPeers.set(message.userId, {
+      userId: message.userId,
+      petId: message.petId,
+      displayName: String(message.displayName || '局域网设备').slice(0, 40),
+      address,
+      port: Number(message.port),
+      url,
+      lastSeenAt: Date.now()
+    });
+    if (!previous || previous.url !== url) this.emitStatus();
+    return true;
+  }
+
+  connectDiscoveredPeer(userId) {
+    const peer = this.discoveredPeers.get(userId);
+    if (!peer) throw new Error('该设备已离开局域网，请等待重新发现');
+    const alreadyInbound = [...this.inbound].some((socket) =>
+      isOpen(socket) && socket.meta?.userId === peer.userId
+    );
+    if (alreadyInbound) return peer.url;
+    return this.connect(peer.url, { peerUserId: peer.userId });
+  }
+
+  removeStalePeers(now = Date.now()) {
+    let changed = false;
+    for (const [userId, peer] of this.discoveredPeers) {
+      if (now - peer.lastSeenAt > DISCOVERY_STALE_MS) {
+        this.discoveredPeers.delete(userId);
+        changed = true;
+      }
+    }
+    if (changed) this.emitStatus();
+  }
+
+  async stopDiscovery() {
+    if (this.discoveryTimer) clearInterval(this.discoveryTimer);
+    if (this.discoveryCleanupTimer) clearInterval(this.discoveryCleanupTimer);
+    this.discoveryTimer = null;
+    this.discoveryCleanupTimer = null;
+    this.discoveryTargets = null;
+    const socket = this.discoverySocket;
+    this.discoverySocket = null;
+    this.discoveryPort = null;
+    if (socket) {
+      await new Promise((resolve) => {
+        try {
+          socket.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
+    }
+    this.emitStatus();
   }
 
   async stopServer() {
@@ -240,13 +411,19 @@ class PetNetworkManager extends EventEmitter {
     }
   }
 
-  connect(value) {
+  connect(value, metadata = {}) {
     const url = normalizeUrl(value);
     const existing = this.outbound.get(url);
-    if (existing && existing.readyState !== WebSocket.CLOSED) return url;
+    if (existing && existing.readyState !== WebSocket.CLOSED) {
+      if (metadata.peerUserId) existing.meta.peerUserId = metadata.peerUserId;
+      return url;
+    }
 
     const socket = new WebSocket(url, { maxPayload: 3 * 1024 * 1024, perMessageDeflate: false });
-    socket.meta = { url };
+    socket.meta = {
+      url,
+      peerUserId: metadata.peerUserId || null
+    };
     this.outbound.set(url, socket);
     socket.on('open', () => {
       this.send(socket, {
@@ -618,8 +795,22 @@ class PetNetworkManager extends EventEmitter {
       outbound: [...this.outbound.entries()].map(([url, socket]) => ({
         url,
         state: ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'][socket.readyState] || 'UNKNOWN',
-        error: socket.lastError || null
+        error: socket.lastError || null,
+        peerUserId: socket.meta?.peerUserId || null
       })),
+      discovery: {
+        running: Boolean(this.discoverySocket && this.discoveryPort),
+        port: this.discoveryPort,
+        error: this.discoveryError,
+        peers: [...this.discoveredPeers.values()].map((peer) => ({
+          ...peer,
+          connected: [...this.inbound].some((socket) =>
+            isOpen(socket) && socket.meta?.userId === peer.userId
+          ) || [...this.outbound.values()].some((socket) =>
+            isOpen(socket) && socket.meta?.peerUserId === peer.userId
+          )
+        }))
+      },
       remotePetCount: this.remoteRoutes.size
     };
   }
@@ -629,6 +820,7 @@ class PetNetworkManager extends EventEmitter {
   }
 
   async shutdown() {
+    await this.stopDiscovery();
     for (const socket of this.outbound.values()) socket.close(1001, 'app-quit');
     this.outbound.clear();
     await this.stopServer();
@@ -638,6 +830,9 @@ class PetNetworkManager extends EventEmitter {
 module.exports = {
   PetNetworkManager,
   PROTOCOL_VERSION,
+  NETWORK_PORT,
+  DISCOVERY_PORT,
+  DISCOVERY_TYPE,
   ALLOWED_GAME_EVENTS,
   BASE_POSES,
   normalizeUrl

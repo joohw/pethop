@@ -6,7 +6,6 @@ const {
   ipcMain,
   screen,
   nativeImage,
-  clipboard,
   dialog
 } = require('electron');
 const path = require('node:path');
@@ -33,8 +32,6 @@ let networkPanel;
 let networkManager;
 let petProfile;
 let selectedDisplayId = null;
-let connectionHistory = [];
-const recordedOpenConnections = new Set();
 const remoteDisplayAssignments = new Map();
 let isQuitting = false;
 const smokeTest = process.argv.includes('--smoke-test');
@@ -105,58 +102,8 @@ function saveDisplayPreference() {
   fs.writeFileSync(preferencePath, JSON.stringify({ displayId: selectedDisplayId }, null, 2), 'utf8');
 }
 
-function connectionHistoryPath() {
-  return path.join(app.getPath('userData'), 'connection-history.json');
-}
-
-function loadConnectionHistory() {
-  try {
-    const saved = JSON.parse(fs.readFileSync(connectionHistoryPath(), 'utf8'));
-    if (!Array.isArray(saved)) return;
-    connectionHistory = saved
-      .filter((entry) => entry && typeof entry.url === 'string')
-      .map((entry) => ({
-        url: entry.url,
-        lastConnectedAt: Number(entry.lastConnectedAt) || 0
-      }))
-      .slice(0, 20);
-  } catch {
-    connectionHistory = [];
-  }
-}
-
-function saveConnectionHistory() {
-  const historyPath = connectionHistoryPath();
-  fs.mkdirSync(path.dirname(historyPath), { recursive: true });
-  fs.writeFileSync(historyPath, JSON.stringify(connectionHistory, null, 2), 'utf8');
-}
-
-function rememberOpenConnections(status) {
-  const openUrls = new Set(
-    status.outbound
-      .filter((connection) => connection.state === 'OPEN')
-      .map((connection) => connection.url)
-  );
-  for (const url of openUrls) {
-    if (recordedOpenConnections.has(url)) continue;
-    recordedOpenConnections.add(url);
-    connectionHistory = [
-      { url, lastConnectedAt: Date.now() },
-      ...connectionHistory.filter((entry) => entry.url !== url)
-    ].slice(0, 20);
-    saveConnectionHistory();
-  }
-  for (const url of recordedOpenConnections) {
-    if (!openUrls.has(url)) recordedOpenConnections.delete(url);
-  }
-}
-
 function networkStatus(status = networkManager?.status()) {
-  if (!status) return null;
-  return {
-    ...status,
-    connectionHistory: connectionHistory.map((entry) => ({ ...entry }))
-  };
+  return status || null;
 }
 
 function selectDisplay(displayId) {
@@ -469,7 +416,6 @@ function createNetworkManager() {
     }
   });
   networkManager.on('status', (status) => {
-    rememberOpenConnections(status);
     sendNetworkStatus(status);
   });
 }
@@ -802,54 +748,29 @@ ipcMain.on('network:send-game-event', (_event, gameEvent) => {
 });
 
 ipcMain.handle('network:get-status', () => networkStatus());
-ipcMain.handle('network:start-server', async (_event, port) => {
+ipcMain.handle('network:connect-peer', (_event, userId) => {
   try {
-    await networkManager.startServer(Number(port));
-    return { ok: true };
+    if (typeof userId !== 'string' || userId.length > 100) {
+      throw new Error('设备标识无效');
+    }
+    return { ok: true, url: networkManager.connectDiscoveredPeer(userId) };
   } catch (error) {
     return { ok: false, error: error.message };
   }
-});
-ipcMain.handle('network:connect', (_event, url) => {
-  try {
-    return { ok: true, url: networkManager.connect(url) };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-ipcMain.handle('network:disconnect', (_event, url) => {
-  try {
-    networkManager.disconnect(url);
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-ipcMain.handle('network:remove-history', (_event, url) => {
-  if (typeof url !== 'string' || url.length > 2048) return { ok: false };
-  connectionHistory = connectionHistory.filter((entry) => entry.url !== url);
-  saveConnectionHistory();
-  sendNetworkStatus();
-  return { ok: true };
-});
-ipcMain.handle('network:copy', (_event, text) => {
-  if (typeof text === 'string' && text.length < 1000) clipboard.writeText(text);
-  return { ok: true };
 });
 
 app.whenReady().then(async () => {
   loadDisplayPreference();
   petProfile = loadPetProfile();
-  loadConnectionHistory();
   createNetworkManager();
   createOverlay();
   if (!smokeTest) createTray();
   maybeOfferDesktopUpdate();
   if (!smokeTest) {
     try {
-      await networkManager.startServer(17654);
+      await networkManager.startAutomaticNetworking();
     } catch (error) {
-      console.error(`NETWORK_SERVER_FAILED ${error.message}`);
+      console.error(`NETWORK_START_FAILED ${error.message}`);
     }
   }
   const handleDisplayChange = () => {
