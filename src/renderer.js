@@ -747,19 +747,99 @@
   const coordinateMappingSelfTestPassed = runCoordinateMappingSelfTest();
   window.__petDebug.coordinateMappingSelfTestPassed = coordinateMappingSelfTestPassed;
 
-  function receiveRemotePet(snapshot, options = {}) {
-    if (!snapshot || typeof snapshot.petId !== 'string' || !snapshot.space) return;
-    const existing = remotePets.get(snapshot.petId);
-    const previousSequence = Number(existing?.seq);
-    if (existing && !options.force &&
-        Number(snapshot.seq) <= previousSequence) return;
-    if (!snapshot.publicPose && !options.skipDesktopCache) {
-      const previous = remoteDesktopSnapshots.get(snapshot.petId);
+  let hintTimer = null;
+
+  function showHint(message, duration = 2800) {
+    if (hintTimer) clearTimeout(hintTimer);
+    hint.textContent = message;
+    hint.style.left = '50%';
+    hint.style.top = '24px';
+    hint.classList.add('show');
+    hintTimer = setTimeout(() => {
+      hint.classList.remove('show');
+      hintTimer = null;
+    }, duration);
+  }
+
+  function rememberRemoteDesktopSnapshot(snapshot) {
+    const previous = remoteDesktopSnapshots.get(snapshot.petId);
+    if (!previous || Number(snapshot.seq) > Number(previous.seq)) {
       remoteDesktopSnapshots.set(snapshot.petId, {
         ...snapshot,
         ...(snapshot.asset ? {} : { asset: previous?.asset })
       });
+    } else if (snapshot.asset) {
+      remoteDesktopSnapshots.set(snapshot.petId, {
+        ...previous,
+        asset: snapshot.asset
+      });
     }
+  }
+
+  function applyRemoteAsset(remote, asset) {
+    if (!asset?.dataUrl || asset.hash === remote.assetHash) return false;
+    const remoteImage = new Image();
+    const assetHash = asset.hash;
+    const changedExistingAsset = Boolean(remote.assetHash);
+    remote.pendingAssetHash = assetHash;
+    remoteImage.addEventListener('load', () => {
+      if (remote.pendingAssetHash !== assetHash) return;
+      remote.image = remoteImage;
+      remote.assetHash = assetHash;
+      remote.pendingAssetHash = null;
+      remote.animations = buildAnimationSet(remoteImage, asset.profile);
+      const colliders = [...remote.animations.values()]
+        .flatMap((animation) => animation.frames)
+        .map((frame) => measureImageCollider(frame))
+        .filter(Boolean);
+      remote.collider = window.PetScreenSpace.mergeColliders(colliders) || {
+        radiusX: PET_SIZE / 2,
+        radiusY: PET_SIZE / 2,
+        offsetX: 0,
+        offsetY: 0
+      };
+      const corrected = targetForRemote(remote);
+      remote.x = corrected.x;
+      remote.y = corrected.y;
+      remote.targetX = corrected.x;
+      remote.targetY = corrected.y;
+      remote.vx = corrected.vx;
+      remote.vy = corrected.vy;
+      if (changedExistingAsset) {
+        const petName = remote.displayName || '远程宠物';
+        const skinName = asset.profile?.name || '新宠物';
+        showHint(`${petName} 已切换为 ${skinName}`);
+      }
+    });
+    remoteImage.addEventListener('error', () => {
+      if (remote.pendingAssetHash !== assetHash) return;
+      remote.pendingAssetHash = null;
+      if (changedExistingAsset) {
+        showHint(`${remote.displayName || '远程宠物'} 的新宠物素材加载失败`);
+      }
+    });
+    remoteImage.src = asset.dataUrl;
+    return true;
+  }
+
+  function receiveRemotePet(snapshot, options = {}) {
+    if (!snapshot || typeof snapshot.petId !== 'string' || !snapshot.space) return;
+    if (!snapshot.publicPose && !options.skipDesktopCache) {
+      rememberRemoteDesktopSnapshot(snapshot);
+    }
+    const existing = remotePets.get(snapshot.petId);
+    const previousSequence = Number(existing?.seq);
+    const expectedAssetHash = snapshot.assetHash || snapshot.asset?.hash || null;
+    if (existing && expectedAssetHash &&
+        expectedAssetHash !== existing.assetHash &&
+        expectedAssetHash !== existing.pendingAssetHash &&
+        !snapshot.asset) {
+      existing.pendingAssetHash = expectedAssetHash;
+      showHint(`${existing.displayName || '远程宠物'} 正在切换宠物…`);
+    }
+    if (existing) applyRemoteAsset(existing, snapshot.asset);
+    if (existing && !options.force &&
+        Number(snapshot.seq) <= previousSequence) return;
     const remote = existing || {
       petId: snapshot.petId,
       ownerId: snapshot.ownerId,
@@ -776,6 +856,7 @@
       image: sprite,
       collider: { ...petCollider },
       assetHash: null,
+      pendingAssetHash: null,
       space: snapshot.space,
       targetDisplayId: snapshot.targetDisplayId,
       hit: 0,
@@ -848,34 +929,7 @@
       remote.basePose = snapshot.basePose;
     }
 
-    if (snapshot.asset?.dataUrl && snapshot.asset.hash !== remote.assetHash) {
-      const remoteImage = new Image();
-      const assetHash = snapshot.asset.hash;
-      remoteImage.addEventListener('load', () => {
-        if (remote.assetHash !== assetHash) return;
-        remote.animations = buildAnimationSet(remoteImage, snapshot.asset.profile);
-        const colliders = [...remote.animations.values()]
-          .flatMap((animation) => animation.frames)
-          .map((frame) => measureImageCollider(frame))
-          .filter(Boolean);
-        remote.collider = window.PetScreenSpace.mergeColliders(colliders) || {
-          radiusX: PET_SIZE / 2,
-          radiusY: PET_SIZE / 2,
-          offsetX: 0,
-          offsetY: 0
-        };
-        const corrected = targetForRemote(remote);
-        remote.x = corrected.x;
-        remote.y = corrected.y;
-        remote.targetX = corrected.x;
-        remote.targetY = corrected.y;
-        remote.vx = corrected.vx;
-        remote.vy = corrected.vy;
-      });
-      remote.image = remoteImage;
-      remote.assetHash = assetHash;
-      remoteImage.src = snapshot.asset.dataUrl;
-    }
+    if (!existing) applyRemoteAsset(remote, snapshot.asset);
     remotePets.set(snapshot.petId, remote);
   }
 
@@ -1119,8 +1173,7 @@
     settleTime = 0;
     fsm.transition(State.SLING_READY, 'reset');
     if (showHelp) {
-      hint.classList.add('show');
-      setTimeout(() => hint.classList.remove('show'), 5200);
+      showHint('弹弓场景：向后拖动宠物瞄准 · 松开发射 · Esc 退出场景', 5200);
     }
   }
 

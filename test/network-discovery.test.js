@@ -51,13 +51,36 @@ test('relay server keeps pet assets separate from high-frequency state', () => {
     basePose: 'move-right',
     space
   });
+  const changedAsset = {
+    hash: 'asset-b',
+    dataUrl: 'data:image/png;base64,iVBORw0KGgo='
+  };
+  relay.acceptSnapshot(socket, {
+    petId: 'pet-a',
+    ownerId: 'owner-a',
+    seq: 1,
+    state: 'dizzy',
+    space,
+    assetHash: changedAsset.hash,
+    asset: changedAsset
+  });
 
   assert.equal('identity' in relay, false);
   assert.equal(relay.pets.get('pet-a').asset, undefined);
   assert.equal(relay.poses.get('pet-a').asset, undefined);
+  assert.equal(relay.pets.get('pet-a').seq, 2);
+  assert.equal(relay.pets.get('pet-a').state, 'move-right');
+  assert.equal(relay.pets.get('pet-a').assetHash, 'asset-b');
   assert.equal(messages[0].pet.asset.hash, 'asset-a');
+  assert.equal(messages[0].pet.assetHash, 'asset-a');
   assert.equal(messages[1].pet.asset, undefined);
+  assert.equal(messages[1].pet.assetHash, 'asset-a');
   assert.equal(messages[2].pose.asset, undefined);
+  assert.equal(messages[2].pose.assetHash, 'asset-a');
+  assert.equal(messages[3].pet.seq, 2);
+  assert.equal(messages[3].pet.state, 'move-right');
+  assert.equal(messages[3].pet.assetHash, 'asset-b');
+  assert.equal(messages[3].pet.asset.hash, 'asset-b');
 });
 
 function manager(userId = 'device-a') {

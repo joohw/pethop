@@ -120,6 +120,7 @@ async function main() {
     assert.equal(initialBeta.asset.profile.defaultAnimation, 'idle');
     assert.ok(initialBeta.asset.profile.animations['move-up']);
     assert.equal('launcher' in initialBeta.asset.profile, false);
+    assert.equal(initialBeta.assetHash, asset.hash);
 
     const alphaSeenByBeta = waitFor((done) => {
       beta.on('remote-pet-snapshot', (pet) => {
@@ -131,6 +132,7 @@ async function main() {
     assert.equal(receivedAlpha.ownerId, alpha.identity.userId);
     assert.equal(receivedAlpha.state, 'sling-ready');
     assert.equal('slingSpace' in receivedAlpha, false);
+    assert.equal(receivedAlpha.assetHash, asset.hash);
     assert.equal(beta.status().remotePetCount, 1);
 
     const alphaUpdateSeenByBeta = waitFor((done) => {
@@ -141,6 +143,8 @@ async function main() {
     alpha.updateLocalPet(snapshot(2, 0.42));
     const updatedAlpha = await alphaUpdateSeenByBeta;
     assert.equal(updatedAlpha.space.u, 0.42);
+    assert.equal(updatedAlpha.assetHash, asset.hash);
+    assert.equal(updatedAlpha.asset, undefined);
 
     const changedAssetSeenByBeta = waitFor((done) => {
       beta.on('remote-pet-snapshot', (pet) => {
@@ -194,6 +198,7 @@ async function main() {
     assert.equal(receivedPose.sceneSpace.u, 0.44);
     assert.equal(receivedPose.sceneSpace.v, 0.35);
     assert.equal(receivedPose.asset, undefined);
+    assert.equal(receivedPose.assetHash, 'changed-asset');
 
     assert.equal(alpha.status().remotePetCount, 1);
     assert.equal(beta.status().inboundCount, 1);
@@ -234,6 +239,7 @@ async function main() {
     const lateSession = await lateSessionSeen;
     const lateRunnerSession = await lateRunnerSessionSeen;
     assert.equal(latePose.asset.hash, asset.hash);
+    assert.equal(latePose.assetHash, asset.hash);
     assert.ok(latePose.asset.profile.animations['move-up']);
     assert.equal(lateSession.kind, 'session.start');
     assert.equal(lateSession.payload.seed, 20260729);

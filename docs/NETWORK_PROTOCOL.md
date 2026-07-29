@@ -136,6 +136,7 @@ sequenceDiagram
     "ownerId": "8d92...",
     "displayName": "Alice-Mac",
     "seq": 1842,
+    "assetHash": "sha256-hex-content-id",
     "sentAt": 1785200000000,
     "state": "fly-fall-right",
     "stateAgeMs": 230,
@@ -184,6 +185,7 @@ sequenceDiagram
 
 - `pet` 是对象。
 - `petId`、`ownerId` 和 `state` 是字符串。
+- 新版协议 3 发送端始终提供 `assetHash`；为兼容同版本旧客户端，接收端仍允许缺失。存在时必须是 1–128 字符的字符串。
 - `seq` 可转为有限数字。
 - `space` 存在，`space.u` 与 `space.v` 可转为有限数字。
 
@@ -197,14 +199,17 @@ sequenceDiagram
 ### 顺序和素材
 
 - 监听方为每只宠物保留最后快照。
-- 新快照的 `seq` 小于已保存值时被丢弃。
-- `seq` 相等时，只有携带不同且有效素材哈希的快照可通过。
-- 主动连接方和渲染层要求 `seq` 严格大于当前远程副本；旧值被丢弃。
+- 每个约 50 ms 的 `pet.snapshot` 和 `pet.pose` 都携带当前 `assetHash`，但不重复携带图片本体。`assetHash` 是 atlas 内容哈希，也是状态帧引用的素材 ID。
+- 状态通道和素材通道独立排序：状态只有在 `seq` 严格增加时更新；素材只在有效 `asset.hash` 改变时更新。
+- 携带新素材的旧序号快照可以更新素材缓存和 `assetHash`，但不得回滚服务端或渲染端的坐标、状态、动画进度与场景 tick。
+- 接收端发现状态帧引用未知 `assetHash` 时保留旧皮肤并等待完整素材，不阻塞状态更新。
 - `hello.asset` 进入按 `petId` 隔离的服务端素材缓存。首次广播某只宠物时包含素材，后续高频广播移除 `asset`。
-- `setAsset()` 会用当前序号主动广播带新素材的快照；相同序号通过“素材哈希变化”规则被监听方接受。
+- `setAsset()` 使用最近快照广播一次完整素材；它的状态序号可以落后于场景姿态序号，因为接收端只应用其中的素材通道。
 - 新连接完成 `hello` 后，中继重放缓存状态时只从对应 `petId` 的素材缓存补齐一次 `asset`；不会从服务机器的本机配置回退，后续约 50 ms 的 `pet.pose` 不重复发送素材。
 
 pethop v3 在 `asset.dataUrl` 中只传一次 atlas；`asset.profile` 携带 192×208 单格、8 列和固定一级动画定义。接收方按 `basePose → v3 回退 → idle` 解析并在本地按 `fps` 播放。Data URL 小于 1.2 MB，profile 小于 12 KB。素材哈希覆盖 atlas；更换图片会触发远端缓存更新。
+
+`assetHash` 是协议 3 的向后兼容可选字段：旧客户端会忽略它，新客户端在每个网络状态帧中发送它。它不是完整素材，也不随 Canvas 的本地渲染帧发送。
 
 ### 坐标
 
@@ -262,6 +267,7 @@ vy = velocityV × travel.height
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "seq": 1843,
+    "assetHash": "sha256-hex-content-id",
     "sentAt": 1785200000100,
     "sceneId": "ski-adventure",
     "sessionId": "session_xxx",
@@ -308,7 +314,7 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 
 `sceneSpace` 是可选的场景 viewport 归一化坐标，不扣除宠物透明轮廓，也不携带绝对桌面像素。接收端会缓存远端场景姿态，但只有本机当前处于相同 `sceneId + sessionId` 时才把它应用到画面，因此同一滑雪或 Runner 会话中的角色位置不会受双方宠物 collider、显示器尺寸或桌面 travel rect 影响，远端进入游戏也不会自动改变本机桌面表现。本机之后主动加入相同会话时会立即应用最新缓存姿态；旧版协议 3 客户端会忽略该可选字段。
 
-入站监听方验证 `petId/ownerId` 与 `hello` 身份一致，并按 `seq` 拒绝旧姿态。场景公开姿态与普通快照使用同一渲染端远程宠物副本；进入游戏模式后仍然每约 50 ms 发布。
+入站监听方验证 `petId/ownerId` 与 `hello` 身份一致，并按 `seq` 拒绝旧姿态；每个姿态仍携带当前 `assetHash`，用于校验动画应该绑定的皮肤。场景公开姿态与普通快照使用同一渲染端远程宠物副本；进入游戏模式后仍然每约 50 ms 发布。
 
 ## `pet.remove`
 

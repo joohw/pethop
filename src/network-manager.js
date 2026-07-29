@@ -139,6 +139,7 @@ function validPet(pet) {
     typeof pet.petId === 'string' &&
     typeof pet.ownerId === 'string' &&
     typeof pet.state === 'string' &&
+    validAssetReference(pet.assetHash) &&
     Number.isFinite(Number(pet.seq)) &&
     pet.space && Number.isFinite(Number(pet.space.u)) &&
     Number.isFinite(Number(pet.space.v));
@@ -148,6 +149,7 @@ function validPose(pose) {
   return pose && typeof pose === 'object' &&
     typeof pose.petId === 'string' &&
     typeof pose.ownerId === 'string' &&
+    validAssetReference(pose.assetHash) &&
     Number.isFinite(Number(pose.seq)) &&
     typeof pose.sceneId === 'string' &&
     /^[a-z][a-z0-9-]{0,39}$/.test(pose.sceneId) &&
@@ -173,6 +175,11 @@ function validPose(pose) {
       Number.isFinite(Number(pose.transform.rotation || 0)) &&
       Number.isFinite(Number(pose.transform.opacity ?? 1))
     ));
+}
+
+function validAssetReference(assetHash) {
+  return assetHash === undefined ||
+    (typeof assetHash === 'string' && assetHash.length > 0 && assetHash.length <= 128);
 }
 
 function validInteraction(event) {
@@ -366,19 +373,24 @@ class PetRelayServer {
     const incomingAssetValid = validAsset(pet.asset);
     const previousAsset = this.assets.get(pet.petId);
     const assetChanged = incomingAssetValid && pet.asset.hash !== previousAsset?.hash;
-    if (previous && (
-      Number(pet.seq) < Number(previous.seq) ||
-      (Number(pet.seq) === Number(previous.seq) && !assetChanged)
-    )) return;
+    const stateAdvanced = !previous || Number(pet.seq) > Number(previous.seq);
+    if (!stateAdvanced && !assetChanged) return;
     if (incomingAssetValid) this.assets.set(pet.petId, pet.asset);
+    const acceptedState = stateAdvanced
+      ? {
+          ...stripAsset(pet),
+          displayName: socket.meta.displayName
+        }
+      : previous;
+    const assetHash = this.assets.get(pet.petId)?.hash || acceptedState.assetHash;
     const accepted = {
-      ...stripAsset(pet),
-      displayName: socket.meta.displayName
+      ...acceptedState,
+      ...(assetHash ? { assetHash } : {})
     };
-    this.pets.set(pet.petId, accepted);
+    if (stateAdvanced || assetChanged) this.pets.set(pet.petId, accepted);
     this.broadcast({
       type: 'pet.snapshot',
-      pet: previous && !assetChanged ? accepted : this.withAsset(accepted)
+      pet: assetChanged || !previous ? this.withAsset(accepted) : accepted
     }, socket);
   }
 
@@ -390,7 +402,10 @@ class PetRelayServer {
     if (previous && Number(pose.seq) <= Number(previous.seq)) return;
     const accepted = {
       ...stripAsset(pose),
-      displayName: socket.meta.displayName
+      displayName: socket.meta.displayName,
+      ...(this.assets.get(pose.petId)?.hash
+        ? { assetHash: this.assets.get(pose.petId).hash }
+        : {})
     };
     this.poses.set(pose.petId, accepted);
     const needsAsset = !previous && !this.pets.has(pose.petId);
@@ -402,7 +417,7 @@ class PetRelayServer {
 
   withAsset(value) {
     const asset = this.assets.get(value.petId);
-    return asset ? { ...value, asset } : value;
+    return asset ? { ...value, assetHash: asset.hash, asset } : value;
   }
 
   trackGameSession(event) {
@@ -769,7 +784,8 @@ class PetNetworkManager extends EventEmitter {
       petId: this.identity.petId,
       ownerId: this.identity.userId,
       displayName: this.identity.displayName,
-      protocolVersion: PROTOCOL_VERSION
+      protocolVersion: PROTOCOL_VERSION,
+      ...(this.asset?.hash ? { assetHash: this.asset.hash } : {})
     };
     const previous = this.localPose;
     if (previous && Number(accepted.seq) <= Number(previous.seq)) return false;
@@ -798,7 +814,8 @@ class PetNetworkManager extends EventEmitter {
       petId: this.identity.petId,
       ownerId: this.identity.userId,
       displayName: this.identity.displayName,
-      protocolVersion: PROTOCOL_VERSION
+      protocolVersion: PROTOCOL_VERSION,
+      ...(this.asset?.hash ? { assetHash: this.asset.hash } : {})
     };
   }
 
