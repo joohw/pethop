@@ -55,10 +55,10 @@ It then restarts one isolated container on the VPS:
 
 ```text
 pethop-landing
-127.0.0.1:${LANDING_HOST_PORT}:3000
+${LANDING_HOST_PORT}:3000
 ```
 
-This keeps it separate from ClovAPI and other services. Nginx and the intended public hostname still need to be configured after the landing source and domain are known.
+This keeps it separate from ClovAPI and other services while exposing the selected high port directly. Nginx and the intended public hostname can be configured later if desired.
 
 ## Safe deployment sequence
 
@@ -67,4 +67,4 @@ This keeps it separate from ClovAPI and other services. Nginx and the intended p
 3. Set the missing deployment secrets and port variable above.
 4. Run the site build/tests locally or in CI.
 5. Manually run **Deploy landing** from GitHub Actions.
-6. Verify container health on `127.0.0.1:${LANDING_HOST_PORT}`, nginx routing, TLS, and the public hostname separately.
+6. Verify the public `http://<VPS-IP>:${LANDING_HOST_PORT}` endpoint. Configure nginx/TLS and a domain separately if desired.
