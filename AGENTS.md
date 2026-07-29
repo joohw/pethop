@@ -9,6 +9,7 @@
 - 桌面状态机和物理由 `src/default-scene.js` 作为 `default` 场景接入，具体桌面实现暂由 `src/renderer.js` 提供；相对显示器坐标算法位于 `src/screen-space.js`。
 - 联网实现集中在 `src/network-manager.js`，当前协议常量为 `PROTOCOL_VERSION = 4`。
 - 游戏模式框架位于 `src/game-runtime.js`，首个游戏位于 `src/runner-game.js`。
+- renderer 以 `src/renderer.js` 为组合根；引擎循环和场景渲染分支位于 `src/render-engine.js`，atlas 动画位于 `src/pet-animation.js`，Canvas 宠物表现位于 `src/pet-canvas-renderer.js`，远程副本缓存、展示空间切换和插值位于 `src/remote-pet-system.js`。不要把这些职责重新塞回组合根。
 - 当前网络模型是可信局域网 P2P：每个应用同时可监听和连接 WebSocket。
 - `docs/ARCHITECTURE.md` 后半部分包含未来中心房间服务设想，不代表已经实现。
 

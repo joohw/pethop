@@ -157,7 +157,7 @@ function displayMenuItems() {
 }
 
 function loadNetworkIdentity() {
-  const identityPath = path.join(app.getPath('userData'), 'network-identity.json');
+  const identityPath = networkIdentityPath();
   try {
     const saved = JSON.parse(fs.readFileSync(identityPath, 'utf8'));
     if (typeof saved.userId === 'string' && typeof saved.petId === 'string') return saved;
@@ -170,9 +170,26 @@ function loadNetworkIdentity() {
     petId: `pet-${userId}`,
     displayName: os.hostname().slice(0, 40)
   };
+  saveNetworkIdentity(identity);
+  return identity;
+}
+
+function networkIdentityPath() {
+  return path.join(app.getPath('userData'), 'network-identity.json');
+}
+
+function saveNetworkIdentity(identity) {
+  const identityPath = networkIdentityPath();
   fs.mkdirSync(path.dirname(identityPath), { recursive: true });
   fs.writeFileSync(identityPath, JSON.stringify(identity, null, 2), 'utf8');
-  return identity;
+}
+
+function normalizeDisplayName(value) {
+  if (typeof value !== 'string') throw new Error('显示名称必须是文本');
+  const displayName = value.trim();
+  if (!displayName) throw new Error('显示名称不能为空');
+  if (displayName.length > 40) throw new Error('显示名称不能超过 40 个字符');
+  return displayName;
 }
 
 function imageAsset(filePath) {
@@ -490,10 +507,13 @@ function createNetworkManager() {
   });
 }
 
-function createNetworkPanel() {
+function createNetworkPanel(focusDisplayName = false) {
   if (networkPanel && !networkPanel.isDestroyed()) {
     networkPanel.show();
     networkPanel.focus();
+    if (focusDisplayName) {
+      networkPanel.webContents.send('network:focus-display-name');
+    }
     return;
   }
   networkPanel = new BrowserWindow({
@@ -521,7 +541,12 @@ function createNetworkPanel() {
   networkPanel.loadFile(path.join(__dirname, 'network-panel.html'));
   networkPanel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   networkPanel.webContents.on('will-navigate', (event) => event.preventDefault());
-  networkPanel.webContents.on('did-finish-load', () => sendNetworkStatus());
+  networkPanel.webContents.on('did-finish-load', () => {
+    sendNetworkStatus();
+    if (focusDisplayName) {
+      networkPanel.webContents.send('network:focus-display-name');
+    }
+  });
   networkPanel.on('closed', () => { networkPanel = null; });
 }
 
@@ -776,7 +801,8 @@ function refreshTrayMenu() {
         }
       ]
     },
-    { label: '桌宠网络…', click: createNetworkPanel },
+    { label: '桌宠网络…', click: () => createNetworkPanel() },
+    { label: '修改显示名称…', click: () => createNetworkPanel(true) },
     { type: 'separator' },
     { label: `版本 v${app.getVersion()}`, enabled: false },
     { type: 'separator' },
@@ -815,7 +841,7 @@ ipcMain.on('show-pet-menu', () => {
     },
     petImportMenuItem(),
     { type: 'separator' },
-    { label: '退出桌宠', click: () => { isQuitting = true; app.quit(); } }
+    { label: '宠联网', click: createNetworkPanel }
   ]);
   menu.popup({ window: overlay });
 });
@@ -850,6 +876,25 @@ ipcMain.on('network:send-game-event', (_event, gameEvent) => {
 });
 
 ipcMain.handle('network:get-status', () => networkStatus());
+ipcMain.handle('network:set-display-name', (_event, value) => {
+  try {
+    if (!networkManager) throw new Error('网络服务尚未启动');
+    const displayName = normalizeDisplayName(value);
+    networkManager.setDisplayName(displayName);
+    saveNetworkIdentity(networkManager.identity);
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.webContents.send('identity:display-name', displayName);
+    }
+    refreshTrayMenu();
+    sendNetworkStatus();
+    return { ok: true, displayName };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+ipcMain.handle('identity:get-display-name', () =>
+  networkManager?.identity?.displayName || ''
+);
 ipcMain.handle('network:connect-peer', (_event, userId) => {
   try {
     if (typeof userId !== 'string' || userId.length > 100) {

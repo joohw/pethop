@@ -1,0 +1,333 @@
+(function universalRemotePetSystem(root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.PetRemoteSystem = api;
+})(typeof window !== 'undefined' ? window : globalThis, function createRemotePetSystemApi() {
+  'use strict';
+
+  class RemotePetPresentationSystem {
+    constructor({
+      poseBuffer,
+      defaultImage,
+      defaultCollider,
+      statePlaying,
+      basePoseForState,
+      targetForRemote,
+      applyAsset,
+      showHint,
+      getActiveScene,
+      isSameSceneSession,
+      isNetworkSyncedScene,
+      now = () => performance.now()
+    }) {
+      this.poseBuffer = poseBuffer;
+      this.defaultImage = defaultImage;
+      this.defaultCollider = defaultCollider;
+      this.statePlaying = statePlaying;
+      this.basePoseForState = basePoseForState;
+      this.targetForRemote = targetForRemote;
+      this.applyAsset = applyAsset;
+      this.showHint = showHint;
+      this.getActiveScene = getActiveScene;
+      this.isSameSceneSession = isSameSceneSession;
+      this.isNetworkSyncedScene = isNetworkSyncedScene;
+      this.now = now;
+      this.pets = new Map();
+      this.desktopSnapshots = new Map();
+    }
+
+    rememberDesktopSnapshot(snapshot) {
+      const previous = this.desktopSnapshots.get(snapshot.petId);
+      if (!previous || Number(snapshot.seq) > Number(previous.seq)) {
+        this.desktopSnapshots.set(snapshot.petId, {
+          ...snapshot,
+          ...(snapshot.asset ? {} : { asset: previous?.asset })
+        });
+      } else if (snapshot.asset) {
+        this.desktopSnapshots.set(snapshot.petId, {
+          ...previous,
+          asset: snapshot.asset
+        });
+      }
+    }
+
+    receive(snapshot, options = {}) {
+      if (!snapshot || typeof snapshot.petId !== 'string' || !snapshot.space) return false;
+      if (!snapshot.publicPose && !options.skipDesktopCache) {
+        this.rememberDesktopSnapshot(snapshot);
+      }
+      const existing = this.pets.get(snapshot.petId);
+      const returningToDesktop = Boolean(
+        existing?.presentationMode === 'scene' && !snapshot.publicPose
+      );
+      const previousSequence = Number(existing?.seq);
+      const expectedAssetHash = snapshot.assetHash || snapshot.asset?.hash || null;
+      if (existing && expectedAssetHash &&
+          expectedAssetHash !== existing.assetHash &&
+          expectedAssetHash !== existing.pendingAssetHash &&
+          !snapshot.asset) {
+        existing.pendingAssetHash = expectedAssetHash;
+        this.showHint(`${existing.displayName || '远程宠物'} 正在切换宠物…`);
+      }
+      if (existing) this.applyAsset(existing, snapshot.asset);
+      if (existing && !options.force && Number(snapshot.seq) <= previousSequence) {
+        return false;
+      }
+      const remote = existing || {
+        petId: snapshot.petId,
+        ownerId: snapshot.ownerId,
+        displayName: snapshot.displayName || '远程宠物',
+        x: 0,
+        y: 0,
+        targetX: 0,
+        targetY: 0,
+        vx: 0,
+        vy: 0,
+        state: snapshot.state,
+        direction: snapshot.direction || 1,
+        seq: -1,
+        image: this.defaultImage,
+        collider: { ...this.defaultCollider },
+        assetHash: null,
+        pendingAssetHash: null,
+        space: snapshot.space,
+        targetDisplayId: snapshot.targetDisplayId,
+        hit: 0,
+        opacity: 1,
+        publicRotation: null,
+        animations: new Map(),
+        sceneId: null,
+        sessionId: null,
+        sceneSpace: null,
+        presentationMode: 'desktop',
+        stateAgeMs: Number(snapshot.stateAgeMs) || 0,
+        stateReceivedAt: this.now(),
+        animationKey: null,
+        animationElapsedOffset: 0,
+        animationStartedAt: this.now(),
+        lastSeen: this.now()
+      };
+      const receivedAt = this.now();
+      const nextBasePose = snapshot.publicPose
+        ? snapshot.basePose
+        : this.basePoseForState(snapshot.state);
+      const nextAnimationKey = snapshot.publicPose
+        ? `${snapshot.sceneId}:${snapshot.scenePose}:${nextBasePose}`
+        : `${snapshot.state}:${nextBasePose}`;
+      if (remote.animationKey !== nextAnimationKey) {
+        remote.animationKey = nextAnimationKey;
+        remote.animationElapsedOffset = snapshot.publicPose
+          ? 0
+          : (Number(snapshot.stateAgeMs) || 0) / 1000;
+        remote.animationStartedAt = receivedAt;
+      } else if (!snapshot.publicPose) {
+        remote.animationElapsedOffset = (Number(snapshot.stateAgeMs) || 0) / 1000;
+        remote.animationStartedAt = receivedAt;
+      }
+      if (snapshot.publicPose) {
+        remote.sceneId = snapshot.sceneId;
+        remote.sessionId = snapshot.sessionId;
+        remote.sceneSpace = snapshot.sceneSpace || null;
+      } else {
+        remote.sceneId = null;
+        remote.sessionId = null;
+        remote.sceneSpace = null;
+        remote.scenePose = null;
+        remote.presentationMode = 'desktop';
+      }
+      remote.space = snapshot.space;
+      remote.targetDisplayId = snapshot.targetDisplayId;
+      const target = this.targetForRemote(remote);
+      if (!existing || options.snapPosition || returningToDesktop) {
+        remote.x = target.x;
+        remote.y = target.y;
+      }
+      remote.targetX = target.x;
+      remote.targetY = target.y;
+      remote.vx = target.vx;
+      remote.vy = target.vy;
+      remote.state = snapshot.state;
+      remote.stateAgeMs = Number(snapshot.stateAgeMs) || 0;
+      remote.stateReceivedAt = receivedAt;
+      remote.direction = snapshot.direction || 1;
+      remote.seq = options.preserveSequence && Number.isFinite(previousSequence)
+        ? Math.max(previousSequence, Number(snapshot.seq))
+        : Number(snapshot.seq);
+      remote.displayName = snapshot.displayName || remote.displayName;
+      remote.lastSeen = this.now();
+      if (!snapshot.publicPose) {
+        remote.opacity = 1;
+        remote.publicRotation = null;
+        remote.basePose = this.basePoseForState(snapshot.state);
+      } else {
+        remote.basePose = snapshot.basePose;
+      }
+
+      if (!existing) this.applyAsset(remote, snapshot.asset);
+      this.pets.set(snapshot.petId, remote);
+      return true;
+    }
+
+    applyScenePose(pose) {
+      if (!pose || typeof pose.petId !== 'string' || !pose.space) return false;
+      const direction = Number(pose.transform?.direction) < 0 ? -1 : 1;
+      const existing = this.pets.get(pose.petId);
+      const enteringScene = !existing ||
+        existing.presentationMode !== 'scene' ||
+        existing.sceneId !== pose.sceneId ||
+        existing.sessionId !== pose.sessionId;
+      this.receive({
+        ...pose,
+        publicPose: true,
+        state: this.statePlaying,
+        stateAgeMs: 0,
+        direction,
+        rotation: Number(pose.transform?.rotation) || 0
+      }, {
+        force: enteringScene,
+        snapPosition: enteringScene
+      });
+      const remote = this.pets.get(pose.petId);
+      if (!remote || Number(remote.seq) !== Number(pose.seq)) return false;
+      remote.sceneId = pose.sceneId;
+      remote.sessionId = pose.sessionId;
+      remote.sceneSpace = pose.sceneSpace || null;
+      remote.scenePose = pose.scenePose;
+      remote.basePose = pose.basePose;
+      remote.presentationMode = 'scene';
+      remote.opacity = Math.max(0, Math.min(1, Number(pose.transform?.opacity) || 0));
+      remote.publicRotation = Number(pose.transform?.rotation) || 0;
+      return true;
+    }
+
+    applyPlayingPresence(pose) {
+      if (!pose || typeof pose.petId !== 'string' || !pose.space) return false;
+      const direction = Number(pose.transform?.direction) < 0 ? -1 : 1;
+      const existing = this.pets.get(pose.petId);
+      const returningToDesktop = existing?.presentationMode === 'scene';
+      this.receive({
+        ...pose,
+        publicPose: true,
+        state: this.statePlaying,
+        stateAgeMs: 0,
+        direction,
+        scenePose: 'playing',
+        basePose: 'idle',
+        transform: {
+          direction,
+          rotation: 0,
+          opacity: 1
+        }
+      }, {
+        force: Boolean(returningToDesktop || (existing &&
+          (existing.sceneId !== pose.sceneId ||
+           existing.sessionId !== pose.sessionId ||
+           existing.state !== this.statePlaying))),
+        snapPosition: returningToDesktop
+      });
+      const remote = this.pets.get(pose.petId);
+      if (!remote || Number(remote.seq) !== Number(pose.seq)) return false;
+      remote.sceneId = pose.sceneId;
+      remote.sessionId = pose.sessionId;
+      remote.sceneSpace = pose.sceneSpace || null;
+      remote.scenePose = pose.scenePose;
+      remote.basePose = 'idle';
+      remote.state = this.statePlaying;
+      remote.presentationMode = 'desktop';
+      remote.opacity = 1;
+      remote.publicRotation = null;
+      return true;
+    }
+
+    receivePose(pose) {
+      if (!this.poseBuffer.update(pose)) return false;
+      if (this.isSameSceneSession(this.getActiveScene(), pose)) {
+        return this.applyScenePose(pose);
+      }
+      if (this.isNetworkSyncedScene(pose.sceneId)) {
+        return this.applyPlayingPresence(pose);
+      }
+      return false;
+    }
+
+    restoreDesktop(petId) {
+      const snapshot = this.desktopSnapshots.get(petId);
+      if (!snapshot) {
+        this.pets.delete(petId);
+        return false;
+      }
+      return this.receive(snapshot, {
+        force: true,
+        preserveSequence: true,
+        skipDesktopCache: true
+      });
+    }
+
+    sync() {
+      for (const remote of [...this.pets.values()]) {
+        const pose = this.poseBuffer.get(remote.petId);
+        if (!pose && remote.sceneId) this.restoreDesktop(remote.petId);
+      }
+      for (const pose of this.poseBuffer.all()) {
+        if (this.isSameSceneSession(this.getActiveScene(), pose)) {
+          this.applyScenePose(pose);
+        } else if (this.isNetworkSyncedScene(pose.sceneId)) {
+          this.applyPlayingPresence(pose);
+        }
+      }
+    }
+
+    update(dt) {
+      const smoothing = Math.min(1, dt * 13);
+      for (const remote of this.pets.values()) {
+        remote.x += (remote.targetX - remote.x) * smoothing;
+        remote.y += (remote.targetY - remote.y) * smoothing;
+        remote.hit = Math.max(0, remote.hit - dt * 4.5);
+      }
+    }
+
+    hitTest(x, y, padding = 13) {
+      let best = null;
+      let bestDistance = Infinity;
+      for (const remote of this.pets.values()) {
+        const collider = remote.collider || this.defaultCollider;
+        const dx = (x - remote.x - collider.offsetX) / (collider.radiusX + padding);
+        const dy = (y - remote.y - collider.offsetY) / (collider.radiusY + padding);
+        const distance = Math.hypot(dx, dy);
+        if (distance <= 1 && distance < bestDistance) {
+          best = remote;
+          bestDistance = distance;
+        }
+      }
+      return best;
+    }
+
+    retargetAll({ snap = true } = {}) {
+      for (const remote of this.pets.values()) {
+        if (!remote.space) continue;
+        const target = this.targetForRemote(remote);
+        if (snap) {
+          remote.x = target.x;
+          remote.y = target.y;
+        }
+        remote.targetX = target.x;
+        remote.targetY = target.y;
+        remote.vx = target.vx;
+        remote.vy = target.vy;
+      }
+    }
+
+    clearSession(gameId, sessionId) {
+      this.poseBuffer.clearSession(gameId, sessionId);
+      this.sync();
+    }
+
+    remove(petId) {
+      this.pets.delete(petId);
+      this.poseBuffer.remove(petId);
+      this.desktopSnapshots.delete(petId);
+    }
+  }
+
+  return { RemotePetPresentationSystem };
+});

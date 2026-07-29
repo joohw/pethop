@@ -11,6 +11,9 @@
   const nearbyCount = document.getElementById('nearby-count');
   const remotePetCount = document.getElementById('remote-pet-count');
   const connectError = document.getElementById('connect-error');
+  const displayNameForm = document.getElementById('display-name-form');
+  const displayNameInput = document.getElementById('display-name');
+  const displayNameResult = document.getElementById('display-name-result');
   const pendingConnections = new Set();
 
   function render(status) {
@@ -35,6 +38,9 @@
     serverError.textContent = status.server.error || discovery.error || '';
     nearbyCount.textContent = discovery.peers.length;
     remotePetCount.textContent = status.remotePetCount;
+    if (document.activeElement !== displayNameInput) {
+      displayNameInput.value = status.identity?.displayName || '';
+    }
 
     nearbyDevices.replaceChildren();
     nearbyEmpty.hidden = discovery.peers.length > 0;
@@ -78,6 +84,24 @@
     }
   }
 
+  displayNameForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    displayNameResult.classList.remove('success');
+    displayNameResult.textContent = '';
+    const result = await window.petNetworkPanel.setDisplayName(displayNameInput.value);
+    if (!result.ok) {
+      displayNameResult.textContent = result.error;
+      return;
+    }
+    displayNameInput.value = result.displayName;
+    displayNameResult.classList.add('success');
+    displayNameResult.textContent = '已保存并同步';
+  });
+
+  window.petNetworkPanel.onFocusDisplayName(() => {
+    displayNameInput.focus();
+    displayNameInput.select();
+  });
   window.petNetworkPanel.onStatus(render);
   window.petNetworkPanel.getStatus().then(render);
 })();

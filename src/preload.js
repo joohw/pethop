@@ -10,6 +10,10 @@ contextBridge.exposeInMainWorld('desktopPet', {
     ipcRenderer.send('network:send-interaction', targetPetId, action);
   },
   sendGameEvent: (event) => ipcRenderer.send('network:send-game-event', event),
+  getDisplayName: () => ipcRenderer.invoke('identity:get-display-name'),
+  onDisplayName: (callback) => {
+    ipcRenderer.on('identity:display-name', (_event, value) => callback(value));
+  },
   onDesktopBounds: (callback) => ipcRenderer.on('desktop-bounds', (_event, value) => callback(value)),
   onPetProfile: (callback) => ipcRenderer.on('pet-profile', (_event, value) => callback(value)),
   onCommand: (callback) => ipcRenderer.on('pet-command', (_event, value) => callback(value)),

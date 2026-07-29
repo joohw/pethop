@@ -1,0 +1,176 @@
+(function universalPetCanvasRenderer(root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.PetCanvasRenderer = api;
+})(typeof window !== 'undefined' ? window : globalThis, function createPetCanvasRendererApi() {
+  'use strict';
+
+  class PetCanvasRenderer {
+    constructor({
+      context,
+      petSize,
+      states,
+      stateLabels,
+      airborneStates,
+      frameFromAnimation,
+      basePoseForState,
+      getActiveScene,
+      isSameSceneSession
+    }) {
+      this.context = context;
+      this.petSize = petSize;
+      this.states = states;
+      this.stateLabels = stateLabels;
+      this.airborneStates = airborneStates;
+      this.frameFromAnimation = frameFromAnimation;
+      this.basePoseForState = basePoseForState;
+      this.getActiveScene = getActiveScene;
+      this.isSameSceneSession = isSameSceneSession;
+    }
+
+    drawBadge(label, x, y, colors = {}) {
+      const text = String(label || '').trim();
+      if (!text) return;
+      const ctx = this.context;
+      ctx.save();
+      ctx.font = '600 12px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const width = Math.ceil(ctx.measureText(text).width) + 16;
+      const height = 22;
+      ctx.fillStyle = colors.background || 'rgba(25, 35, 54, 0.82)';
+      ctx.beginPath();
+      ctx.roundRect(x - width / 2, y - height / 2, width, height, height / 2);
+      ctx.fill();
+      ctx.fillStyle = colors.foreground || '#f4f8ff';
+      ctx.fillText(text, x, y + 0.5);
+      ctx.restore();
+    }
+
+    drawLocalDisplayName(displayName, x, y) {
+      this.drawBadge(displayName, x, y - this.petSize / 2 - 15, {
+        background: 'rgba(84, 48, 18, 0.88)',
+        foreground: '#fff1d5'
+      });
+    }
+
+    drawLocalPet({ image, pet, pose, displayName, showName }) {
+      if (!(image?.naturalWidth || image?.width)) return false;
+      const ctx = this.context;
+      ctx.save();
+      ctx.translate(pet.x, pet.y + pose.bob);
+      ctx.rotate(pose.rotation);
+      ctx.scale(pose.flip ? -pose.sx : pose.sx, pose.sy);
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+      ctx.shadowBlur = 7;
+      ctx.shadowOffsetY = 5;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        image,
+        -this.petSize / 2,
+        -this.petSize / 2,
+        this.petSize,
+        this.petSize
+      );
+      ctx.restore();
+      if (showName) this.drawLocalDisplayName(displayName, pet.x, pet.y + pose.bob);
+      return true;
+    }
+
+    drawRemotePets(remotePets, now) {
+      const ctx = this.context;
+      const t = now / 1000;
+      for (const remote of remotePets.values()) {
+        const animationName = remote.basePose || this.basePoseForState(remote.state);
+        const animationElapsed = remote.animationElapsedOffset +
+          (performance.now() - remote.animationStartedAt) / 1000;
+        const image = this.frameFromAnimation(
+          remote.animations,
+          animationName,
+          animationElapsed,
+          remote.direction
+        );
+        if (!(image?.naturalWidth || image?.width)) continue;
+        const walking = remote.state === this.states.WALK_LEFT ||
+          remote.state === this.states.WALK_RIGHT;
+        const airborne = this.airborneStates.has(remote.state);
+        const punched = remote.state === this.states.PUNCHED_LEFT ||
+          remote.state === this.states.PUNCHED_RIGHT;
+        const loved = remote.state === this.states.HEART;
+        const stateHit = punched ? 0.9 : 0;
+        const hitScale = Math.max(
+          stateHit,
+          remote.hit > 0 ? Math.sin(remote.hit * Math.PI) : 0
+        );
+        const bob = loved
+          ? -5 - Math.abs(Math.sin(t * 5)) * 3
+          : walking ? -Math.abs(Math.sin(t * 10)) * 3 : Math.sin(t * 2.3) * 1.2;
+        const rotation = punched
+          ? (remote.state === this.states.PUNCHED_LEFT ? -1 : 1) *
+            (0.28 + Math.sin(t * 36) * 0.09)
+          : airborne
+          ? Math.atan2(remote.vy, Math.abs(remote.vx || 1)) * 0.25 * remote.direction
+          : walking ? Math.sin(t * 10) * 0.06 * remote.direction : 0;
+        const renderedRotation = remote.publicRotation === null
+          ? rotation
+          : remote.publicRotation;
+
+        ctx.save();
+        ctx.translate(remote.x, remote.y + bob);
+        ctx.rotate(renderedRotation + hitScale * 0.12);
+        ctx.scale(1 + hitScale * 0.14, 1 - hitScale * 0.16);
+        ctx.globalAlpha = 0.9 * remote.opacity;
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
+        ctx.shadowBlur = 7;
+        ctx.shadowOffsetY = 5;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(
+          image,
+          -this.petSize / 2,
+          -this.petSize / 2,
+          this.petSize,
+          this.petSize
+        );
+        ctx.restore();
+
+        const nameY = remote.y + bob - this.petSize / 2 - 15;
+        this.drawBadge(remote.displayName || '远程宠物', remote.x, nameY);
+
+        if (loved && Math.floor(t * 4) % 2 === 0) {
+          ctx.save();
+          ctx.globalAlpha = 0.82;
+          ctx.fillStyle = '#ff4f86';
+          ctx.font = 'bold 20px "Segoe UI Symbol", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('♥', remote.x - 28, remote.y - 52);
+          ctx.fillText('♥', remote.x + 30, remote.y - 62);
+          ctx.restore();
+        }
+        if (remote.state === this.states.PLAYING &&
+            !this.isSameSceneSession(this.getActiveScene(), remote)) {
+          this.drawBadge(this.stateLabels[this.states.PLAYING], remote.x, nameY - 26, {
+            background: 'rgba(48, 65, 92, 0.88)',
+            foreground: '#dceaff'
+          });
+        }
+      }
+    }
+
+    drawHeartParticles(particles) {
+      const ctx = this.context;
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const particle of particles) {
+        const remaining = Math.max(0, 1 - particle.age / particle.life);
+        ctx.globalAlpha = remaining;
+        ctx.fillStyle = '#ff4f86';
+        ctx.font = `bold ${particle.size}px "Segoe UI Symbol", sans-serif`;
+        ctx.fillText('♥', particle.x, particle.y);
+      }
+      ctx.restore();
+    }
+  }
+
+  return { PetCanvasRenderer };
+});

@@ -77,6 +77,12 @@ function parseWireMessage(raw) {
   }
 }
 
+function normalizeDisplayName(value, fallback = '远程用户') {
+  if (typeof value !== 'string') return fallback;
+  const displayName = value.trim().slice(0, 40);
+  return displayName || fallback;
+}
+
 function validAsset(asset) {
   return asset && typeof asset.hash === 'string' &&
     typeof asset.dataUrl === 'string' &&
@@ -384,7 +390,7 @@ class PetRelayServer {
       authenticated: true,
       userId: message.userId,
       petId: message.petId,
-      displayName: String(message.displayName || '远程用户').slice(0, 40)
+      displayName: normalizeDisplayName(message.displayName)
     };
     if (validAsset(message.asset)) {
       this.assets.set(message.petId, message.asset);
@@ -414,6 +420,7 @@ class PetRelayServer {
     if (!validPet(pet) ||
         pet.ownerId !== socket.meta.userId ||
         pet.petId !== socket.meta.petId) return;
+    socket.meta.displayName = normalizeDisplayName(pet.displayName, socket.meta.displayName);
     const previous = this.pets.get(pet.petId);
     const incomingAssetValid = validAsset(pet.asset);
     const previousAsset = this.assets.get(pet.petId);
@@ -443,6 +450,7 @@ class PetRelayServer {
     if (!validPose(pose) ||
         pose.ownerId !== socket.meta.userId ||
         pose.petId !== socket.meta.petId) return;
+    socket.meta.displayName = normalizeDisplayName(pose.displayName, socket.meta.displayName);
     const previous = this.poses.get(pose.petId);
     if (previous && Number(pose.seq) <= Number(previous.seq)) return;
     const accepted = {
@@ -785,13 +793,17 @@ class PetNetworkManager extends EventEmitter {
     this.discoveredPeers.set(message.userId, {
       userId: message.userId,
       petId: message.petId,
-      displayName: String(message.displayName || '局域网设备').slice(0, 40),
+      displayName: normalizeDisplayName(message.displayName, '局域网设备'),
       address,
       port: Number(message.port),
       url,
       lastSeenAt: Date.now()
     });
-    if (!previous || previous.url !== url) this.emitStatus();
+    if (!previous ||
+        previous.url !== url ||
+        previous.displayName !== this.discoveredPeers.get(message.userId).displayName) {
+      this.emitStatus();
+    }
     return true;
   }
 
@@ -997,6 +1009,20 @@ class PetNetworkManager extends EventEmitter {
       for (const socket of this.outbound.values()) this.send(socket, message);
     }
     return true;
+  }
+
+  setDisplayName(value) {
+    if (typeof value !== 'string' || !value.trim() || value.trim().length > 40) {
+      throw new Error('Display name must contain 1 to 40 characters');
+    }
+    const displayName = value.trim();
+    if (this.identity.displayName === displayName) return displayName;
+    this.identity.displayName = displayName;
+    if (this.localSnapshot) this.localSnapshot.displayName = displayName;
+    if (this.localPose) this.localPose.displayName = displayName;
+    this.announceDiscovery();
+    this.emitStatus();
+    return displayName;
   }
 
   withLocalIdentity(snapshot) {

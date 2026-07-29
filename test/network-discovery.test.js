@@ -44,6 +44,7 @@ test('relay server keeps pet assets separate from high-frequency state', () => {
   relay.acceptPose(socket, {
     petId: 'pet-a',
     ownerId: 'owner-a',
+    displayName: 'Beta',
     seq: 3,
     sceneId: 'runner',
     sessionId: 'shared-runner',
@@ -68,6 +69,8 @@ test('relay server keeps pet assets separate from high-frequency state', () => {
   assert.equal('identity' in relay, false);
   assert.equal(relay.pets.get('pet-a').asset, undefined);
   assert.equal(relay.poses.get('pet-a').asset, undefined);
+  assert.equal(relay.poses.get('pet-a').displayName, 'Beta');
+  assert.equal(socket.meta.displayName, 'Beta');
   assert.equal(relay.pets.get('pet-a').seq, 2);
   assert.equal(relay.pets.get('pet-a').state, 'move-right');
   assert.equal(relay.pets.get('pet-a').assetHash, 'asset-b');
@@ -284,6 +287,21 @@ test('discovery announcement exposes the fixed server port', () => {
     displayName: 'device-a',
     port: NETWORK_PORT
   });
+});
+
+test('display name updates identity and current published state', () => {
+  const network = manager();
+  let announcements = 0;
+  network.announceDiscovery = () => { announcements += 1; };
+  network.localSnapshot = { seq: 1, displayName: 'device-a' };
+  network.localPose = { seq: 2, displayName: 'device-a' };
+
+  assert.equal(network.setDisplayName('  夜猫玩家  '), '夜猫玩家');
+  assert.equal(network.identity.displayName, '夜猫玩家');
+  assert.equal(network.localSnapshot.displayName, '夜猫玩家');
+  assert.equal(network.localPose.displayName, '夜猫玩家');
+  assert.equal(announcements, 1);
+  assert.throws(() => network.setDisplayName('   '), /Display name/);
 });
 
 test('valid LAN discovery records a peer and waits for an explicit connection', () => {

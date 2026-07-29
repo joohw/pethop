@@ -17,6 +17,21 @@
       <section>
         <div class="section-title">
           <div>
+            <h2>我的显示名称</h2>
+            <p>名称会始终显示在宠物上方，并同步给已连接的玩家。</p>
+          </div>
+        </div>
+        <form id="display-name-form" class="display-name-form">
+          <input id="display-name" type="text" maxlength="40" autocomplete="off"
+            aria-label="显示名称" required>
+          <button type="submit" class="save-button">保存</button>
+        </form>
+        <p id="display-name-result" class="form-result"></p>
+      </section>
+
+      <section>
+        <div class="section-title">
+          <div>
             <h2>网络服务</h2>
             <p>PetHop 会自动开启服务器并发现同一局域网中的其他电脑，无需设置端口或输入地址。</p>
           </div>
