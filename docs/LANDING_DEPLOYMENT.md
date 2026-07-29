@@ -1,8 +1,6 @@
-# Landing deployment bootstrap
+# Landing deployment
 
-The desktop release channel is active. The landing deployment workflow is intentionally **manual-only** until the landing source currently stored on the other machine is copied into this repository as `landing/`.
-
-Do not run `Deploy landing` before that sync. The workflow explicitly checks for `landing/Dockerfile` and will stop instead of replacing the existing VPS container with an empty or unrelated build.
+The PetHop landing source is in `landing/` and deployment is intentionally **manual-only**, independent from desktop releases. The workflow validates `landing/Dockerfile` before it builds or replaces the isolated VPS container.
 
 ## Already configured in `joohw/pethop`
 

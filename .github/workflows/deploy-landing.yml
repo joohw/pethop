@@ -1,7 +1,6 @@
 name: Deploy landing
 
-# Deliberately manual until the landing source on the other machine is synced
-# into this repository under landing/.
+# Deliberately manual: the landing is deployed independently from desktop releases.
 on:
   workflow_dispatch:
     inputs:
