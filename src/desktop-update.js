@@ -35,18 +35,18 @@ function isNewerVersion(latest, current) {
 }
 
 function downloadRoot() {
-  return String(process.env.ANGRY_OWL_DESKTOP_DOWNLOAD_ROOT || DEFAULT_DOWNLOAD_ROOT).trim().replace(/\/+$/, '');
+  return String(process.env.PETHOP_DESKTOP_DOWNLOAD_ROOT || DEFAULT_DOWNLOAD_ROOT).trim().replace(/\/+$/, '');
 }
 
 function latestUrl() {
-  return String(process.env.ANGRY_OWL_DESKTOP_LATEST_URL || `${downloadRoot()}/latest.txt`).trim();
+  return String(process.env.PETHOP_DESKTOP_LATEST_URL || `${downloadRoot()}/latest.txt`).trim();
 }
 
 function installerFileName(platform = process.platform, versionTag = '') {
   const version = normalizeVersion(versionTag);
   if (!version) throw new Error('Desktop version is required.');
-  if (platform === 'win32') return `AngryOwlPet-${version}-setup.exe`;
-  if (platform === 'darwin') return `AngryOwlPet-${version}-universal.dmg`;
+  if (platform === 'win32') return `PetHop-${version}-setup.exe`;
+  if (platform === 'darwin') return `PetHop-${version}-universal.dmg`;
   throw new Error(`Desktop updates are not supported on ${platform}.`);
 }
 
@@ -63,7 +63,7 @@ function installerChecksumUrl(versionTag, platform = process.platform) {
 function requestUrl(url, timeoutMs, onResponse) {
   const source = new URL(url);
   const transport = source.protocol === 'http:' ? http : https;
-  const request = transport.get(source, { headers: { 'User-Agent': 'AngryOwlPet-Desktop-Updater', 'Cache-Control': 'no-cache' } }, onResponse);
+  const request = transport.get(source, { headers: { 'User-Agent': 'PetHop-Desktop-Updater', 'Cache-Control': 'no-cache' } }, onResponse);
   request.setTimeout(timeoutMs, () => request.destroy(new Error(`Timed out fetching ${url}`)));
   return request;
 }
@@ -162,7 +162,7 @@ async function checkDesktopUpdate(currentVersion, platform = process.platform) {
 
 async function downloadVerifiedInstaller(versionTag, platform = process.platform, onProgress = () => {}) {
   const name = installerFileName(platform, versionTag);
-  const output = path.join(os.tmpdir(), `angry-owl-pet-${normalizeVersion(versionTag)}-${Date.now()}-${name}`);
+  const output = path.join(os.tmpdir(), `pethop-${normalizeVersion(versionTag)}-${Date.now()}-${name}`);
   await downloadFile(installerDownloadUrl(versionTag, platform), output, onProgress);
   const expected = parseChecksumDigest(await fetchText(installerChecksumUrl(versionTag, platform)));
   if (!expected) {
@@ -187,7 +187,7 @@ function macUpdateScript() {
 set -u
 DMG="$1"; TARGET="$2"; PARENT="$3"
 while kill -0 "$PARENT" 2>/dev/null; do sleep 0.2; done
-MOUNT="$(mktemp -d /tmp/angry-owl-update.XXXXXX)"
+MOUNT="$(mktemp -d /tmp/pethop-update.XXXXXX)"
 cleanup() { hdiutil detach "$MOUNT" -quiet >/dev/null 2>&1 || true; rmdir "$MOUNT" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 if ! hdiutil attach "$DMG" -nobrowse -quiet -mountpoint "$MOUNT"; then open "$DMG"; exit 1; fi
@@ -206,7 +206,7 @@ async function launchInstaller(installerPath, platform = process.platform, execP
     return { mode: 'nsis' };
   }
   if (platform === 'darwin') {
-    const scriptPath = path.join(os.tmpdir(), `angry-owl-update-${Date.now()}.sh`);
+    const scriptPath = path.join(os.tmpdir(), `pethop-update-${Date.now()}.sh`);
     await fsp.writeFile(scriptPath, macUpdateScript(), { mode: 0o700 });
     spawn('/bin/sh', [scriptPath, installerPath, resolveMacAppPath(execPath), String(process.pid)], { detached: true, stdio: 'ignore' }).unref();
     return { mode: 'dmg' };

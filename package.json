@@ -1,13 +1,13 @@
 {
-  "name": "angry-owl-desktop-pet",
+  "name": "pethop",
   "version": "2.0.2",
-  "description": "A cross-platform desktop pet with slingshot physics for Windows and macOS.",
+  "description": "PetHop, a cross-platform animated desktop pet for Windows and macOS.",
   "main": "src/main.js",
   "author": "Codex",
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
-    "check": "node --check src/main.js && node --check src/desktop-update.js && node --check src/preload.js && node --check src/renderer.js && node --check src/network-manager.js && node --check src/network-preload.js && node --check src/network-panel.js && node --check scripts/mock-client.js",
+    "check": "node --check src/main.js && node --check src/desktop-update.js && node --check src/preload.js && node --check src/renderer.js && node --check src/screen-space.js && node --check src/game-runtime.js && node --check src/default-scene.js && node --check src/slingshot-scene.js && node --check src/runner-game.js && node --check src/ski-adventure-game.js && node --check src/network-manager.js && node --check src/network-preload.js && node --check src/network-panel.js && node --check scripts/mock-client.js",
     "test": "node --test test/*.test.js",
     "mock-client": "node scripts/mock-client.js",
     "test:network": "node scripts/network-smoke.js",
@@ -20,8 +20,8 @@
     "electron-builder": "26.15.3"
   },
   "build": {
-    "appId": "com.codex.angryowlpet",
-    "productName": "愤怒小橙鸟桌宠",
+    "appId": "com.pethop.desktop",
+    "productName": "PetHop",
     "asar": true,
     "directories": {
       "output": "dist"
@@ -29,6 +29,8 @@
     "files": [
       "src/**/*",
       "assets/**/*",
+      "!assets/pets/default/poses/**/*",
+      "!assets/pets/default/pose-sheet.png",
       "examples/**/*",
       "package.json"
     ],
@@ -42,7 +44,7 @@
           ]
         }
       ],
-      "artifactName": "AngryOwlPet-${version}-setup.${ext}"
+      "artifactName": "PetHop-${version}-setup.${ext}"
     },
     "mac": {
       "icon": "assets/pet-hd.png",
@@ -51,7 +53,7 @@
         "dmg",
         "zip"
       ],
-      "artifactName": "AngryOwlPet-${version}-${arch}.${ext}"
+      "artifactName": "PetHop-${version}-${arch}.${ext}"
     }
   },
   "dependencies": {

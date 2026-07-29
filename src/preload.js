@@ -5,18 +5,26 @@ contextBridge.exposeInMainWorld('desktopPet', {
   showMenu: () => ipcRenderer.send('show-pet-menu'),
   showRemoteMenu: (petId) => ipcRenderer.send('show-remote-pet-menu', petId),
   publishSnapshot: (snapshot) => ipcRenderer.send('network:pet-snapshot', snapshot),
+  publishPose: (pose) => ipcRenderer.send('network:pet-pose', pose),
   sendInteraction: (targetPetId, action) => {
     ipcRenderer.send('network:send-interaction', targetPetId, action);
   },
+  sendGameEvent: (event) => ipcRenderer.send('network:send-game-event', event),
   onDesktopBounds: (callback) => ipcRenderer.on('desktop-bounds', (_event, value) => callback(value)),
   onPetProfile: (callback) => ipcRenderer.on('pet-profile', (_event, value) => callback(value)),
   onCommand: (callback) => ipcRenderer.on('pet-command', (_event, value) => callback(value)),
   onRemotePet: (callback) => ipcRenderer.on('network:remote-pet', (_event, value) => callback(value)),
+  onRemotePetPose: (callback) => {
+    ipcRenderer.on('network:remote-pet-pose', (_event, value) => callback(value));
+  },
   onRemotePetRemoved: (callback) => {
     ipcRenderer.on('network:remote-pet-removed', (_event, value) => callback(value));
   },
   onPetInteraction: (callback) => {
     ipcRenderer.on('network:pet-interaction', (_event, value) => callback(value));
+  },
+  onGameEvent: (callback) => {
+    ipcRenderer.on('network:game-event', (_event, value) => callback(value));
   },
   onRemoteInteractionCommand: (callback) => {
     ipcRenderer.on('remote-interaction-command', (_event, value) => callback(value));

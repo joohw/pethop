@@ -47,7 +47,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
-          path: dist/AngryOwlPet-${{ needs.validate.outputs.version }}-setup.exe
+          path: dist/PetHop-${{ needs.validate.outputs.version }}-setup.exe
           if-no-files-found: error
 
   build-macos:
@@ -67,7 +67,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: macos-installer
-          path: dist/AngryOwlPet-${{ needs.validate.outputs.version }}-universal.dmg
+          path: dist/PetHop-${{ needs.validate.outputs.version }}-universal.dmg
           if-no-files-found: error
 
   publish:
@@ -102,8 +102,8 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x scripts/r2-publish.sh
-          scripts/r2-publish.sh artifact --tag "${{ needs.validate.outputs.tag }}" --file "release-artifacts/windows-installer/AngryOwlPet-${{ needs.validate.outputs.version }}-setup.exe" --name "AngryOwlPet-${{ needs.validate.outputs.version }}-setup.exe"
-          scripts/r2-publish.sh artifact --tag "${{ needs.validate.outputs.tag }}" --file "release-artifacts/macos-installer/AngryOwlPet-${{ needs.validate.outputs.version }}-universal.dmg" --name "AngryOwlPet-${{ needs.validate.outputs.version }}-universal.dmg"
+          scripts/r2-publish.sh artifact --tag "${{ needs.validate.outputs.tag }}" --file "release-artifacts/windows-installer/PetHop-${{ needs.validate.outputs.version }}-setup.exe" --name "PetHop-${{ needs.validate.outputs.version }}-setup.exe"
+          scripts/r2-publish.sh artifact --tag "${{ needs.validate.outputs.tag }}" --file "release-artifacts/macos-installer/PetHop-${{ needs.validate.outputs.version }}-universal.dmg" --name "PetHop-${{ needs.validate.outputs.version }}-universal.dmg"
       - name: Publish latest marker only after all platform artifacts succeed
         shell: bash
         run: scripts/r2-publish.sh latest --tag "${{ needs.validate.outputs.tag }}"

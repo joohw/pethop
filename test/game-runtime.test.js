@@ -1,0 +1,356 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  GameModeRuntime,
+  GameRegistry,
+  ScenePetRegistry,
+  normalizeSceneInput
+} = require('../src/game-runtime');
+const { RunnerGame, seededRandom } = require('../src/runner-game');
+const {
+  GameState: SkiGameState,
+  SkiAdventureGame,
+  terrainNoise
+} = require('../src/ski-adventure-game');
+
+function localInput(game, control, phase = 'trigger') {
+  return game.handleInput(
+    { control, phase },
+    { source: 'local', petId: 'local' }
+  );
+}
+
+test('registry creates isolated game implementations', () => {
+  const registry = new GameRegistry();
+  registry.register('test-game', (options) => ({ options }));
+  assert.equal(registry.has('test-game'), true);
+  assert.equal(registry.create('test-game', { value: 7 }).options.value, 7);
+  assert.throws(() => registry.register('test-game', () => ({})), /already registered/);
+});
+
+test('runtime emits ordered session and input events', () => {
+  const events = [];
+  const inputs = [];
+  const registry = new GameRegistry();
+  registry.register('test-game', () => ({
+    handleInput(input) {
+      inputs.push(input);
+      return true;
+    }
+  }));
+  const runtime = new GameModeRuntime({
+    registry,
+    makeSessionId: () => 'session-test',
+    publish: (event) => events.push(event)
+  });
+
+  runtime.start('test-game', { seed: 42 });
+  runtime.input({ control: 'jump', phase: 'trigger' });
+
+  assert.deepEqual(events.map((event) => event.kind), ['session.start', 'input']);
+  assert.deepEqual(events.map((event) => event.seq), [1, 2]);
+  assert.equal(events[0].sessionId, 'session-test');
+  assert.deepEqual(events[1].payload, {
+    control: 'jump',
+    phase: 'trigger'
+  });
+  assert.deepEqual(inputs, [{ control: 'jump', phase: 'trigger' }]);
+});
+
+test('scene inputs accept only structured controls', () => {
+  assert.deepEqual(normalizeSceneInput({
+    control: 'aim',
+    phase: 'change',
+    value: 0.75,
+    data: { axis: 'x' }
+  }), {
+    control: 'aim',
+    phase: 'change',
+    value: 0.75,
+    data: { axis: 'x' }
+  });
+  assert.throws(() => normalizeSceneInput('move-left-start'), /structured object/);
+  assert.throws(() => normalizeSceneInput({ control: 'jump' }), /Invalid input phase/);
+  assert.throws(() => normalizeSceneInput({ control: '../bad' }), /Invalid scene control/);
+});
+
+test('scene pet registry tracks held controls by petId', () => {
+  const pets = new ScenePetRegistry();
+  pets.applyInput('pet-a', {
+    control: 'move-left',
+    phase: 'start'
+  }, { ownerId: 'owner-a' });
+  assert.equal(pets.get('pet-a').controls.has('move-left'), true);
+  pets.applyInput('pet-a', {
+    control: 'move-left',
+    phase: 'stop'
+  });
+  assert.equal(pets.get('pet-a').controls.has('move-left'), false);
+});
+
+test('runtime routes remote input to a scene with actor context', () => {
+  const received = [];
+  const registry = new GameRegistry();
+  registry.register('test-game', () => ({
+    handleInput(input, context) {
+      received.push({ input, petId: context.petId, source: context.source });
+      return true;
+    }
+  }));
+  const runtime = new GameModeRuntime({ registry });
+  runtime.start('test-game', {
+    sessionId: 'shared',
+    seed: 1,
+    announce: false
+  });
+  assert.equal(runtime.receive({
+    gameId: 'test-game',
+    sessionId: 'shared',
+    actorPetId: 'remote-pet',
+    actorOwnerId: 'remote-owner',
+    kind: 'input',
+    seq: 1,
+    payload: {
+      control: 'jump',
+      phase: 'trigger'
+    }
+  }), true);
+  assert.deepEqual(received[0], {
+    input: { control: 'jump', phase: 'trigger' },
+    petId: 'remote-pet',
+    source: 'remote'
+  });
+  assert.equal(runtime.active.pets.get('remote-pet').ownerId, 'remote-owner');
+});
+
+test('runtime rejects duplicate or stale remote events per actor', () => {
+  let receives = 0;
+  const registry = new GameRegistry();
+  registry.register('test-game', () => ({
+    handleInput() {
+      receives += 1;
+      return true;
+    }
+  }));
+  const runtime = new GameModeRuntime({ registry });
+  runtime.start('test-game', {
+    sessionId: 'shared',
+    seed: 1,
+    announce: false
+  });
+  const event = {
+    gameId: 'test-game',
+    sessionId: 'shared',
+    actorPetId: 'remote-pet',
+    kind: 'input',
+    seq: 2,
+    payload: { control: 'jump', phase: 'trigger' }
+  };
+
+  assert.equal(runtime.receive(event), true);
+  assert.equal(runtime.receive(event), false);
+  assert.equal(runtime.receive({ ...event, seq: 1 }), false);
+  assert.equal(receives, 1);
+});
+
+test('a scene can request its own exit through the runtime', () => {
+  const registry = new GameRegistry();
+  const exits = [];
+  registry.register('self-exit', ({ requestExit }) => ({
+    start() {
+      this.requestExit = requestExit;
+    },
+    update() {
+      this.requestExit('complete');
+    }
+  }));
+  const runtime = new GameModeRuntime({
+    registry,
+    onExit: (event) => exits.push(event)
+  });
+
+  runtime.start('self-exit', { announce: false, sessionId: 'exit-test' });
+  runtime.update(0.016);
+
+  assert.equal(runtime.active, null);
+  assert.deepEqual(exits, [{
+    gameId: 'self-exit',
+    sessionId: 'exit-test',
+    reason: 'complete'
+  }]);
+});
+
+test('runner is deterministic for a shared seed and fixed input', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const alpha = new RunnerGame({ seed: 71642, sessionId: 'a', viewport });
+  const beta = new RunnerGame({ seed: 71642, sessionId: 'b', viewport });
+  alpha.start();
+  beta.start();
+  localInput(alpha, 'jump');
+  localInput(beta, 'jump');
+  for (let index = 0; index < 240; index += 1) {
+    alpha.update(1 / 120);
+    beta.update(1 / 120);
+  }
+  assert.deepEqual(alpha.snapshot(), beta.snapshot());
+  assert.deepEqual(alpha.obstacles, beta.obstacles);
+  assert.equal(alpha.publicPose().scenePose, alpha.playerState);
+  assert.ok(['move-up', 'move-down', 'move-right', 'hit']
+    .includes(alpha.publicPose().basePose));
+});
+
+test('seeded random produces repeatable sequences', () => {
+  const alpha = seededRandom(10);
+  const beta = seededRandom(10);
+  assert.deepEqual(
+    [alpha(), alpha(), alpha()],
+    [beta(), beta(), beta()]
+  );
+});
+
+test('ski adventure is deterministic for a shared seed and input', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const alpha = new SkiAdventureGame({
+    seed: 20260729,
+    sessionId: 'ski-a',
+    viewport
+  });
+  const beta = new SkiAdventureGame({
+    seed: 20260729,
+    sessionId: 'ski-b',
+    viewport
+  });
+  alpha.start();
+  beta.start();
+  localInput(alpha, 'jump');
+  localInput(beta, 'jump');
+  for (let index = 0; index < 360; index += 1) {
+    alpha.update(1 / 120);
+    beta.update(1 / 120);
+  }
+  assert.deepEqual(alpha.snapshot(), beta.snapshot());
+  assert.equal(alpha.publicPose().scenePose, alpha.playerState);
+  assert.ok(['move-up', 'move-down', 'move-right', 'hit']
+    .includes(alpha.publicPose().basePose));
+});
+
+test('ski terrain is stable and seed-dependent', () => {
+  assert.equal(terrainNoise(7, 420), terrainNoise(7, 420));
+  assert.notEqual(terrainNoise(7, 420), terrainNoise(8, 420));
+});
+
+test('ski terrain projects the same world height downhill from left to right', () => {
+  const game = new SkiAdventureGame({
+    seed: 7,
+    sessionId: 'ski-slope',
+    viewport: () => ({ x: 0, y: 0, width: 1200, height: 700 })
+  });
+  const left = game.terrainY(420, 0);
+  const right = game.terrainY(420, 1200);
+  assert.ok(right > left + 470);
+});
+
+test('ski adventure starts and remains at maximum speed', () => {
+  const game = new SkiAdventureGame({
+    seed: 9,
+    sessionId: 'ski-speed',
+    viewport: () => ({ x: 0, y: 0, width: 1200, height: 700 })
+  });
+  game.start();
+  localInput(game, 'jump');
+  assert.equal(game.speed, 760);
+  for (let index = 0; index < 120; index += 1) game.update(1 / 120);
+  assert.equal(game.speed, 760);
+});
+
+test('ski horizontal movement is smooth and bounded to the left play area', () => {
+  const game = new SkiAdventureGame({
+    seed: 9,
+    sessionId: 'ski-horizontal',
+    viewport: () => ({ x: 0, y: 0, width: 1200, height: 700 })
+  });
+  game.start();
+  game.nextObstacleX = 100000;
+  const initialX = game.player.screenX;
+  localInput(game, 'move-right', 'start');
+  const bounds = game.horizontalBounds();
+  for (let index = 0; index < 240; index += 1) game.update(1 / 120);
+  localInput(game, 'move-right', 'stop');
+  assert.equal(game.player.screenX, bounds.max);
+  const stoppedX = game.player.screenX;
+  for (let index = 0; index < 30; index += 1) game.update(1 / 120);
+  assert.equal(game.player.screenX, stoppedX);
+
+  localInput(game, 'move-left', 'start');
+  game.update(1 / 120);
+  assert.ok(game.player.screenX > initialX);
+  assert.ok(game.player.screenX < bounds.max);
+  for (let index = 0; index < 240; index += 1) game.update(1 / 120);
+  localInput(game, 'move-left', 'stop');
+  assert.equal(game.player.screenX, bounds.min);
+});
+
+test('ski terrain baseline starts above the middle of the scene', () => {
+  const game = new SkiAdventureGame({
+    seed: 9,
+    sessionId: 'ski-height',
+    viewport: () => ({ x: 0, y: 0, width: 1200, height: 700 })
+  });
+  assert.ok(game.terrainY(0, 0) < 350);
+});
+
+test('ski trees are decorative while rocks trigger death without stopping the scene', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1200, height: 700 });
+  const game = new SkiAdventureGame({
+    seed: 7,
+    sessionId: 'ski-collision',
+    viewport
+  });
+  game.start();
+  game.state = SkiGameState.PLAYING;
+  game.nextObstacleX = 100000;
+  const worldX = game.distance + game.player.screenX;
+  game.obstacles = [{
+    id: 1,
+    kind: 'tree',
+    worldX,
+    width: 38,
+    height: 76
+  }];
+  game.step(1 / 120);
+  assert.equal(game.state, SkiGameState.PLAYING);
+
+  game.obstacles = [{
+    id: 2,
+    kind: 'rock',
+    worldX: game.distance + game.player.screenX,
+    width: 46,
+    height: 36
+  }];
+  game.step(1 / 120);
+  assert.equal(game.state, SkiGameState.PLAYING);
+  assert.equal(game.deathCount, 1);
+  assert.ok(game.deathTimer > 1);
+
+  const deathDistance = game.distance;
+  const deathY = game.player.y;
+  for (let index = 0; index < 100; index += 1) game.update(1 / 120);
+  assert.ok(game.player.y > deathY);
+  assert.ok(game.player.rotation > 1);
+  for (let index = 0; index < 50; index += 1) game.update(1 / 120);
+  assert.ok(game.distance > deathDistance + 900);
+  assert.equal(game.deathTimer, 0);
+  assert.ok(game.invincibleTimer > 2.8);
+  assert.equal(game.playerState, 'ski-respawn-fall');
+  assert.ok(game.player.screenX <= 85);
+
+  game.obstacles = [{
+    id: 3,
+    kind: 'rock',
+    worldX: game.distance + game.player.screenX,
+    width: 46,
+    height: 120
+  }];
+  game.step(1 / 120);
+  assert.equal(game.deathCount, 1);
+});

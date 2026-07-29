@@ -6,6 +6,109 @@
   const hint = document.getElementById('hint');
   const sprite = new Image();
   sprite.src = '../assets/pet.png';
+  let localAnimations = new Map();
+  const localPoseColliders = new Map();
+
+  function animationCell(image, spriteProfile, row, column, flipX = false) {
+    const width = Number(spriteProfile?.cellWidth) || 192;
+    const height = Number(spriteProfile?.cellHeight) || 208;
+    const cell = document.createElement('canvas');
+    cell.width = width;
+    cell.height = height;
+    const cellContext = cell.getContext('2d', { alpha: true });
+    cellContext.imageSmoothingEnabled = false;
+    if (flipX) {
+      cellContext.translate(width, 0);
+      cellContext.scale(-1, 1);
+    }
+    cellContext.drawImage(
+      image,
+      column * width,
+      row * height,
+      width,
+      height,
+      0,
+      0,
+      width,
+      height
+    );
+    return cell;
+  }
+
+  function buildAnimationSet(image, profile) {
+    const definitions = profile?.animations || {};
+    const animations = new Map();
+    for (const [name, definition] of Object.entries(definitions)) {
+      if (definition.source) continue;
+      animations.set(name, {
+        fps: Number(definition.fps) || 1,
+        playback: definition.playback || 'loop',
+        frames: definition.frames.map((column) =>
+          animationCell(image, profile.sprite, definition.row, column)
+        )
+      });
+    }
+    for (const [name, definition] of Object.entries(definitions)) {
+      if (!definition.source) continue;
+      const source = animations.get(definition.source);
+      if (!source) continue;
+      animations.set(name, {
+        fps: source.fps,
+        playback: source.playback,
+        frames: source.frames.map((frame) =>
+          animationCell(frame, {
+            cellWidth: frame.width,
+            cellHeight: frame.height
+          }, 0, 0, Boolean(definition.flipX))
+        )
+      });
+    }
+    if (!animations.has('move-left') && animations.has('move-right')) {
+      const source = animations.get('move-right');
+      animations.set('move-left', {
+        fps: source.fps,
+        playback: source.playback,
+        frames: source.frames.map((frame) =>
+          animationCell(frame, {
+            cellWidth: frame.width,
+            cellHeight: frame.height
+          }, 0, 0, true)
+        )
+      });
+    }
+    return animations;
+  }
+
+  function fallbackAnimationName(name, animations, direction = 1) {
+    if (animations.has(name)) return name;
+    if (name === 'move-left' && animations.has('move-right')) return 'move-right';
+    if ((name === 'move-up' || name === 'move-down') && animations.has('move-right')) {
+      return 'move-right';
+    }
+    if (name === 'dizzy' && animations.has('hit')) return 'hit';
+    if (name === 'hit') {
+      const movement = direction < 0 ? 'move-left' : 'move-right';
+      if (animations.has(movement)) return movement;
+    }
+    return animations.has('idle') ? 'idle' : null;
+  }
+
+  function frameFromAnimation(animations, name, elapsed = 0, direction = 1) {
+    const resolved = fallbackAnimationName(name, animations, direction);
+    const animation = resolved ? animations.get(resolved) : null;
+    if (!animation?.frames.length) {
+      return localAnimations.get('idle')?.frames[0] || sprite;
+    }
+    const rawIndex = Math.floor(Math.max(0, elapsed) * animation.fps);
+    const index = animation.playback === 'loop'
+      ? rawIndex % animation.frames.length
+      : Math.min(animation.frames.length - 1, rawIndex);
+    return animation.frames[index];
+  }
+
+  function resolveLocalPose(_sceneAnimation, baseAnimation, elapsed = performance.now() / 1000) {
+    return frameFromAnimation(localAnimations, baseAnimation, elapsed, pet.direction);
+  }
 
   const PET_RADIUS = 40;
   const PET_SIZE = 88;
@@ -33,9 +136,13 @@
     IDLE: 'idle',
     WALK_LEFT: 'walk-left',
     WALK_RIGHT: 'walk-right',
+    WALL_CLING_LEFT: 'wall-cling-left',
+    WALL_CLING_RIGHT: 'wall-cling-right',
     PUNCHED_LEFT: 'punched-left',
     PUNCHED_RIGHT: 'punched-right',
-    HEART: 'heart'
+    HEART: 'heart',
+    DIZZY: 'dizzy',
+    SLEEP: 'sleep'
   });
 
   const stateLabels = Object.freeze({
@@ -58,9 +165,13 @@
     [State.IDLE]: '原地待机',
     [State.WALK_LEFT]: '向左爬行',
     [State.WALK_RIGHT]: '向右爬行',
+    [State.WALL_CLING_LEFT]: '抓住左侧屏幕边缘',
+    [State.WALL_CLING_RIGHT]: '抓住右侧屏幕边缘',
     [State.PUNCHED_LEFT]: '被锤向左',
     [State.PUNCHED_RIGHT]: '被锤向右',
-    [State.HEART]: '爱心反应'
+    [State.HEART]: '爱心反应',
+    [State.DIZZY]: '眩晕',
+    [State.SLEEP]: '睡眠'
   });
 
   const airborneStates = new Set([
@@ -74,6 +185,7 @@
   ]);
 
   const aimingStates = new Set([State.AIM_LEFT, State.AIM_RIGHT, State.AIM_UP]);
+  const wallClingStates = new Set([State.WALL_CLING_LEFT, State.WALL_CLING_RIGHT]);
   const draggingStates = new Set([
     State.DRAG_HOLD,
     State.DRAG_LEFT,
@@ -118,6 +230,7 @@
   let networkSequence = 0;
   let receivedDesktopBounds = false;
   let lastNetworkPublish = 0;
+  let slingshotLaunched = false;
 
   const remotePets = new Map();
   const interactionParticles = [];
@@ -143,7 +256,9 @@
     direction: 1,
     idleCountdown: 4,
     walkCountdown: 0,
-    reactionAirborne: false
+    reactionAirborne: false,
+    wallClingCountdown: 0,
+    wallClingAirborne: false
   };
 
   class PetStateMachine {
@@ -179,6 +294,16 @@
         pet.vy = 0;
         pet.rotation = 0;
         pet.squish = 1;
+      } else if (next === State.DIZZY || next === State.SLEEP) {
+        pet.vx = 0;
+        pet.vy = 0;
+        pet.rotation = 0;
+      } else if (wallClingStates.has(next)) {
+        pet.direction = next === State.WALL_CLING_LEFT ? -1 : 1;
+        pet.wallClingCountdown = 1.4 + Math.random() * 1.8;
+        pet.vx = 0;
+        pet.vy = 0;
+        pet.rotation = 0;
       } else if (next === State.SLING_READY) {
         pet.direction = 1;
         pet.rotation = 0;
@@ -212,6 +337,85 @@
   }
 
   const fsm = new PetStateMachine();
+  const gameRegistry = new window.PetGameRuntime.GameRegistry();
+  gameRegistry.register('default', () => new window.PetDefaultScene.DefaultDesktopScene({
+    update: updateDefaultDesktop,
+    draw: drawDefaultDesktop,
+    publicPose: defaultDesktopPublicPose
+  }));
+  gameRegistry.register('slingshot', (options) =>
+    new window.PetSlingshotScene.SlingshotScene({
+      ...options,
+      enter: enterSlingshotScene,
+      update: updateDefaultDesktop,
+      draw: drawSlingshotScene,
+      publicPose: defaultDesktopPublicPose,
+      shouldExit: () => slingshotLaunched &&
+        !airborneStates.has(fsm.state) &&
+        !aimingStates.has(fsm.state) &&
+        fsm.state !== State.SLING_READY &&
+        fsm.state !== State.SLING_MOVING
+    })
+  );
+  gameRegistry.register('runner', (options) => new window.PetRunnerGame.RunnerGame({
+    ...options,
+    viewport: () => selectedDisplay(),
+    sprite,
+    resolvePose: resolveLocalPose,
+    onFinish: (result) => gameRuntime.emit('state', {
+      phase: 'finished',
+      score: result.score,
+      elapsed: result.elapsed
+    })
+  }));
+  gameRegistry.register('ski-adventure', (options) =>
+    new window.PetSkiAdventure.SkiAdventureGame({
+      ...options,
+      viewport: () => selectedDisplay(),
+      sprite,
+      resolvePose: resolveLocalPose,
+      onPlayerDeath: (result) => gameRuntime.emit('state', {
+        phase: 'player-death',
+        score: result.score,
+        distance: result.distance,
+        deathCount: result.deathCount
+      })
+    })
+  );
+  const gameRuntime = new window.PetGameRuntime.GameModeRuntime({
+    registry: gameRegistry,
+    publish: (event) => window.desktopPet.sendGameEvent(event),
+    onExit: () => restoreDefaultScene('scene-exit')
+  });
+  gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
+
+  function isSpecialSceneActive() {
+    return Boolean(gameRuntime.active && gameRuntime.active.gameId !== 'default');
+  }
+
+  function isKeyboardGameActive() {
+    return isSpecialSceneActive() && gameRuntime.active.gameId !== 'slingshot';
+  }
+
+  function restoreDefaultScene(reason = 'scene-exit') {
+    pointerMode = null;
+    slingshotLaunched = false;
+    fsm.transition(State.IDLE, reason);
+    gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
+    setInteractive(petHovered || Boolean(remoteHovered));
+  }
+
+  function startGameMode(gameId, options = {}) {
+    pointerMode = null;
+    gameRuntime.start(gameId, options);
+    setInteractive(true);
+  }
+
+  function stopGameMode(reason = 'user-exit') {
+    if (!gameRuntime.active || gameRuntime.active.gameId === 'default') return;
+    gameRuntime.stop(reason);
+    restoreDefaultScene('game-exit');
+  }
 
   function runFsmSelfTest() {
     const results = [];
@@ -237,6 +441,10 @@
     results.push(fsm.state === State.PUNCHED_RIGHT);
     fsm.transition(State.HEART, 'self-test');
     results.push(fsm.state === State.HEART);
+    fsm.transition(State.WALL_CLING_LEFT, 'self-test');
+    results.push(fsm.state === State.WALL_CLING_LEFT);
+    fsm.transition(State.WALL_CLING_RIGHT, 'self-test');
+    results.push(fsm.state === State.WALL_CLING_RIGHT);
     results.push(Object.values(State).every((state) => Boolean(stateLabels[state])));
     pet.vx = 0;
     pet.vy = 0;
@@ -285,16 +493,20 @@
     ) || displays().find((display) => display.role === 'primary') || displays()[0];
   }
 
-  function relativePositionInDisplay(point, display) {
-    return {
-      u: Math.max(0, Math.min(1, (point.x - display.x) / display.width)),
-      v: Math.max(0, Math.min(1, (point.y - display.y) / display.height))
-    };
+  function relativePositionInDisplay(point, display, collider = petCollider) {
+    return window.PetScreenSpace.pointToRelative(point, display, collider, PET_SIZE / 2);
   }
 
-  function movePointToDisplay(point, relativePosition, display) {
-    point.x = display.x + relativePosition.u * display.width;
-    point.y = display.y + relativePosition.v * display.height;
+  function movePointToDisplay(point, relativePosition, display, collider = petCollider) {
+    Object.assign(
+      point,
+      window.PetScreenSpace.relativeToPoint(
+        relativePosition,
+        display,
+        collider,
+        PET_SIZE / 2
+      )
+    );
   }
 
   function measureImageCollider(image) {
@@ -344,7 +556,26 @@
   function updatePetColliderFromSprite() {
     const measured = measureImageCollider(sprite);
     if (!measured) return;
-    Object.assign(petCollider, measured);
+    localPoseColliders.set('single-image-fallback', measured);
+    rebuildPetCollider();
+  }
+
+  function updateLocalPoseCollider(pose, image) {
+    const measured = measureImageCollider(image);
+    if (!measured) return;
+    localPoseColliders.set(pose, measured);
+    rebuildPetCollider();
+  }
+
+  function rebuildPetCollider() {
+    const merged = window.PetScreenSpace.mergeColliders(
+      [...localPoseColliders.values()],
+      petCollider
+    );
+    if (!merged) return;
+    Object.assign(petCollider, merged);
+    petCollisionEngine?.setRadii(petCollider.radiusX, petCollider.radiusY);
+    clampPetToSelectedDisplay();
   }
 
   function currentPetCollisionShape(now = performance.now()) {
@@ -366,11 +597,12 @@
 
   function clampPetToSelectedDisplay() {
     const display = selectedDisplay();
+    const movement = window.PetScreenSpace.movementBounds(display);
     const shape = currentPetCollisionShape();
-    const minX = display.x + shape.radiusX;
-    const maxX = display.x + display.width - shape.radiusX;
-    const minY = display.y + shape.radiusY;
-    const maxY = display.y + display.height - shape.radiusY;
+    const minX = movement.x + shape.radiusX;
+    const maxX = movement.x + movement.width - shape.radiusX;
+    const minY = movement.y + shape.radiusY;
+    const maxY = movement.y + movement.height - shape.radiusY;
     const targetX = Math.max(minX, Math.min(maxX, shape.x));
     const targetY = Math.max(minY, Math.min(maxY, shape.y));
     pet.x += targetX - shape.x;
@@ -378,22 +610,14 @@
   }
 
   function travelBounds(display, collider) {
-    const radiusX = Math.max(0, Number(collider?.radiusX) || PET_SIZE / 2);
-    const radiusY = Math.max(0, Number(collider?.radiusY) || PET_SIZE / 2);
-    const offsetX = Number(collider?.offsetX) || 0;
-    const offsetY = Number(collider?.offsetY) || 0;
-    const minX = display.x + radiusX - offsetX;
-    const minY = display.y + radiusY - offsetY;
-    return {
-      minX,
-      minY,
-      width: Math.max(1, display.width - radiusX * 2),
-      height: Math.max(1, display.height - radiusY * 2)
-    };
+    return window.PetScreenSpace.travelBounds(display, collider, PET_SIZE / 2);
   }
 
   function pointToNetworkSpace(x, y, vx, vy) {
-    const display = displayAtPoint(x, y);
+    // Local pets are owned by the selected display. Do not infer the display
+    // from virtual-desktop coordinates: gaps and macOS display origins can
+    // otherwise select a different screen.
+    const display = selectedDisplay();
     const travel = travelBounds(display, petCollider);
     return {
       coordinateVersion: 2,
@@ -411,24 +635,12 @@
   }
 
   function mapNetworkSpaceToDisplay(space, display, collider) {
-    const u = Math.max(0, Math.min(1, Number(space.u) || 0));
-    const v = Math.max(0, Math.min(1, Number(space.v) || 0));
-    const travel = travelBounds(display, collider);
-    const usesTravelCoordinates = Number(space.coordinateVersion) >= 2;
-    const rawX = usesTravelCoordinates
-      ? travel.minX + u * travel.width
-      : display.x + u * display.width;
-    const rawY = usesTravelCoordinates
-      ? travel.minY + v * travel.height
-      : display.y + v * display.height;
-    return {
-      x: Math.max(travel.minX, Math.min(travel.minX + travel.width, rawX)),
-      y: Math.max(travel.minY, Math.min(travel.minY + travel.height, rawY)),
-      vx: (Number(space.velocityU) || 0) *
-        (usesTravelCoordinates ? travel.width : display.width),
-      vy: (Number(space.velocityV) || 0) *
-        (usesTravelCoordinates ? travel.height : display.height)
-    };
+    return window.PetScreenSpace.mapNetworkSpace(
+      space,
+      display,
+      collider,
+      PET_SIZE / 2
+    );
   }
 
   function networkSpaceToPoint(space, targetDisplayId = null, collider = petCollider) {
@@ -500,6 +712,11 @@
       space: snapshot.space,
       targetDisplayId: snapshot.targetDisplayId,
       hit: 0,
+      opacity: 1,
+      publicRotation: null,
+      animations: new Map(),
+      stateAgeMs: Number(snapshot.stateAgeMs) || 0,
+      stateReceivedAt: performance.now(),
       lastSeen: performance.now()
     };
     const target = networkSpaceToPoint(
@@ -516,19 +733,33 @@
     remote.vx = target.vx;
     remote.vy = target.vy;
     remote.state = snapshot.state;
+    remote.stateAgeMs = Number(snapshot.stateAgeMs) || 0;
+    remote.stateReceivedAt = performance.now();
     remote.direction = snapshot.direction || 1;
     remote.seq = Number(snapshot.seq);
     remote.displayName = snapshot.displayName || remote.displayName;
     remote.space = snapshot.space;
     remote.targetDisplayId = snapshot.targetDisplayId;
     remote.lastSeen = performance.now();
+    if (!snapshot.publicPose) {
+      remote.opacity = 1;
+      remote.publicRotation = null;
+      remote.sceneId = null;
+      remote.scenePose = null;
+      remote.basePose = basePoseForState(snapshot.state);
+    }
 
     if (snapshot.asset?.dataUrl && snapshot.asset.hash !== remote.assetHash) {
       const remoteImage = new Image();
       const assetHash = snapshot.asset.hash;
       remoteImage.addEventListener('load', () => {
         if (remote.assetHash !== assetHash) return;
-        remote.collider = measureImageCollider(remoteImage) || {
+        remote.animations = buildAnimationSet(remoteImage, snapshot.asset.profile);
+        const colliders = [...remote.animations.values()]
+          .flatMap((animation) => animation.frames)
+          .map((frame) => measureImageCollider(frame))
+          .filter(Boolean);
+        remote.collider = window.PetScreenSpace.mergeColliders(colliders) || {
           radiusX: PET_SIZE / 2,
           radiusY: PET_SIZE / 2,
           offsetX: 0,
@@ -555,6 +786,15 @@
 
   function applyPetProfile(profile) {
     if (!profile?.pet?.dataUrl) return;
+    localPoseColliders.clear();
+    sprite.addEventListener('load', () => {
+      localAnimations = buildAnimationSet(sprite, profile.pet);
+      for (const [name, animation] of localAnimations) {
+        for (const [index, frame] of animation.frames.entries()) {
+          updateLocalPoseCollider(`${name}:${index}`, frame);
+        }
+      }
+    }, { once: true });
     sprite.src = profile.pet.dataUrl;
   }
 
@@ -599,6 +839,71 @@
         }))
       }
     });
+  }
+
+  function publishGamePose(now) {
+    if (now - lastNetworkPublish < 100) return;
+    const pose = gameRuntime.publicPose();
+    if (!pose?.transform) return;
+    lastNetworkPublish = now;
+    const transform = pose.transform;
+    window.desktopPet.publishPose({
+      petId: 'local',
+      ownerId: 'local',
+      seq: ++networkSequence,
+      sentAt: Date.now(),
+      sceneId: pose.sceneId,
+      sessionId: pose.sessionId,
+      scenePose: pose.scenePose,
+      basePose: pose.basePose,
+      transform: {
+        rotation: Number(transform.rotation) || 0,
+        direction: Number(transform.direction) < 0 ? -1 : 1,
+        opacity: Math.max(0, Math.min(1, Number(transform.opacity) || 0))
+      },
+      space: pointToNetworkSpace(
+        Number(transform.x) || 0,
+        Number(transform.y) || 0,
+        Number(transform.vx) || 0,
+        Number(transform.vy) || 0
+      )
+    });
+  }
+
+  function stateForBasePose(basePose, direction) {
+    const left = Number(direction) < 0;
+    const states = {
+      idle: State.IDLE,
+      'move-right': State.WALK_RIGHT,
+      'move-left': State.WALK_LEFT,
+      'move-up': left ? State.FLY_RISE_LEFT : State.FLY_RISE_RIGHT,
+      'move-down': left ? State.FLY_FALL_LEFT : State.FLY_FALL_RIGHT,
+      hit: State.IMPACT,
+      dizzy: State.DIZZY,
+      sleep: State.SLEEP,
+      interact: State.HEART,
+    };
+    return states[basePose] || State.IDLE;
+  }
+
+  function receiveRemotePose(pose) {
+    if (!pose || typeof pose.petId !== 'string' || !pose.space) return;
+    const direction = Number(pose.transform?.direction) < 0 ? -1 : 1;
+    receiveRemotePet({
+      ...pose,
+      publicPose: true,
+      state: stateForBasePose(pose.basePose, direction),
+      stateAgeMs: 0,
+      direction,
+      rotation: Number(pose.transform?.rotation) || 0
+    });
+    const remote = remotePets.get(pose.petId);
+    if (!remote || Number(remote.seq) !== Number(pose.seq)) return;
+    remote.sceneId = pose.sceneId;
+    remote.scenePose = pose.scenePose;
+    remote.basePose = pose.basePose;
+    remote.opacity = Math.max(0, Math.min(1, Number(pose.transform?.opacity) || 0));
+    remote.publicRotation = Number(pose.transform?.rotation) || 0;
   }
 
   function spawnHearts(x, y) {
@@ -680,12 +985,18 @@
     }
   }
 
+  function enterSlingshotScene() {
+    slingshotLaunched = false;
+    resetPet(true);
+  }
+
   function selectSkill() {
     pet.skill = skills[Math.floor(Math.random() * skills.length)];
     pet.flightAge = 0;
   }
 
   function launch(vx, vy) {
+    if (gameRuntime.active?.gameId === 'slingshot') slingshotLaunched = true;
     selectSkill();
     pet.vx = vx;
     pet.vy = vy;
@@ -713,6 +1024,10 @@
   }
 
   function beginPointer(event) {
+    if (isKeyboardGameActive()) {
+      gameRuntime.input({ control: 'jump', phase: 'trigger' });
+      return;
+    }
     previousPointer.x = event.clientX;
     previousPointer.y = event.clientY;
 
@@ -777,7 +1092,8 @@
       else resetPet(false);
     } else if (pointerMode === 'pet') {
       const anchor = launchAnchor();
-      if (Math.hypot(pet.x - anchor.x, pet.y - anchor.y) < 98) {
+      if (gameRuntime.active?.gameId === 'slingshot' &&
+          Math.hypot(pet.x - anchor.x, pet.y - anchor.y) < 98) {
         resetPet(false);
       } else {
         fsm.transition(State.LANDING, 'free-drag-release');
@@ -788,6 +1104,10 @@
   }
 
   window.addEventListener('mousemove', (event) => {
+    if (isKeyboardGameActive()) {
+      setInteractive(true);
+      return;
+    }
     petHovered = petHitTest(event.clientX, event.clientY);
     remoteHovered = remotePetAt(event.clientX, event.clientY)?.petId || null;
     if (pointerMode) updatePointer(event);
@@ -795,11 +1115,18 @@
   });
 
   window.addEventListener('mousedown', (event) => {
+    if (isKeyboardGameActive()) {
+      if (event.button === 0) {
+        gameRuntime.input({ control: 'jump', phase: 'trigger' });
+      }
+      return;
+    }
     if (event.button !== 0 || !hitTest(event.clientX, event.clientY)) return;
     beginPointer(event);
   });
 
   window.addEventListener('mouseup', (event) => {
+    if (isKeyboardGameActive()) return;
     if (!pointerMode) return;
     endPointer(event);
   });
@@ -812,9 +1139,44 @@
     else window.desktopPet.showMenu();
   });
 
+  window.addEventListener('keydown', (event) => {
+    if (!isKeyboardGameActive()) return;
+    if (event.code === 'Space' || event.code === 'ArrowUp') {
+      event.preventDefault();
+      gameRuntime.input({ control: 'jump', phase: 'trigger' });
+    } else if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
+      event.preventDefault();
+      if (!event.repeat) gameRuntime.input({ control: 'move-left', phase: 'start' });
+    } else if (event.code === 'ArrowRight' || event.code === 'KeyD') {
+      event.preventDefault();
+      if (!event.repeat) gameRuntime.input({ control: 'move-right', phase: 'start' });
+    } else if (event.code === 'Escape') {
+      event.preventDefault();
+      stopGameMode();
+    }
+  });
+
+  window.addEventListener('keyup', (event) => {
+    if (!isKeyboardGameActive()) return;
+    if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
+      event.preventDefault();
+      gameRuntime.input({ control: 'move-left', phase: 'stop' });
+    } else if (event.code === 'ArrowRight' || event.code === 'KeyD') {
+      event.preventDefault();
+      gameRuntime.input({ control: 'move-right', phase: 'stop' });
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    if (!isKeyboardGameActive()) return;
+    gameRuntime.input({ control: 'move-left', phase: 'stop' });
+    gameRuntime.input({ control: 'move-right', phase: 'stop' });
+  });
+
   function noteImpact(speed) {
     pet.squish = Math.min(1, Math.max(pet.squish, speed / 900));
-    if (speed > 150) fsm.transition(State.IMPACT, 'collision');
+    if (speed > 700) fsm.transition(State.DIZZY, 'heavy-collision');
+    else if (speed > 150) fsm.transition(State.IMPACT, 'collision');
   }
 
   function bounce(nx, ny, restitution) {
@@ -830,27 +1192,34 @@
   function collideDesktop() {
     const restitution = pet.skill?.id === 'bounce' ? 0.93 : 0.68;
     const display = selectedDisplay();
-    const left = display.x;
-    const top = display.y;
-    const right = display.x + display.width;
-    const bottom = display.y + display.height;
+    const movement = window.PetScreenSpace.movementBounds(display);
+    const left = movement.x;
+    const top = movement.y;
+    const right = movement.x + movement.width;
+    const bottom = movement.y + movement.height;
+    const contacts = { left: false, right: false, top: false, bottom: false };
     let shape = currentPetCollisionShape();
     if (shape.x - shape.radiusX < left) {
       pet.x += left - (shape.x - shape.radiusX);
       bounce(1, 0, restitution);
+      contacts.left = true;
     } else if (shape.x + shape.radiusX > right) {
       pet.x -= shape.x + shape.radiusX - right;
       bounce(-1, 0, restitution);
+      contacts.right = true;
     }
     shape = currentPetCollisionShape();
     if (shape.y - shape.radiusY < top) {
       pet.y += top - (shape.y - shape.radiusY);
       bounce(0, 1, restitution);
+      contacts.top = true;
     } else if (shape.y + shape.radiusY > bottom) {
       pet.y -= shape.y + shape.radiusY - bottom;
       bounce(0, -1, restitution);
       pet.vx *= 0.88;
+      contacts.bottom = true;
     }
+    return contacts;
   }
 
   class PetCollisionEngine {
@@ -970,16 +1339,6 @@
     petCollider.radiusY,
     noteImpact
   );
-  sprite.addEventListener('load', () => {
-    updatePetColliderFromSprite();
-    petCollisionEngine.setRadii(petCollider.radiusX, petCollider.radiusY);
-    clampPetToSelectedDisplay();
-  });
-  if (sprite.complete && sprite.naturalWidth > 0) {
-    updatePetColliderFromSprite();
-    petCollisionEngine.setRadii(petCollider.radiusX, petCollider.radiusY);
-  }
-
   function updateAirborne(dt) {
     pet.prevX = pet.x;
     pet.prevY = pet.y;
@@ -1003,7 +1362,17 @@
     pet.vx *= Math.pow(0.997, dt * 60);
     pet.x += pet.vx * dt;
     pet.y += pet.vy * dt;
-    collideDesktop();
+    const desktopContacts = collideDesktop();
+    if (gameRuntime.active?.gameId === 'default' &&
+        (desktopContacts.left || desktopContacts.right)) {
+      pet.wallClingAirborne = true;
+      fsm.transition(
+        desktopContacts.left ? State.WALL_CLING_LEFT : State.WALL_CLING_RIGHT,
+        'airborne-screen-edge'
+      );
+      settleTime = 0;
+      return;
+    }
 
     if (fsm.state === State.HEART) {
       if (fsm.age > 1.15) fsm.syncAirborne();
@@ -1027,25 +1396,46 @@
   }
 
   function updateGrounded(dt) {
-    if (fsm.state === State.LANDING && fsm.age > 0.42) {
+    if (wallClingStates.has(fsm.state)) {
+      pet.wallClingCountdown -= dt;
+      if (pet.wallClingCountdown <= 0) {
+        const away = fsm.state === State.WALL_CLING_LEFT ? 1 : -1;
+        if (pet.wallClingAirborne) {
+          pet.vx = away * 115;
+          pet.vy = 35;
+          pet.flightAge = 0;
+          pet.wallClingAirborne = false;
+          fsm.syncAirborne();
+        } else {
+          fsm.transition(away < 0 ? State.WALK_LEFT : State.WALK_RIGHT, 'wall-cling-release');
+        }
+      }
+    } else if (fsm.state === State.LANDING && fsm.age > 0.42) {
       if (Math.random() < 0.52) fsm.transition(State.IDLE, 'landing-complete');
       else fsm.transition(Math.random() < 0.5 ? State.WALK_LEFT : State.WALK_RIGHT, 'landing-walk');
     } else if (fsm.state === State.IDLE) {
       pet.idleCountdown -= dt;
       if (pet.idleCountdown <= 0) {
-        fsm.transition(Math.random() < 0.5 ? State.WALK_LEFT : State.WALK_RIGHT, 'idle-wander');
+        if (Math.random() < 0.18) fsm.transition(State.SLEEP, 'idle-sleep');
+        else fsm.transition(Math.random() < 0.5 ? State.WALK_LEFT : State.WALK_RIGHT, 'idle-wander');
       }
+    } else if (fsm.state === State.SLEEP && fsm.age > 6) {
+      fsm.transition(State.IDLE, 'sleep-complete');
+    } else if (fsm.state === State.DIZZY && fsm.age > 1.8) {
+      fsm.transition(State.IDLE, 'dizzy-complete');
     } else if (fsm.state === State.WALK_LEFT || fsm.state === State.WALK_RIGHT) {
       const display = selectedDisplay();
+      const movement = window.PetScreenSpace.movementBounds(display);
       const shape = currentPetCollisionShape();
-      const left = display.x + shape.radiusX - (shape.x - pet.x);
-      const right = display.x + display.width - shape.radiusX - (shape.x - pet.x);
+      const left = movement.x + shape.radiusX - (shape.x - pet.x);
+      const right = movement.x + movement.width - shape.radiusX - (shape.x - pet.x);
       pet.walkCountdown -= dt;
       pet.x += pet.direction * 36 * dt;
       if (pet.x <= left || pet.x >= right) {
         pet.x = Math.max(left, Math.min(right, pet.x));
+        pet.wallClingAirborne = false;
         fsm.transition(
-          pet.direction < 0 ? State.WALK_RIGHT : State.WALK_LEFT,
+          pet.direction < 0 ? State.WALL_CLING_LEFT : State.WALL_CLING_RIGHT,
           'walk-screen-edge'
         );
       } else if (pet.walkCountdown <= 0) {
@@ -1055,7 +1445,7 @@
     }
   }
 
-  function update(dt) {
+  function updateDefaultDesktop(dt) {
     for (const remote of remotePets.values()) {
       const smoothing = Math.min(1, dt * 13);
       remote.x += (remote.targetX - remote.x) * smoothing;
@@ -1101,6 +1491,40 @@
       fsm.transition(moveAway < 0 ? State.WALK_LEFT : State.WALK_RIGHT, 'pet-collision');
     }
     collideDesktop();
+  }
+
+  function defaultDesktopPublicPose() {
+    return {
+      scenePose: gameRuntime.active?.gameId === 'slingshot'
+        ? fsm.state
+        : desktopPoseForState(fsm.state),
+      basePose: basePoseForState(fsm.state),
+      transform: {
+        x: pet.x,
+        y: pet.y,
+        vx: pet.vx,
+        vy: pet.vy,
+        rotation: poseForState(performance.now()).rotation,
+        direction: pet.direction,
+        opacity: 1
+      }
+    };
+  }
+
+  function drawDefaultDesktop() {
+    const now = performance.now();
+    drawRemotePets(now);
+    drawPet(now);
+    drawInteractionParticles();
+  }
+
+  function drawSlingshotScene() {
+    const now = performance.now();
+    positionHintAboveLaunchPoint();
+    drawAimGuide();
+    drawLaunchStates();
+    drawPet(now);
+    drawInteractionParticles();
   }
 
   function positionHintAboveLaunchPoint() {
@@ -1165,8 +1589,11 @@
 
   function drawLaunchStates() {
     for (const remote of remotePets.values()) {
-      if (isLaunchState(remote.state)) {
-        drawStateSlingshot(remote, remote, remote.state, 0.62);
+      const remoteSlingshotState = remote.sceneId === 'slingshot'
+        ? remote.scenePose
+        : null;
+      if (isLaunchState(remoteSlingshotState)) {
+        drawStateSlingshot(remote, remote, remoteSlingshotState, 0.62);
       }
     }
     if (isLaunchState(fsm.state)) {
@@ -1199,7 +1626,7 @@
 
   function poseForState(now) {
     const t = now / 1000;
-    const pose = { rotation: pet.rotation, sx: 1, sy: 1, bob: 0, flip: pet.direction < 0 };
+    const pose = { rotation: pet.rotation, sx: 1, sy: 1, bob: 0, flip: false };
     if (fsm.state === State.SLING_READY) {
       pose.bob = Math.sin(t * 3.2) * 2;
       pose.sy = 1 + Math.sin(t * 3.2) * 0.018;
@@ -1246,12 +1673,17 @@
       pose.rotation = side * (0.28 + Math.sin(t * 36) * 0.09);
       pose.sx = 1.18;
       pose.sy = 0.8;
-      pose.flip = side < 0;
     } else if (fsm.state === State.HEART) {
       pose.rotation = Math.sin(t * 8) * 0.045;
       pose.sx = 1.04 + Math.sin(t * 11) * 0.035;
       pose.sy = 1.04 + Math.sin(t * 11) * 0.035;
       pose.bob = -5 - Math.abs(Math.sin(t * 5)) * 3;
+    } else if (fsm.state === State.DIZZY) {
+      pose.rotation = Math.sin(t * 16) * 0.12;
+      pose.bob = Math.sin(t * 8) * 2;
+    } else if (fsm.state === State.SLEEP) {
+      pose.rotation = -0.08;
+      pose.sy = 0.96 + Math.sin(t * 1.6) * 0.015;
     } else if (fsm.state === State.LANDING) {
       const settle = Math.exp(-fsm.age * 7);
       pose.sx = 1 + settle * 0.16;
@@ -1265,6 +1697,9 @@
       pose.bob = -Math.abs(Math.sin(t * 10)) * 3;
       pose.sx = 1.03;
       pose.sy = 0.97;
+    } else if (wallClingStates.has(fsm.state)) {
+      pose.rotation = (fsm.state === State.WALL_CLING_LEFT ? -1 : 1) * 0.035;
+      pose.bob = Math.sin(t * 3.6) * 1.2;
     }
 
     if (pet.squish > 0) {
@@ -1274,8 +1709,37 @@
     return pose;
   }
 
+  function basePoseForState(state) {
+    if (state === State.WALK_LEFT || state === State.DRAG_LEFT || state === State.AIM_LEFT) {
+      return 'move-left';
+    }
+    if (state === State.WALK_RIGHT || state === State.DRAG_RIGHT || state === State.AIM_RIGHT) {
+      return 'move-right';
+    }
+    if (state === State.DRAG_UP || state === State.AIM_UP ||
+        state === State.FLY_RISE_LEFT || state === State.FLY_RISE_RIGHT) return 'move-up';
+    if (state === State.DRAG_DOWN ||
+        state === State.FLY_FALL_LEFT || state === State.FLY_FALL_RIGHT) return 'move-down';
+    if (state === State.IMPACT ||
+        state === State.PUNCHED_LEFT || state === State.PUNCHED_RIGHT) return 'hit';
+    if (state === State.HEART) return 'interact';
+    if (state === State.DIZZY) return 'dizzy';
+    if (state === State.SLEEP) return 'sleep';
+    if (state === State.LANDING) return pet.direction < 0 ? 'move-left' : 'move-right';
+    return 'idle';
+  }
+
+  function desktopPoseForState(state) {
+    return basePoseForState(state);
+  }
+
   function drawPet(now) {
-    if (!sprite.complete || sprite.naturalWidth === 0) return;
+    const image = resolveLocalPose(
+      desktopPoseForState(fsm.state),
+      basePoseForState(fsm.state),
+      fsm.age
+    );
+    if (!(image?.naturalWidth || image?.width)) return;
     const pose = poseForState(now);
     ctx.save();
     ctx.translate(pet.x, pet.y + pose.bob);
@@ -1285,15 +1749,23 @@
     ctx.shadowBlur = 7;
     ctx.shadowOffsetY = 5;
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(sprite, -PET_SIZE / 2, -PET_SIZE / 2, PET_SIZE, PET_SIZE);
+    ctx.drawImage(image, -PET_SIZE / 2, -PET_SIZE / 2, PET_SIZE, PET_SIZE);
     ctx.restore();
   }
 
   function drawRemotePets(now) {
     const t = now / 1000;
     for (const remote of remotePets.values()) {
-      const image = remote.image;
-      if (!image?.complete || image.naturalWidth === 0) continue;
+      const animationName = remote.basePose || basePoseForState(remote.state);
+      const animationElapsed = remote.stateAgeMs / 1000 +
+        (performance.now() - remote.stateReceivedAt) / 1000;
+      const image = frameFromAnimation(
+        remote.animations,
+        animationName,
+        animationElapsed,
+        remote.direction
+      );
+      if (!(image?.naturalWidth || image?.width)) continue;
       const walking = remote.state === State.WALK_LEFT || remote.state === State.WALK_RIGHT;
       const airborne = airborneStates.has(remote.state);
       const punched = remote.state === State.PUNCHED_LEFT || remote.state === State.PUNCHED_RIGHT;
@@ -1308,15 +1780,18 @@
         : airborne
         ? Math.atan2(remote.vy, Math.abs(remote.vx || 1)) * 0.25 * remote.direction
         : walking ? Math.sin(t * 10) * 0.06 * remote.direction : 0;
+      const renderedRotation = remote.publicRotation === null
+        ? rotation
+        : remote.publicRotation;
 
       ctx.save();
       ctx.translate(remote.x, remote.y + bob);
-      ctx.rotate(rotation + hitScale * 0.12);
+      ctx.rotate(renderedRotation + hitScale * 0.12);
       ctx.scale(
-        (remote.direction < 0 ? -1 : 1) * (1 + hitScale * 0.14),
+        1 + hitScale * 0.14,
         1 - hitScale * 0.16
       );
-      ctx.globalAlpha = 0.9;
+      ctx.globalAlpha = 0.9 * remote.opacity;
       ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
       ctx.shadowBlur = 7;
       ctx.shadowOffsetY = 5;
@@ -1354,24 +1829,25 @@
   function frame(now) {
     const dt = Math.min(0.032, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
-    update(dt);
-    if (fsm.state === State.SLING_READY) {
+    gameRuntime.update(dt);
+    if (gameRuntime.active?.gameId === 'slingshot' && fsm.state === State.SLING_READY) {
       const anchor = launchAnchor();
       pet.x = anchor.x;
       pet.y = anchor.y;
     }
     ctx.clearRect(0, 0, desktop.width, desktop.height);
-    positionHintAboveLaunchPoint();
-    drawAimGuide();
-    drawLaunchStates();
-    drawRemotePets(now);
-    drawPet(now);
-    drawInteractionParticles();
-    publishNetworkSnapshot(now);
+    gameRuntime.draw(ctx);
+    if (gameRuntime.active?.gameId !== 'default') {
+      drawRemotePets(now);
+      publishGamePose(now);
+    } else {
+      publishNetworkSnapshot(now);
+    }
 
     window.__petDebug.frames += 1;
     window.__petDebug.spriteLoaded = sprite.complete && sprite.naturalWidth > 0;
     window.__petDebug.state = fsm.state;
+    window.__petDebug.sceneId = gameRuntime.active?.gameId || null;
     window.__petDebug.transitionCount = fsm.transitionCount;
     window.__petDebug.launchObjectVisible = isLaunchState(fsm.state);
     window.__petDebug.launchPoint = { x: launchAnchorPoint.x, y: launchAnchorPoint.y };
@@ -1384,7 +1860,8 @@
   }
 
   window.desktopPet.onDesktopBounds((value) => {
-    const wasMounted = fsm.state === State.SLING_READY || fsm.state === State.SLING_MOVING;
+    const wasMounted = gameRuntime.active?.gameId === 'slingshot' &&
+      (fsm.state === State.SLING_READY || fsm.state === State.SLING_MOVING);
     const hadDesktopBounds = receivedDesktopBounds;
     const previousDisplay = hadDesktopBounds ? selectedDisplay() : null;
     const petRelativePosition = previousDisplay
@@ -1400,7 +1877,7 @@
       pet.prevY = pet.y;
     }
     clampPetToSelectedDisplay();
-    if (wasMounted) resetPet(false);
+    if (wasMounted) enterSlingshotScene();
     for (const remote of remotePets.values()) {
       if (!remote.space) continue;
       const target = networkSpaceToPoint(
@@ -1417,14 +1894,36 @@
 
   window.desktopPet.onPetProfile(applyPetProfile);
   window.desktopPet.onCommand((command) => {
-    if (command === 'reset') resetPet(true);
+    if (command === 'scene:slingshot:start') {
+      startGameMode('slingshot');
+    } else if (command === 'game:runner:start') {
+      startGameMode('runner');
+    } else if (command === 'game:ski-adventure:start') {
+      startGameMode('ski-adventure');
+    } else if (command === 'game:stop') {
+      stopGameMode();
+    }
   });
 
   window.desktopPet.onRemotePet(receiveRemotePet);
+  window.desktopPet.onRemotePetPose(receiveRemotePose);
   window.desktopPet.onRemotePetRemoved((petId) => {
     remotePets.delete(petId);
   });
   window.desktopPet.onPetInteraction(applyInteraction);
+  window.desktopPet.onGameEvent((event) => {
+    if (event.kind === 'session.start' && gameRegistry.has(event.gameId) &&
+        !isSpecialSceneActive()) {
+      // A connected peer can advertise a deterministic session. Joining remains
+      // explicit in future room UI; do not force the local user into a game.
+      return;
+    }
+    gameRuntime.receive(event);
+    if (!gameRuntime.active) {
+      fsm.transition(State.IDLE, 'remote-game-exit');
+      gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
+    }
+  });
   window.desktopPet.onRemoteInteractionCommand(({ targetPetId, action }) => {
     window.desktopPet.sendInteraction(targetPetId, action);
   });

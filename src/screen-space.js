@@ -1,0 +1,88 @@
+(function exposeScreenSpace(root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.PetScreenSpace = api;
+})(typeof window !== 'undefined' ? window : null, () => {
+  'use strict';
+
+  const clamp01 = (value) => Math.max(0, Math.min(1, Number(value) || 0));
+
+  function movementBounds(display) {
+    return display;
+  }
+
+  function mergeColliders(colliders, fallback = null) {
+    const valid = colliders.filter((collider) =>
+      collider &&
+      Number.isFinite(collider.radiusX) &&
+      Number.isFinite(collider.radiusY) &&
+      Number.isFinite(collider.offsetX) &&
+      Number.isFinite(collider.offsetY)
+    );
+    if (!valid.length) return fallback;
+    const left = Math.min(...valid.map((value) => value.offsetX - value.radiusX));
+    const right = Math.max(...valid.map((value) => value.offsetX + value.radiusX));
+    const top = Math.min(...valid.map((value) => value.offsetY - value.radiusY));
+    const bottom = Math.max(...valid.map((value) => value.offsetY + value.radiusY));
+    return {
+      radiusX: (right - left) / 2,
+      radiusY: (bottom - top) / 2,
+      offsetX: (left + right) / 2,
+      offsetY: (top + bottom) / 2
+    };
+  }
+
+  function travelBounds(display, collider, fallbackRadius = 0) {
+    const movement = movementBounds(display);
+    const radiusX = Math.max(0, Number(collider?.radiusX) || fallbackRadius);
+    const radiusY = Math.max(0, Number(collider?.radiusY) || fallbackRadius);
+    const offsetX = Number(collider?.offsetX) || 0;
+    const offsetY = Number(collider?.offsetY) || 0;
+    return {
+      minX: movement.x + radiusX - offsetX,
+      minY: movement.y + radiusY - offsetY,
+      width: Math.max(1, movement.width - radiusX * 2),
+      height: Math.max(1, movement.height - radiusY * 2)
+    };
+  }
+
+  function pointToRelative(point, display, collider, fallbackRadius = 0) {
+    const travel = travelBounds(display, collider, fallbackRadius);
+    return {
+      u: clamp01((point.x - travel.minX) / travel.width),
+      v: clamp01((point.y - travel.minY) / travel.height)
+    };
+  }
+
+  function relativeToPoint(relative, display, collider, fallbackRadius = 0) {
+    const travel = travelBounds(display, collider, fallbackRadius);
+    return {
+      x: travel.minX + clamp01(relative.u) * travel.width,
+      y: travel.minY + clamp01(relative.v) * travel.height
+    };
+  }
+
+  function mapNetworkSpace(space, display, collider, fallbackRadius = 0) {
+    const travel = travelBounds(display, collider, fallbackRadius);
+    const modern = Number(space.coordinateVersion) >= 2;
+    const u = clamp01(space.u);
+    const v = clamp01(space.v);
+    const rawX = modern ? travel.minX + u * travel.width : display.x + u * display.width;
+    const rawY = modern ? travel.minY + v * travel.height : display.y + v * display.height;
+    return {
+      x: Math.max(travel.minX, Math.min(travel.minX + travel.width, rawX)),
+      y: Math.max(travel.minY, Math.min(travel.minY + travel.height, rawY)),
+      vx: (Number(space.velocityU) || 0) * (modern ? travel.width : display.width),
+      vy: (Number(space.velocityV) || 0) * (modern ? travel.height : display.height)
+    };
+  }
+
+  return {
+    mapNetworkSpace,
+    mergeColliders,
+    movementBounds,
+    pointToRelative,
+    relativeToPoint,
+    travelBounds
+  };
+});

@@ -1,4 +1,4 @@
-# 愤怒小橙鸟桌宠（AngryOwlPet）
+# PetHop
 
 一个运行在 Windows 10/11 和 macOS 上的 Electron 桌面宠物。它支持拖拽、弹弓发射、屏幕边缘与宠物间碰撞、自定义宠物图片，以及可信局域网内的多宠物互动。
 
@@ -8,12 +8,16 @@
 
 - 透明桌面覆盖层，支持多显示器和系统缩放。
 - 显式有限状态机驱动待机、爬行、拖拽、瞄准、飞行、碰撞、落地、被锤和爱心反应。
-- 弹弓是由状态派生的视觉，不是独立的可同步对象。
+- 弹弓属于独立的 `slingshot` 场景，不会出现在默认桌面场景。
 - 本机宠物拥有自己的模拟权；远程宠物按约 100 ms 的快照插值显示。
 - 宠物间使用椭圆近似刚体碰撞；远程宠物的位置不会被本机直接改写。
 - 支持 PNG、JPEG、WebP 和 `.pet.json` 宠物包。
 - 内置 WebSocket 协议 v2，可同步宠物素材、状态、方向、速度和显示器局部归一化坐标。
 - 远程互动目前只有 `punch` 和 `heart`。
+- 内置确定性跳跃模式和滑雪大冒险，并提供可扩展的游戏注册表、会话运行时和联网事件信封。
+- 游戏场景使用按 `petId` 路由的通用输入事件，统一支持瞬时、按住、释放和连续值输入。
+- 默认场景支持自动抓住左右屏幕边缘，并以镜像 Transform 共用一张贴墙姿态。
+- 场景通过 `pet.pose` 分享场景姿态和通用基础姿态；其他玩家无需加载场景，也能看到宠物跳跃、翻转或复活。
 - 桌面安装版支持检查、校验并安装更新。
 
 ## 快速开始
@@ -36,27 +40,40 @@ npm run test:network
 启动应用后：
 
 - 左键拖动宠物：自由移动。
-- 托盘菜单或右键菜单选择“进入弹射状态”，然后向后拖动并松开：发射。
+- 托盘菜单或右键菜单打开“小游戏 → 开始弹弓”，然后向后拖动并松开：发射；落地或按 Esc 后退出并恢复默认场景。
 - 右键远程宠物：选择“锤一下”或“送爱心”。
 - 托盘菜单“桌宠网络…”：查看监听地址、修改端口或连接另一台电脑。
+- 托盘菜单“小游戏”：可进入弹弓、跳跃模式或滑雪大冒险；游戏中按 Escape 退出。
 
 默认监听 `0.0.0.0:17654`。联网功能目前只适合可信局域网，不要直接把端口暴露到公网。
 
 ## 自定义宠物
 
-从托盘菜单选择“选择宠物包或图片…”，可以直接选择图片，也可以选择：
+默认橙色猫头鹰使用 PetHop 宠物包 v3。素材是一张 8×9 atlas：单格 192×208，最多 8 帧，固定一级动画为 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。
+
+从托盘菜单选择“选择宠物包…”，加载 `formatVersion: 3` 的 `.pet.json`：
 
 ```json
 {
-  "version": 1,
+  "formatVersion": 3,
+  "id": "my-pet",
   "name": "我的宠物",
-  "pet": {
-    "image": "./pet.png"
+  "sprite": {
+    "image": "./spritesheet.webp",
+    "cellWidth": 192,
+    "cellHeight": 208,
+    "columns": 8,
+    "anchor": { "x": 0.5, "y": 0.9 }
+  },
+  "animations": {
+    "idle": { "row": 0, "frames": [0, 1, 2, 3], "fps": 4, "playback": "loop" },
+    "move-right": { "row": 1, "frames": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "playback": "loop" },
+    "move-left": { "source": "move-right", "flipX": true }
   }
 }
 ```
 
-图片路径相对于清单文件。单张图片上限为 850 KB；网络接收端只接受 PNG、JPEG 或 WebP Data URL，并限制编码后的长度。示例见 [`examples/orange-owl.pet.json`](examples/orange-owl.pet.json)。
+`idle` 和 `move-right` 必需；其余动画有稳定回退。飞行、落地、抓墙和弹弓瞄准只选择一级动画并叠加 Transform。v1/v2 清单和裸图片不再加载。完整规范见 [`docs/PET_PACKAGE_V3.md`](docs/PET_PACKAGE_V3.md)。
 
 ## 当前联网模型
 
@@ -81,11 +98,17 @@ Electron IPC
 src/
 ├── main.js              Electron 生命周期、窗口、托盘、IPC、宠物包
 ├── renderer.js          宠物状态机、物理、坐标映射和 Canvas 渲染
-├── network-manager.js   WebSocket v2 的服务端、客户端、路由和校验
+├── default-scene.js     常驻 default 桌面场景适配器
+├── slingshot-scene.js   弹弓场景生命周期和主动退出
+├── screen-space.js      相对显示器活动范围与联机坐标映射
+├── game-runtime.js      游戏注册、模式切换、会话序号和远端事件入口
+├── runner-game.js       固定步进的跳跃跑酷实现
+├── ski-adventure-game.js 固定步进的确定性雪坡、滑雪和障碍实现
+├── network-manager.js   WebSocket v3 的服务端、客户端、路由和校验
 ├── preload.js           桌宠覆盖层的安全 IPC 桥
 └── network-*            网络面板及其 IPC 桥
 scripts/
-├── mock-client.js       协议 v2 模拟客户端
+├── mock-client.js       协议 v3 模拟客户端
 └── network-smoke.js     两个网络管理器的端到端冒烟测试
 test/                    Node 测试
 docs/                    架构、状态机、协议和发布文档
@@ -95,7 +118,9 @@ docs/                    架构、状态机、协议和发布文档
 
 - [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md)：22 个宠物状态、转换条件和副作用。
 - [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v2 消息与处理规则。
+- [`docs/GAME_FRAMEWORK.md`](docs/GAME_FRAMEWORK.md)：游戏模式分层、Runner 实现及联机扩展契约。
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：当前对等架构与未来中心房间服务方向。
+- [`docs/ROADMAP.md`](docs/ROADMAP.md)：PetHop 产品化、公网互动、Steamworks 集成和 Steam 发售路线。
 - [`docs/LANDING_DEPLOYMENT.md`](docs/LANDING_DEPLOYMENT.md)：落地页部署说明。
 - [`AGENTS.md`](AGENTS.md)：供 AI 编码代理使用的仓库约束和验证清单。
 

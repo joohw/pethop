@@ -6,11 +6,26 @@ const { WebSocket } = require('ws');
 const targetUrl = process.argv[2] || 'ws://127.0.0.1:17654';
 const userId = `mock-${crypto.randomUUID()}`;
 const petId = `pet-${userId}`;
-const image = fs.readFileSync(path.join(__dirname, '..', 'assets', 'pet.png'));
+const petDirectory = path.join(__dirname, '..', 'assets', 'pets', 'default');
+const manifest = JSON.parse(fs.readFileSync(path.join(petDirectory, 'default.pet.json'), 'utf8'));
+const image = fs.readFileSync(path.join(petDirectory, manifest.sprite.image));
 const asset = {
   hash: crypto.createHash('sha256').update(image).digest('hex'),
-  mimeType: 'image/png',
-  dataUrl: `data:image/png;base64,${image.toString('base64')}`
+  mimeType: 'image/webp',
+  dataUrl: `data:image/webp;base64,${image.toString('base64')}`,
+  profile: {
+    formatVersion: manifest.formatVersion,
+    id: manifest.id,
+    name: manifest.name,
+    sprite: {
+      cellWidth: manifest.sprite.cellWidth,
+      cellHeight: manifest.sprite.cellHeight,
+      columns: manifest.sprite.columns,
+      anchor: manifest.sprite.anchor
+    },
+    animations: manifest.animations,
+    defaultAnimation: 'idle'
+  }
 };
 
 const socket = new WebSocket(targetUrl, {
@@ -76,7 +91,7 @@ function sendSnapshot() {
 socket.on('open', () => {
   send({
     type: 'hello',
-    protocolVersion: 2,
+    protocolVersion: 3,
     userId,
     petId,
     displayName: '模拟访客',

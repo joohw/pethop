@@ -3,8 +3,27 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { WebSocket, WebSocketServer } = require('ws');
 
-const PROTOCOL_VERSION = 2;
+const PROTOCOL_VERSION = 3;
 const ALLOWED_INTERACTIONS = new Set(['punch', 'heart']);
+const ALLOWED_GAME_EVENTS = new Set([
+  'session.start',
+  'session.join',
+  'session.end',
+  'input',
+  'state'
+]);
+const ANIMATION_ROWS = new Map([
+  ['idle', 0],
+  ['move-right', 1],
+  ['move-left', 2],
+  ['move-up', 3],
+  ['move-down', 4],
+  ['hit', 5],
+  ['dizzy', 6],
+  ['sleep', 7],
+  ['interact', 8]
+]);
+const BASE_POSES = new Set(ANIMATION_ROWS.keys());
 
 function isOpen(socket) {
   return socket && socket.readyState === WebSocket.OPEN;
@@ -44,9 +63,11 @@ class PetNetworkManager extends EventEmitter {
     this.inbound = new Set();
     this.outbound = new Map();
     this.serverPets = new Map();
+    this.serverPoses = new Map();
     this.remoteRoutes = new Map();
     this.localSnapshot = null;
     this.seenInteractions = new Set();
+    this.seenGameEvents = new Set();
   }
 
   async startServer(port = 17654) {
@@ -111,6 +132,7 @@ class PetNetworkManager extends EventEmitter {
       this.inbound.delete(socket);
       if (socket.meta.petId) {
         this.serverPets.delete(socket.meta.petId);
+        this.serverPoses.delete(socket.meta.petId);
         this.remoteRoutes.delete(socket.meta.petId);
         this.broadcastInbound({ type: 'pet.remove', petId: socket.meta.petId }, socket);
         this.emit('remote-pet-removed', socket.meta.petId);
@@ -140,6 +162,9 @@ class PetNetworkManager extends EventEmitter {
       };
       for (const pet of this.serverPets.values()) {
         this.send(socket, { type: 'pet.snapshot', pet });
+      }
+      for (const pose of this.serverPoses.values()) {
+        this.send(socket, { type: 'pet.pose', pose });
       }
       this.emitStatus();
       return;
@@ -176,11 +201,41 @@ class PetNetworkManager extends EventEmitter {
       return;
     }
 
+    if (message.type === 'pet.pose') {
+      const pose = message.pose;
+      if (!this.validPose(pose) ||
+          pose.ownerId !== socket.meta.userId ||
+          pose.petId !== socket.meta.petId) return;
+      const previous = this.serverPoses.get(pose.petId);
+      if (previous && Number(pose.seq) <= Number(previous.seq)) return;
+      const accepted = {
+        ...pose,
+        displayName: socket.meta.displayName,
+        asset: socket.meta.asset || previous?.asset || null
+      };
+      this.serverPoses.set(pose.petId, accepted);
+      const isNewRemote = !this.remoteRoutes.has(pose.petId);
+      this.remoteRoutes.set(pose.petId, { kind: 'inbound', socket });
+      this.emit('remote-pet-pose', accepted);
+      if (isNewRemote) this.emitStatus();
+      this.broadcastInbound({ type: 'pet.pose', pose: accepted }, socket);
+      return;
+    }
+
     if (message.type === 'pet.interaction') {
       if (!this.validInteraction(message.event) ||
           message.event.actorOwnerId !== socket.meta.userId ||
           message.event.actorPetId !== socket.meta.petId) return;
       this.deliverInteraction(message.event);
+      this.broadcastInbound(message, socket);
+      return;
+    }
+
+    if (message.type === 'game.event') {
+      if (!this.validGameEvent(message.event) ||
+          message.event.actorOwnerId !== socket.meta.userId ||
+          message.event.actorPetId !== socket.meta.petId) return;
+      this.deliverGameEvent(message.event);
       this.broadcastInbound(message, socket);
     }
   }
@@ -245,11 +300,23 @@ class PetNetworkManager extends EventEmitter {
       });
       this.emit('remote-pet-snapshot', message.pet);
       if (isNewRemote) this.emitStatus();
+    } else if (message.type === 'pet.pose' && this.validPose(message.pose)) {
+      if (message.pose.ownerId === this.identity.userId) return;
+      const isNewRemote = !this.remoteRoutes.has(message.pose.petId);
+      this.remoteRoutes.set(message.pose.petId, {
+        kind: 'outbound',
+        socket,
+        url: socket.meta.url
+      });
+      this.emit('remote-pet-pose', message.pose);
+      if (isNewRemote) this.emitStatus();
     } else if (message.type === 'pet.remove' && typeof message.petId === 'string') {
       this.remoteRoutes.delete(message.petId);
       this.emit('remote-pet-removed', message.petId);
     } else if (message.type === 'pet.interaction' && this.validInteraction(message.event)) {
       this.deliverInteraction(message.event);
+    } else if (message.type === 'game.event' && this.validGameEvent(message.event)) {
+      this.deliverGameEvent(message.event);
     }
   }
 
@@ -266,6 +333,24 @@ class PetNetworkManager extends EventEmitter {
     for (const socket of this.outbound.values()) {
       this.send(socket, { type: 'pet.snapshot', pet });
     }
+  }
+
+  updateLocalPose(pose) {
+    if (!this.validPose(pose)) return false;
+    const accepted = {
+      ...pose,
+      petId: this.identity.petId,
+      ownerId: this.identity.userId,
+      displayName: this.identity.displayName,
+      protocolVersion: PROTOCOL_VERSION
+    };
+    const previous = this.serverPoses.get(accepted.petId);
+    if (previous && Number(accepted.seq) <= Number(previous.seq)) return false;
+    this.serverPoses.set(accepted.petId, accepted);
+    const message = { type: 'pet.pose', pose: accepted };
+    this.broadcastInbound(message);
+    for (const socket of this.outbound.values()) this.send(socket, message);
+    return true;
   }
 
   setAsset(asset) {
@@ -329,11 +414,35 @@ class PetNetworkManager extends EventEmitter {
     this.trimSeenInteractions();
   }
 
+  sendGameEvent(gameEvent) {
+    const event = {
+      ...gameEvent,
+      eventId: crypto.randomUUID(),
+      actorPetId: this.identity.petId,
+      actorOwnerId: this.identity.userId,
+      sentAt: Date.now()
+    };
+    if (!this.validGameEvent(event)) return false;
+    this.seenGameEvents.add(event.eventId);
+    const message = { type: 'game.event', event };
+    this.broadcastInbound(message);
+    for (const socket of this.outbound.values()) this.send(socket, message);
+    this.trimSeenGameEvents();
+    return true;
+  }
+
   deliverInteraction(event) {
     if (this.seenInteractions.has(event.eventId)) return;
     this.seenInteractions.add(event.eventId);
     this.emit('pet-interaction', event);
     this.trimSeenInteractions();
+  }
+
+  deliverGameEvent(event) {
+    if (this.seenGameEvents.has(event.eventId)) return;
+    this.seenGameEvents.add(event.eventId);
+    this.emit('game-event', event);
+    this.trimSeenGameEvents();
   }
 
   trimSeenInteractions() {
@@ -342,6 +451,14 @@ class PetNetworkManager extends EventEmitter {
     const iterator = this.seenInteractions.values();
     for (let index = 0; index < removeCount; index += 1) {
       this.seenInteractions.delete(iterator.next().value);
+    }
+  }
+
+  trimSeenGameEvents() {
+    if (this.seenGameEvents.size <= 1000) return;
+    const iterator = this.seenGameEvents.values();
+    for (let index = 0; index < 400; index += 1) {
+      this.seenGameEvents.delete(iterator.next().value);
     }
   }
 
@@ -377,9 +494,56 @@ class PetNetworkManager extends EventEmitter {
   }
 
   validProfile(profile) {
-    return profile && typeof profile === 'object' &&
-      (profile.version === undefined || Number.isFinite(Number(profile.version))) &&
-      (profile.name === undefined || typeof profile.name === 'string');
+    if (!profile || typeof profile !== 'object') return false;
+    let serializedLength;
+    try {
+      serializedLength = JSON.stringify(profile).length;
+    } catch {
+      return false;
+    }
+    if (serializedLength > 12000 ||
+        Number(profile.formatVersion) !== 3 ||
+        typeof profile.id !== 'string' ||
+        !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(profile.id) ||
+        typeof profile.name !== 'string' ||
+        profile.sprite?.cellWidth !== 192 ||
+        profile.sprite?.cellHeight !== 208 ||
+        profile.sprite?.columns !== 8 ||
+        !Number.isFinite(Number(profile.sprite?.anchor?.x)) ||
+        !Number.isFinite(Number(profile.sprite?.anchor?.y)) ||
+        Number(profile.sprite.anchor.x) < 0 ||
+        Number(profile.sprite.anchor.x) > 1 ||
+        Number(profile.sprite.anchor.y) < 0 ||
+        Number(profile.sprite.anchor.y) > 1 ||
+        !profile.animations ||
+        typeof profile.animations !== 'object' ||
+        Array.isArray(profile.animations) ||
+        !profile.animations.idle ||
+        !profile.animations['move-right']) return false;
+    for (const [name, animation] of Object.entries(profile.animations)) {
+      if (!ANIMATION_ROWS.has(name) || !animation || typeof animation !== 'object') return false;
+      if (animation.source !== undefined) {
+        if (!ANIMATION_ROWS.has(animation.source) ||
+            !profile.animations[animation.source] ||
+            animation.row !== undefined ||
+            animation.frames !== undefined ||
+            animation.fps !== undefined ||
+            animation.playback !== undefined) return false;
+        continue;
+      }
+      if (Number(animation.row) !== ANIMATION_ROWS.get(name) ||
+          !Array.isArray(animation.frames) ||
+          animation.frames.length < 1 ||
+          animation.frames.length > 8 ||
+          animation.frames.some((frame) =>
+            !Number.isInteger(frame) || frame < 0 || frame > 7
+          ) ||
+          !Number.isFinite(Number(animation.fps)) ||
+          Number(animation.fps) <= 0 ||
+          Number(animation.fps) > 30 ||
+          !['loop', 'once', 'once-hold'].includes(animation.playback)) return false;
+    }
+    return profile.defaultAnimation === 'idle';
   }
 
   validPet(pet) {
@@ -392,12 +556,53 @@ class PetNetworkManager extends EventEmitter {
       Number.isFinite(Number(pet.space.v));
   }
 
+  validPose(pose) {
+    return pose && typeof pose === 'object' &&
+      typeof pose.petId === 'string' &&
+      typeof pose.ownerId === 'string' &&
+      Number.isFinite(Number(pose.seq)) &&
+      typeof pose.sceneId === 'string' &&
+      /^[a-z][a-z0-9-]{0,39}$/.test(pose.sceneId) &&
+      typeof pose.sessionId === 'string' &&
+      pose.sessionId.length > 0 &&
+      pose.sessionId.length <= 100 &&
+      typeof pose.scenePose === 'string' &&
+      /^[a-z][a-z0-9-]{0,63}$/.test(pose.scenePose) &&
+      BASE_POSES.has(pose.basePose) &&
+      pose.space &&
+      Number.isFinite(Number(pose.space.u)) &&
+      Number.isFinite(Number(pose.space.v)) &&
+      (!pose.transform || (
+        typeof pose.transform === 'object' &&
+        Number.isFinite(Number(pose.transform.rotation || 0)) &&
+        Number.isFinite(Number(pose.transform.opacity ?? 1))
+      ));
+  }
+
   validInteraction(event) {
     return event && typeof event.eventId === 'string' &&
       ALLOWED_INTERACTIONS.has(event.action) &&
       typeof event.targetPetId === 'string' &&
       typeof event.actorPetId === 'string' &&
       typeof event.actorOwnerId === 'string';
+  }
+
+  validGameEvent(event) {
+    return event && typeof event === 'object' &&
+      typeof event.eventId === 'string' &&
+      /^[a-z][a-z0-9-]{0,39}$/.test(event.gameId) &&
+      typeof event.sessionId === 'string' &&
+      event.sessionId.length > 0 &&
+      event.sessionId.length <= 100 &&
+      Number.isInteger(Number(event.seq)) &&
+      Number(event.seq) > 0 &&
+      ALLOWED_GAME_EVENTS.has(event.kind) &&
+      typeof event.actorPetId === 'string' &&
+      typeof event.actorOwnerId === 'string' &&
+      (!event.payload || (
+        typeof event.payload === 'object' &&
+        JSON.stringify(event.payload).length <= 16000
+      ));
   }
 
   status() {
@@ -433,5 +638,7 @@ class PetNetworkManager extends EventEmitter {
 module.exports = {
   PetNetworkManager,
   PROTOCOL_VERSION,
+  ALLOWED_GAME_EVENTS,
+  BASE_POSES,
   normalizeUrl
 };

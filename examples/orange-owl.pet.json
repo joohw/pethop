@@ -1,7 +1,69 @@
 {
-  "version": 1,
-  "name": "愤怒小橙鸟",
-  "pet": {
-    "image": "../assets/pet.png"
+  "formatVersion": 3,
+  "id": "orange-owl-example",
+  "name": "橙色猫头鹰示例",
+  "sprite": {
+    "image": "../assets/pets/default/spritesheet.webp",
+    "cellWidth": 192,
+    "cellHeight": 208,
+    "columns": 8,
+    "anchor": {
+      "x": 0.5,
+      "y": 0.9
+    }
+  },
+  "animations": {
+    "idle": {
+      "row": 0,
+      "frames": [0, 1, 2, 3, 4, 5],
+      "fps": 4,
+      "playback": "loop"
+    },
+    "move-right": {
+      "row": 1,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "fps": 10,
+      "playback": "loop"
+    },
+    "move-left": {
+      "source": "move-right",
+      "flipX": true
+    },
+    "move-up": {
+      "row": 3,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "fps": 10,
+      "playback": "loop"
+    },
+    "move-down": {
+      "row": 4,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "fps": 10,
+      "playback": "loop"
+    },
+    "hit": {
+      "row": 5,
+      "frames": [0, 1, 2, 3],
+      "fps": 14,
+      "playback": "once-hold"
+    },
+    "dizzy": {
+      "row": 6,
+      "frames": [0, 1, 2, 3, 4, 5],
+      "fps": 7,
+      "playback": "loop"
+    },
+    "sleep": {
+      "row": 7,
+      "frames": [0, 1, 2, 3, 4, 5],
+      "fps": 3,
+      "playback": "loop"
+    },
+    "interact": {
+      "row": 8,
+      "frames": [0, 1, 2, 3, 4, 5],
+      "fps": 8,
+      "playback": "once"
+    }
   }
 }

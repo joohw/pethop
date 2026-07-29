@@ -1,13 +1,14 @@
 # AGENTS.md
 
-本文件供在 AngryOwlPet 仓库工作的 AI 编码代理使用。面向用户的产品介绍在 `README.md`，实现细节在 `docs/`。
+本文件供在 PetHop 仓库工作的 AI 编码代理使用。面向用户的产品介绍在 `README.md`，实现细节在 `docs/`。
 
 ## 仓库事实
 
 - 技术栈：Electron 43、CommonJS、原生 Canvas、`ws`；没有 TypeScript、前端框架或构建转译层。
 - 应用入口：`src/main.js`。
-- 宠物状态机、物理、坐标映射和渲染集中在 `src/renderer.js`。
-- 联网实现集中在 `src/network-manager.js`，当前协议常量为 `PROTOCOL_VERSION = 2`。
+- 桌面状态机和物理由 `src/default-scene.js` 作为 `default` 场景接入，具体桌面实现暂由 `src/renderer.js` 提供；相对显示器坐标算法位于 `src/screen-space.js`。
+- 联网实现集中在 `src/network-manager.js`，当前协议常量为 `PROTOCOL_VERSION = 3`。
+- 游戏模式框架位于 `src/game-runtime.js`，首个游戏位于 `src/runner-game.js`。
 - 当前网络模型是可信局域网 P2P：每个应用同时可监听和连接 WebSocket。
 - `docs/ARCHITECTURE.md` 后半部分包含未来中心房间服务设想，不代表已经实现。
 
@@ -26,6 +27,7 @@
 4. 不要直接同步绝对桌面像素。
    - 保持 `coordinateVersion: 2` 的显示器局部可移动区域 `u/v`。
    - Electron 坐标使用 DIP，不要再按 `scaleFactor` 手动缩放。
+   - 默认场景的显示器切换和网络位置必须相对于“显示器边界扣除全部姿态合并透明轮廓后的活动矩形”映射。允许覆盖 macOS Dock，不要改用 `workArea`，也不要只测量某一张姿态。
 5. 网络变更必须兼容或显式升级协议。
    - 修改消息结构时同步 `scripts/mock-client.js`、`scripts/network-smoke.js` 和 `docs/NETWORK_PROTOCOL.md`。
    - 破坏兼容性的改动必须增加 `PROTOCOL_VERSION`，并说明旧版本行为。
@@ -34,11 +36,17 @@
 
 ## 关键不变量
 
-- 网络消息外层类型只有当前文档记录的 `hello`、`pet.snapshot`、`pet.remove` 和 `pet.interaction`。
+- 网络消息外层类型只有当前文档记录的 `hello`、`pet.snapshot`、`pet.pose`、`pet.remove`、`pet.interaction` 和 `game.event`。
 - 入站连接必须先通过合法 `hello`，才能提交快照或互动。
 - 服务端接受的快照必须满足 `ownerId === hello.userId` 且 `petId === hello.petId`。
 - 快照 `seq` 单调增加；接收端不能让旧快照覆盖新快照。
 - 互动动作白名单目前只有 `punch` 和 `heart`，并通过 `eventId` 去重。
+- 游戏事件使用 `gameId + sessionId + actor + seq` 排序，并通过 `eventId` 做网络环路去重。
+- 场景输入必须使用 `control + phase` 通用接口，并按 `petId` 进入 `ScenePetRegistry`；不要让传输层解释具体操作。
+- 不要恢复字符串场景动作或 `game.input(action)` 运行时回退；不符合结构化输入协议的本地和远程事件必须拒绝。
+- 场景公开动作通过 `scenePose + basePose + transform` 发布；不要把场景资源、Canvas 或绝对桌面像素放入 `pet.pose`。
+- 动画图片归宠物包；`basePose` 只允许 PetHop v3 的九个一级动画，场景通过 `scenePose + basePose + transform` 回退，不携带资源。
+- 弹弓只属于 `slingshot` 场景；`default` 不得绘制、重建或隐式进入弹弓流程。场景需要退出时使用运行时注入的 `requestExit(reason)`。
 - 自定义图片只作为图片解码，不执行脚本；保持格式和大小限制。
 - 远程宠物首次映射到所选显示器，并在该显示器的可移动区域内按 `u/v` 投影。
 
@@ -48,6 +56,7 @@
 
 - 状态或物理：`src/renderer.js`、`docs/STATE_MACHINE.md`
 - 网络协议：`src/network-manager.js`、`src/main.js` 的网络事件桥、`docs/NETWORK_PROTOCOL.md`
+- 游戏模式：`src/game-runtime.js`、具体游戏实现、`docs/GAME_FRAMEWORK.md`
 - 宠物包：`src/main.js`、`examples/orange-owl.pet.json`
 - 更新发布：`src/desktop-update.js`、`.github/workflows/`、`docs/LANDING_DEPLOYMENT.md`
 
@@ -66,6 +75,7 @@ npm run test:network
 - 状态新增、删除或语义变化：更新 `docs/STATE_MACHINE.md`。
 - 线上消息格式、校验、路由或兼容性变化：更新 `docs/NETWORK_PROTOCOL.md`。
 - 进程职责或部署模型变化：更新 `docs/ARCHITECTURE.md`。
+- 游戏生命周期或事件契约变化：更新 `docs/GAME_FRAMEWORK.md`。
 - 用户可见操作、安装方式或能力变化：更新 `README.md`。
 
 ## 当前已知技术债

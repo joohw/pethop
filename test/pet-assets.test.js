@@ -1,0 +1,71 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const assetRoot = path.join(__dirname, '..', 'assets', 'pets', 'default');
+const manifestPath = path.join(assetRoot, 'default.pet.json');
+
+function readWebpSize(filePath) {
+  const webp = fs.readFileSync(filePath);
+  assert.equal(webp.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(webp.subarray(8, 12).toString('ascii'), 'WEBP');
+  let offset = 12;
+  while (offset + 8 <= webp.length) {
+    const type = webp.subarray(offset, offset + 4).toString('ascii');
+    const length = webp.readUInt32LE(offset + 4);
+    const data = offset + 8;
+    if (type === 'VP8L') {
+      assert.equal(webp[data], 0x2f);
+      const bits = webp.readUInt32LE(data + 1);
+      return {
+        width: (bits & 0x3fff) + 1,
+        height: ((bits >>> 14) & 0x3fff) + 1
+      };
+    }
+    if (type === 'VP8X') {
+      return {
+        width: webp.readUIntLE(data + 4, 3) + 1,
+        height: webp.readUIntLE(data + 7, 3) + 1
+      };
+    }
+    offset = data + length + (length % 2);
+  }
+  throw new Error(`${filePath} has no supported WebP image chunk`);
+}
+
+test('default pet is a PetHop v3 animated atlas', () => {
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  assert.equal(manifest.formatVersion, 3);
+  assert.equal(manifest.id, 'orange-owl');
+  assert.deepEqual(manifest.sprite, {
+    image: './spritesheet.webp',
+    cellWidth: 192,
+    cellHeight: 208,
+    columns: 8,
+    anchor: { x: 0.5, y: 0.9 }
+  });
+  assert.ok(manifest.animations.idle.frames.length > 1);
+  assert.equal(manifest.animations.idle.row, 0);
+  assert.equal(manifest.animations['move-right'].frames.length, 8);
+  assert.equal(manifest.animations['move-right'].row, 1);
+  assert.deepEqual(manifest.animations['move-left'], {
+    source: 'move-right',
+    flipX: true
+  });
+  assert.deepEqual(Object.keys(manifest.animations), [
+    'idle',
+    'move-right',
+    'move-left',
+    'move-up',
+    'move-down',
+    'hit',
+    'dizzy',
+    'sleep',
+    'interact'
+  ]);
+  assert.deepEqual(
+    readWebpSize(path.join(assetRoot, manifest.sprite.image)),
+    { width: 1536, height: 1872 }
+  );
+});

@@ -33,13 +33,13 @@ fsm.tick(dt)
 
 | 状态值 | 中文含义 | 进入来源 | 离开条件 |
 | --- | --- | --- | --- |
-| `sling-ready` | 等待发射 | 菜单执行 `resetPet()`；自由拖拽释放到锚点附近 | 按下宠物进入 `aim-up` |
+| `sling-ready` | 等待发射 | 进入独立 `slingshot` 场景 | 按下宠物进入 `aim-up` |
 | `sling-moving` | 准备弹射 | 当前没有生产转换路径 | 当前没有生产离开路径 |
 | `aim-left` | 瞄准左侧 | 瞄准拖动时，发射速度方向朝左 | 拖动方向变化或松手 |
 | `aim-right` | 瞄准右侧 | 瞄准拖动时，发射速度方向朝右 | 拖动方向变化或松手 |
 | `aim-up` | 向上蓄力 | 从 `sling-ready` 按下；水平发射分量绝对值小于 18 | 拖动方向变化或松手 |
 
-`sling-ready`、`sling-moving` 和所有 `aim-*` 都会绘制弹弓。只有 `aim-*` 绘制连接宠物的皮筋。弹弓位置由本地 `launchAnchorPoint` 或远程宠物当前位置派生，网络不传弹弓坐标。
+`sling-ready`、`sling-moving` 和所有 `aim-*` 只在 `slingshot` 场景中绘制弹弓。只有 `aim-*` 绘制连接宠物的皮筋。弹弓位置由场景内的 `launchAnchorPoint` 或远程宠物位置派生，网络不传弹弓坐标。发射落地后场景通过 `requestExit()` 返回 `default`。
 
 瞄准最大拉伸距离为 150 DIP。松手距离大于 12 DIP 时，以位移乘 `7.2` 生成初速度；否则回到 `sling-ready`。
 
@@ -53,7 +53,7 @@ fsm.tick(dt)
 | `drag-up` | 向上拖动 | 垂直分量占主导且 `dy < 0` |
 | `drag-down` | 向下拖动 | 垂直分量占主导且 `dy >= 0` |
 
-非 `sling-ready` 状态下按住本机宠物进入自由拖拽。释放时，若宠物距离发射锚点小于 98 DIP，则进入 `sling-ready`；否则进入 `landing`。远程宠物不能被拖拽。
+在 `default` 中按住本机宠物进入自由拖拽，释放后进入 `landing`，不会隐式进入弹弓。在 `slingshot` 中，释放到发射锚点附近会回到 `sling-ready`。远程宠物不能被拖拽。
 
 ### 飞行、碰撞与落地
 
@@ -79,11 +79,17 @@ fsm.tick(dt)
 
 | 状态值 | 中文含义 | 离开条件 |
 | --- | --- | --- |
+| `wall-cling-left` | 抓住左侧屏幕边缘 | 停留 1.4–3.2 秒后向右离开；拖拽或切换场景可立即打断 |
+| `wall-cling-right` | 抓住右侧屏幕边缘 | 停留 1.4–3.2 秒后向左离开；拖拽或切换场景可立即打断 |
 | `idle` | 原地待机 | 随机等待 2.2–7.7 秒后随机进入左右爬行 |
-| `walk-left` | 向左爬行 | 到达屏幕边缘后转向；计时结束后待机或转向 |
-| `walk-right` | 向右爬行 | 到达屏幕边缘后转向；计时结束后待机或转向 |
+| `walk-left` | 向左爬行 | 到达屏幕边缘后抓墙；计时结束后待机或转向 |
+| `walk-right` | 向右爬行 | 到达屏幕边缘后抓墙；计时结束后待机或转向 |
+| `sleep` | 睡眠 | 待机结束时有 18% 概率进入；6 秒后醒来 |
+| `dizzy` | 眩晕 | 碰撞速度超过 700 时进入；1.8 秒后恢复待机 |
 
 爬行速度为 36 DIP/s。进入 `idle`、`walk-*` 或 `landing` 会清零速度；进入 `idle`/`landing` 还会复位旋转。
+
+`sleep` 和 `dizzy` 是物理状态，也是 PetHop v3 的一级动画名称。宠物包缺少对应动画时，分别回退到 `idle` 和 `hit/idle`。
 
 ### 远程互动反应
 
@@ -102,6 +108,10 @@ stateDiagram-v2
     [*] --> idle
     idle --> walk_left: 随机漫游
     idle --> walk_right: 随机漫游
+    walk_left --> wall_cling_left: 到达左边缘
+    walk_right --> wall_cling_right: 到达右边缘
+    wall_cling_left --> walk_right: 自动离墙
+    wall_cling_right --> walk_left: 自动离墙
     walk_left --> idle: 休息
     walk_right --> idle: 休息
     walk_left --> walk_right: 到边缘或转向
@@ -157,4 +167,3 @@ stateDiagram-v2
 4. `poseForState()`、`drawRemotePets()` 和弹弓派生逻辑。
 5. `runFsmSelfTest()`。
 6. `scripts/mock-client.js`、网络兼容性和本文档。
-

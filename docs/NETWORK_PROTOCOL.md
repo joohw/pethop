@@ -32,14 +32,16 @@ sequenceDiagram
 
 ## 消息外层
 
-当前实现识别四种 `type`：
+当前实现识别六种 `type`：
 
 | 类型 | 方向 | 作用 |
 | --- | --- | --- |
 | `hello` | 连接方 → 监听方 | 协议协商、声明身份、传递首次素材 |
 | `pet.snapshot` | 双向 | 同步某只宠物的最新公开状态 |
+| `pet.pose` | 双向 | 同步场景控制的公开角色姿态，不要求接收端进入该场景 |
 | `pet.remove` | 监听方 → 客户端 | 通知某只入站宠物断开 |
 | `pet.interaction` | 双向 | 发送 `punch` 或 `heart` 离散互动 |
+| `game.event` | 双向 | 传递独立游戏会话的生命周期、输入和状态事件 |
 
 未知类型被忽略。不能解析的 JSON 也被静默忽略。
 
@@ -48,17 +50,29 @@ sequenceDiagram
 ```json
 {
   "type": "hello",
-  "protocolVersion": 2,
+  "protocolVersion": 3,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
   "asset": {
     "hash": "sha256-hex-or-other-stable-id",
-    "mimeType": "image/png",
-    "dataUrl": "data:image/png;base64,...",
+    "mimeType": "image/webp",
+    "dataUrl": "data:image/webp;base64,...",
     "profile": {
-      "version": 1,
-      "name": "愤怒小橙鸟"
+      "formatVersion": 3,
+      "id": "orange-owl",
+      "name": "橙色猫头鹰",
+      "sprite": {
+        "cellWidth": 192,
+        "cellHeight": 208,
+        "columns": 8,
+        "anchor": { "x": 0.5, "y": 0.9 }
+      },
+      "defaultAnimation": "idle",
+      "animations": {
+        "idle": { "row": 0, "frames": [0, 1, 2, 3], "fps": 4, "playback": "loop" },
+        "move-right": { "row": 1, "frames": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "playback": "loop" }
+      }
     }
   }
 }
@@ -66,8 +80,10 @@ sequenceDiagram
 
 强制检查：
 
-- `protocolVersion === 2`
+- `protocolVersion === 3`
 - `userId` 和 `petId` 是字符串
+
+协议 3 更换了宠物 atlas profile 和 `basePose` 白名单。协议 2 客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。
 
 `displayName` 被转换为字符串并截断至 40 个字符。素材无效时不会拒绝握手，而是把素材记为 `null`。
 
@@ -76,7 +92,7 @@ sequenceDiagram
 - `hash` 和 `dataUrl` 是字符串。
 - Data URL MIME 为 `image/png`、`image/jpeg` 或 `image/webp`。
 - `dataUrl.length < 1,200,000`。
-- 可选 `profile` 是对象；可选版本可转为有限数字，可选名称是字符串。
+- 可选 `profile` 必须是合法 PetHop v3 动画配置；`idle` 与 `move-right` 必需。
 
 `mimeType` 字段本身当前不参与接收校验，实际类型由 Data URL 前缀决定。
 
@@ -88,7 +104,7 @@ sequenceDiagram
 {
   "type": "pet.snapshot",
   "pet": {
-    "protocolVersion": 2,
+    "protocolVersion": 3,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "displayName": "Alice-Mac",
@@ -160,6 +176,8 @@ sequenceDiagram
 - `hello.asset` 用作素材缓存。首次广播某只宠物时包含素材，后续高频广播通常移除 `asset`。
 - `setAsset()` 会用当前序号主动广播带新素材的快照；相同序号通过“素材哈希变化”规则被监听方接受。
 
+PetHop v3 在 `asset.dataUrl` 中只传一次 atlas；`asset.profile` 携带 192×208 单格、8 列和固定一级动画定义。接收方按 `basePose → v3 回退 → idle` 解析并在本地按 `fps` 播放。Data URL 小于 1.2 MB，profile 小于 12 KB。素材哈希覆盖 atlas；更换图片会触发远端缓存更新。
+
 ### 坐标
 
 `coordinateVersion: 2` 的 `u/v` 相对于“显示器尺寸减去宠物可见碰撞轮廓”的可移动矩形，而不是绝对像素或整个屏幕中心范围：
@@ -204,6 +222,57 @@ vy = velocityV × travel.height
 
 这些正式状态再由后续 `pet.snapshot` 向其他节点同步。
 
+## `pet.pose`
+
+场景运行期间不共享场景画面和资源，只发布宠物的两层姿态：
+
+```json
+{
+  "type": "pet.pose",
+  "pose": {
+    "protocolVersion": 3,
+    "petId": "pet-8d92...",
+    "ownerId": "8d92...",
+    "seq": 1843,
+    "sentAt": 1785200000100,
+    "sceneId": "ski-adventure",
+    "sessionId": "session_xxx",
+    "scenePose": "ski-jump-rise",
+    "basePose": "move-up",
+    "transform": {
+      "rotation": -0.18,
+      "direction": 1,
+      "opacity": 1
+    },
+    "space": {
+      "coordinateVersion": 2,
+      "displayIndex": 0,
+      "displayRole": "primary",
+      "u": 0.23,
+      "v": 0.36,
+      "velocityU": 0,
+      "velocityV": -0.42
+    }
+  }
+}
+```
+
+`scenePose` 由场景定义；`basePose` 必须是：
+
+```text
+idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
+```
+
+接收端回退顺序：
+
+1. 同场景实现可以解释 `scenePose`。
+2. 不支持或未进入场景时使用 `basePose`。
+3. 宠物包没有对应动画时，按 v3 回退规则选择移动动画或 `idle`。
+
+当前桌面回退直接使用固定一级动画。跑酷和滑雪的上升、下降、落地与受击分别发布 `move-up`、`move-down`、方向移动动画与 `hit`；细节由 `transform` 与场景状态表达。雪山、雪坡、树、岩石和雪板不会通过此事件发送。
+
+入站监听方验证 `petId/ownerId` 与 `hello` 身份一致，并按 `seq` 拒绝旧姿态。场景公开姿态与普通快照使用同一渲染端远程宠物副本；进入游戏模式后仍然每约 100 ms 发布。
+
 ## `pet.remove`
 
 ```json
@@ -221,6 +290,55 @@ vy = velocityV × travel.height
 
 主动连接断开时，本机删除所有通过该 URL 学到的远程宠物。当前协议没有离线保留或断线恢复令牌。
 
+## `game.event`
+
+```json
+{
+  "type": "game.event",
+  "event": {
+    "eventId": "UUID",
+    "gameId": "runner",
+    "sessionId": "UUID",
+    "seq": 2,
+    "kind": "input",
+    "actorPetId": "pet-actor",
+    "actorOwnerId": "owner-actor",
+    "sentAt": 1785200000000,
+    "payload": {
+      "control": "jump",
+      "phase": "trigger"
+    }
+  }
+}
+```
+
+允许的 `kind`：
+
+- `session.start`
+- `session.join`
+- `session.end`
+- `input`
+- `state`
+
+校验要求：
+
+- `gameId` 匹配小写字母开头、最长 40 字符的稳定 ID。
+- `sessionId` 是 1–100 字符的字符串。
+- `seq` 是大于 0 的整数。
+- `actorPetId` 和 `actorOwnerId` 是字符串；入站连接必须与 `hello` 身份一致。
+- 可选 `payload` 必须是对象，序列化后不超过 16 KB。
+
+网络管理器通过 `eventId` 防止 P2P 环路重复，游戏运行时再按每个参与者的 `seq` 拒绝乱序或重复事件。当前 Runner 会广播确定性种子和本机输入，但远程开局不会强制本地加入；显式邀请、加入确认、参与者列表和权威结算留给未来房间层。
+
+当 `kind` 为 `input` 时，运行时要求 `payload` 符合通用场景输入：
+
+- `control`：最长 40 字符的小写稳定控制名。
+- `phase`：`trigger`、`start`、`stop` 或 `change`。
+- 可选 `value`：连续输入值。
+- 可选 `data`：不超过 4 KB 的场景专属对象。
+
+运行时使用网络层补充的 `actorPetId` 作为场景 `petId`，并把输入交给当前场景的 `handleInput(input, context)`。发送端已经在本地应用过输入，因此网络管理器不会把同一事件再次回送给本机渲染器。
+
 ## 内部 IPC 事件
 
 WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
@@ -228,10 +346,14 @@ WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
 | IPC | 方向 | 用途 |
 | --- | --- | --- |
 | `network:pet-snapshot` | renderer → main | 发布本机快照 |
+| `network:pet-pose` | renderer → main | 发布场景控制的本机公开姿态 |
 | `network:send-interaction` | renderer → main | 请求发送互动 |
 | `network:remote-pet` | main → renderer | 交付远程快照和本机显示器分配 |
+| `network:remote-pet-pose` | main → renderer | 交付远程场景姿态及基础姿态 |
 | `network:remote-pet-removed` | main → renderer | 删除远程副本 |
 | `network:pet-interaction` | main → renderer | 应用互动 |
+| `network:send-game-event` | renderer → main | 发送游戏事件信封 |
+| `network:game-event` | main → renderer | 交付远程游戏事件 |
 
 这些是进程内部实现，不属于跨设备兼容协议。
 

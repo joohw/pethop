@@ -39,7 +39,7 @@ const remoteDisplayAssignments = new Map();
 let isQuitting = false;
 const smokeTest = process.argv.includes('--smoke-test');
 if (smokeTest) {
-  app.setPath('userData', path.join(app.getPath('temp'), 'angry-owl-pet-smoke'));
+  app.setPath('userData', path.join(app.getPath('temp'), 'pethop-smoke'));
 }
 
 function virtualDesktopBounds() {
@@ -212,7 +212,7 @@ function imageAsset(filePath) {
   const mimeType = mimeTypes[extension];
   if (!mimeType) throw new Error('宠物素材仅支持 PNG、JPEG 或 WebP');
   const data = fs.readFileSync(filePath);
-  if (data.length > 850000) throw new Error('单张宠物素材不能超过 850 KB');
+  if (data.length > 900000) throw new Error('宠物 atlas 不能超过 900 KB');
   return {
     hash: crypto.createHash('sha256').update(data).digest('hex'),
     mimeType,
@@ -221,23 +221,112 @@ function imageAsset(filePath) {
 }
 
 function defaultPetProfile() {
-  return {
-    version: 1,
-    name: '愤怒小橙鸟',
-    pet: imageAsset(path.join(__dirname, '..', 'assets', 'pet.png'))
-  };
+  const manifestPath = path.join(
+    __dirname,
+    '..',
+    'assets',
+    'pets',
+    'default',
+    'default.pet.json'
+  );
+  return normalizePetProfile(
+    JSON.parse(fs.readFileSync(manifestPath, 'utf8')),
+    manifestPath
+  );
 }
 
 function normalizePetProfile(manifest, manifestPath) {
   if (!manifest || typeof manifest !== 'object') throw new Error('宠物包格式无效');
+  if (Number(manifest.formatVersion) !== 3) {
+    throw new Error('PetHop 只支持 formatVersion 3 宠物包');
+  }
   const baseDirectory = path.dirname(manifestPath);
-  const petImage = String(manifest.pet?.image || manifest.image || '').trim();
-  if (!petImage) throw new Error('宠物包缺少 pet.image');
+  const id = String(manifest.id || '');
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error('宠物 ID 必须使用小写 kebab-case');
+  const sprite = manifest.sprite;
+  if (!sprite || Number(sprite.cellWidth) !== 192 ||
+      Number(sprite.cellHeight) !== 208 || Number(sprite.columns) !== 8) {
+    throw new Error('宠物精灵图必须使用 192×208 单格和 8 列布局');
+  }
+  const animations = normalizePetAnimations(manifest.animations);
+  const image = String(sprite.image || '').trim();
+  if (!image) throw new Error('宠物包缺少 sprite.image');
+  const asset = imageAsset(path.resolve(baseDirectory, image));
   return {
-    version: 1,
+    formatVersion: 3,
+    id,
     name: String(manifest.name || path.basename(manifestPath, path.extname(manifestPath))).slice(0, 60),
-    pet: imageAsset(path.resolve(baseDirectory, petImage))
+    pet: {
+      ...asset,
+      sprite: {
+        cellWidth: 192,
+        cellHeight: 208,
+        columns: 8,
+        anchor: {
+          x: Math.max(0, Math.min(1, Number(sprite.anchor?.x) || 0.5)),
+          y: Math.max(0, Math.min(1, Number(sprite.anchor?.y) || 0.9))
+        }
+      },
+      animations,
+      defaultAnimation: 'idle'
+    }
   };
+}
+
+function normalizePetAnimations(value) {
+  const allowedRows = new Map([
+    ['idle', 0],
+    ['move-right', 1],
+    ['move-left', 2],
+    ['move-up', 3],
+    ['move-down', 4],
+    ['hit', 5],
+    ['dizzy', 6],
+    ['sleep', 7],
+    ['interact', 8]
+  ]);
+  const animations = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('宠物包缺少 animations');
+  }
+  for (const [name, definition] of Object.entries(value)) {
+    if (!allowedRows.has(name) || !definition || typeof definition !== 'object') {
+      throw new Error(`无效一级动画：${name}`);
+    }
+    if (definition.source !== undefined) {
+      const source = String(definition.source);
+      if (!allowedRows.has(source)) throw new Error(`动画 ${name} 引用了无效来源`);
+      animations[name] = { source, flipX: Boolean(definition.flipX) };
+      continue;
+    }
+    const frames = definition.frames;
+    if (Number(definition.row) !== allowedRows.get(name) ||
+        !Array.isArray(frames) || frames.length < 1 || frames.length > 8 ||
+        frames.some((frame) => !Number.isInteger(frame) || frame < 0 || frame > 7)) {
+      throw new Error(`动画 ${name} 的行或帧定义无效`);
+    }
+    const fps = Number(definition.fps);
+    if (!Number.isFinite(fps) || fps <= 0 || fps > 30) throw new Error(`动画 ${name} 的 fps 无效`);
+    const playback = String(definition.playback);
+    if (!['loop', 'once', 'once-hold'].includes(playback)) {
+      throw new Error(`动画 ${name} 的 playback 无效`);
+    }
+    animations[name] = {
+      row: allowedRows.get(name),
+      frames: frames.slice(),
+      fps,
+      playback
+    };
+  }
+  if (!animations.idle || !animations['move-right']) {
+    throw new Error('宠物包必须提供 idle 和 move-right');
+  }
+  for (const [name, definition] of Object.entries(animations)) {
+    if (definition.source && !animations[definition.source]) {
+      throw new Error(`动画 ${name} 的来源不存在：${definition.source}`);
+    }
+  }
+  return animations;
 }
 
 function petPreferencePath() {
@@ -255,23 +344,25 @@ function loadPetProfile() {
 }
 
 function loadPetProfileFromPath(filePath) {
-  if (path.extname(filePath).toLowerCase() === '.json') {
-    const manifest = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return normalizePetProfile(manifest, filePath);
+  if (path.extname(filePath).toLowerCase() !== '.json') {
+    throw new Error('请选择 PetHop formatVersion 3 的 .pet.json 文件');
   }
-  return {
-    version: 1,
-    name: path.basename(filePath, path.extname(filePath)).slice(0, 60),
-    pet: imageAsset(filePath)
-  };
+  const manifest = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  return normalizePetProfile(manifest, filePath);
 }
 
 function profileNetworkAsset(profile = petProfile) {
   return {
-    ...profile.pet,
+    hash: profile.pet.hash,
+    mimeType: profile.pet.mimeType,
+    dataUrl: profile.pet.dataUrl,
     profile: {
-      version: profile.version,
-      name: profile.name
+      formatVersion: profile.formatVersion,
+      id: profile.id,
+      name: profile.name,
+      sprite: profile.pet.sprite,
+      animations: profile.pet.animations,
+      defaultAnimation: profile.pet.defaultAnimation
     }
   };
 }
@@ -285,7 +376,7 @@ async function choosePetProfile() {
     title: '选择宠物包或宠物图片',
     properties: ['openFile'],
     filters: [
-      { name: '宠物包或图片', extensions: ['pet.json', 'json', 'png', 'jpg', 'jpeg', 'webp'] }
+      { name: 'PetHop 宠物包', extensions: ['pet.json', 'json'] }
     ]
   });
   if (result.canceled || !result.filePaths[0]) return;
@@ -343,6 +434,23 @@ function createNetworkManager() {
       });
     }
   });
+  networkManager.on('remote-pet-pose', (pose) => {
+    const availableDisplays = screen.getAllDisplays();
+    const assignedId = remoteDisplayAssignments.get(pose.petId);
+    const selectedDisplay = availableDisplays.find((display) =>
+      String(display.id) === String(selectedDisplayId)
+    );
+    const assignedDisplay = availableDisplays.find((display) => display.id === assignedId) ||
+      selectedDisplay ||
+      screen.getPrimaryDisplay();
+    remoteDisplayAssignments.set(pose.petId, assignedDisplay.id);
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.webContents.send('network:remote-pet-pose', {
+        ...pose,
+        targetDisplayId: assignedDisplay.id
+      });
+    }
+  });
   networkManager.on('remote-pet-removed', (petId) => {
     remoteDisplayAssignments.delete(petId);
     if (overlay && !overlay.isDestroyed()) overlay.webContents.send('network:remote-pet-removed', petId);
@@ -353,6 +461,11 @@ function createNetworkManager() {
         ...event,
         targetLocal: event.targetPetId === networkManager.identity.petId
       });
+    }
+  });
+  networkManager.on('game-event', (event) => {
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.webContents.send('network:game-event', event);
     }
   });
   networkManager.on('status', (status) => {
@@ -451,9 +564,10 @@ function createOverlay() {
         try {
           const initialState = await overlay.webContents.executeJavaScript(`({
             state: window.__petDebug.state,
+            sceneId: window.__petDebug.sceneId,
             launchObjectVisible: window.__petDebug.launchObjectVisible
           })`);
-          overlay.webContents.send('pet-command', 'reset');
+          overlay.webContents.send('pet-command', 'scene:slingshot:start');
           const state = await overlay.webContents.executeJavaScript(`(async () => {
             await new Promise((resolve) => setTimeout(resolve, 50));
             const canvas = document.getElementById('world');
@@ -506,7 +620,8 @@ function createOverlay() {
               state.debug.launchObjectVisible || !state.debug.stateActionLaunch ||
               !state.debug.petCollisionEngine ||
               !state.debug.collisionEngineSelfTestPassed ||
-              state.initialState.state !== 'idle' ||
+              state.initialState.sceneId !== 'default' ||
+              state.initialState.state === 'sling-ready' ||
               state.initialState.launchObjectVisible ||
               !state.launchVisibleBefore ||
               !state.stateActionTriggered ||
@@ -578,14 +693,17 @@ function createTray() {
     quality: 'best'
   });
   tray = new Tray(icon);
-  tray.setToolTip('愤怒小橙鸟桌宠');
+  tray.setToolTip('PetHop');
   refreshTrayMenu();
-  tray.on('double-click', () => overlay.webContents.send('pet-command', 'reset'));
+  tray.on('double-click', () =>
+    overlay.webContents.send('pet-command', 'scene:slingshot:start')
+  );
 }
 
 function refreshTrayMenu() {
   if (!tray || tray.isDestroyed()) return;
-  tray.setContextMenu(Menu.buildFromTemplate([
+  const displays = screen.getAllDisplays();
+  const template = [
     {
       label: '显示桌宠',
       click: () => {
@@ -593,15 +711,34 @@ function refreshTrayMenu() {
         sendDesktopBounds();
       }
     },
-    { label: '让宠物进入弹射状态', click: () => overlay.webContents.send('pet-command', 'reset') },
     { label: `当前宠物：${petProfile?.name || '默认宠物'}`, enabled: false },
     { label: '选择宠物包或图片…', click: choosePetProfile },
     { label: '恢复默认宠物', click: resetPetProfile },
-    { label: '切换显示器', submenu: displayMenuItems() },
+    ...(displays.length > 1
+      ? [{ label: '切换显示器', submenu: displayMenuItems() }]
+      : []),
+    {
+      label: '小游戏',
+      submenu: [
+        {
+          label: '开始弹弓',
+          click: () => overlay.webContents.send('pet-command', 'scene:slingshot:start')
+        },
+        {
+          label: '开始跳跃模式',
+          click: () => overlay.webContents.send('pet-command', 'game:runner:start')
+        },
+        {
+          label: '开始滑雪大冒险',
+          click: () => overlay.webContents.send('pet-command', 'game:ski-adventure:start')
+        }
+      ]
+    },
     { label: '桌宠网络…', click: createNetworkPanel },
     { type: 'separator' },
     { label: '退出', click: () => { isQuitting = true; app.quit(); } }
-  ]));
+  ];
+  tray.setContextMenu(Menu.buildFromTemplate(template));
 }
 
 ipcMain.on('pointer-mode', (_event, interactive) => {
@@ -611,9 +748,24 @@ ipcMain.on('pointer-mode', (_event, interactive) => {
 
 ipcMain.on('show-pet-menu', () => {
   const menu = Menu.buildFromTemplate([
-    { label: '进入弹射状态', click: () => overlay.webContents.send('pet-command', 'reset') },
+    {
+      label: '小游戏',
+      submenu: [
+        {
+          label: '开始弹弓',
+          click: () => overlay.webContents.send('pet-command', 'scene:slingshot:start')
+        },
+        {
+          label: '开始跳跃模式',
+          click: () => overlay.webContents.send('pet-command', 'game:runner:start')
+        },
+        {
+          label: '开始滑雪大冒险',
+          click: () => overlay.webContents.send('pet-command', 'game:ski-adventure:start')
+        }
+      ]
+    },
     { label: '选择宠物包或图片…', click: choosePetProfile },
-    { label: '切换显示器', submenu: displayMenuItems() },
     { type: 'separator' },
     { label: '退出桌宠', click: () => { isQuitting = true; app.quit(); } }
   ]);
@@ -637,8 +789,16 @@ ipcMain.on('network:pet-snapshot', (_event, snapshot) => {
   networkManager?.updateLocalPet(snapshot);
 });
 
+ipcMain.on('network:pet-pose', (_event, pose) => {
+  networkManager?.updateLocalPose(pose);
+});
+
 ipcMain.on('network:send-interaction', (_event, targetPetId, action) => {
   networkManager?.sendInteraction(targetPetId, action);
+});
+
+ipcMain.on('network:send-game-event', (_event, gameEvent) => {
+  networkManager?.sendGameEvent(gameEvent);
 });
 
 ipcMain.handle('network:get-status', () => networkStatus());

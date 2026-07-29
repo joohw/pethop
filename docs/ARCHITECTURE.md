@@ -11,12 +11,12 @@
 - 宠物所有者是权威端：只在自己的电脑上执行完整状态机、拖拽和弹射模拟。
 - 接收方缓存图片和最后状态，按 100 ms 快照插值渲染远程宠物。
 - 互动采用离散事件，目前仅允许 `punch` 和 `heart`。
-- 弹弓是由状态派生的临时视觉，不是拥有独立坐标的网络对象。`sling-ready`、`sling-moving` 和 `aim-*` 状态下，本机和远端都在宠物当前位置绘制弹弓；离开这些状态后立即隐藏。快照不包含独立弹弓坐标。
+- 弹弓是 `slingshot` 场景专属的临时视觉，不属于 `default`，也不是拥有独立坐标的网络对象。只有进入该场景时才根据 `scenePose` 和宠物位置绘制；离开场景后立即隐藏。
 - 宠物初始状态为 `idle`；加载或切换角色素材不会隐式进入弹射状态。
 - `punched-left`、`punched-right`、`heart` 是正式同步状态，不是接收方自行显示的临时提示。
 - 本机宠物将远程宠物副本作为圆形刚体，使用相对速度、弹性冲量、切向摩擦、穿透修正和接触去抖求解；远程宠物位置不会被本机直接改写。
 - 桌面应用窗口不参与物理，也不再启动窗口扫描进程；场景边界只来自选中的物理显示器。
-- 远程宠物首次出现时绑定到接收方鼠标所在显示器，后续坐标只在该屏幕内按 `u/v` 映射；本地宠物仍可跨屏。
+- 远程宠物首次出现时绑定到接收方选中的显示器，后续坐标只在该屏幕内按 `u/v` 映射；本地宠物也归属于用户选中的显示器。
 
 该实现用于可信局域网验证玩法。它不具备账号认证、访问控制、TLS、NAT 穿透、邀请撤销和服务端反作弊能力，因此不应直接把端口暴露到公网。
 
@@ -99,40 +99,48 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 5. 活动屏幕被移除时自动改选当前可用屏幕，并保持 `u/v`。
 6. 碰撞只在接收方本地重新计算；不要同步窗口标题、窗口坐标或桌面内容。
 7. Electron 提供的显示器和窗口坐标均为 DIP；Windows 缩放和 macOS Retina 像素密度不应再手动乘除 `scaleFactor`。
+8. 显示器切换、macOS 显示器原点偏移和联网映射必须共享同一套相对活动矩形。活动矩形使用完整显示器边界并扣除宠物包全部动画帧合并后的透明轮廓，允许覆盖 Dock；禁止使用图片矩形中心或单一帧中心代替实际透明轮廓中心。
 
 ## 状态同步协议
 
 ### 宠物包与握手
 
-协议版本 2 在 `hello.asset` 中传递角色素材，并通过可选的 `profile` 描述角色名称。弹弓视觉由宠物状态和位置派生，不属于角色素材：
+协议版本 3 在 `hello.asset` 中传递 PetHop v3 atlas，并通过 `profile` 描述固定一级动画。弹弓视觉由 `slingshot` 场景根据一级动画、状态和位置派生，不属于角色素材：
 
 ```json
 {
   "type": "hello",
-  "protocolVersion": 2,
+  "protocolVersion": 3,
   "userId": "user_xxx",
   "petId": "pet_xxx",
   "displayName": "示例用户",
   "asset": {
     "hash": "...",
-    "mimeType": "image/png",
-    "dataUrl": "data:image/png;base64,...",
+    "mimeType": "image/webp",
+    "dataUrl": "data:image/webp;base64,...",
     "profile": {
-      "version": 1,
-      "name": "示例宠物"
+      "formatVersion": 3,
+      "id": "example-pet",
+      "name": "示例宠物",
+      "sprite": { "cellWidth": 192, "cellHeight": 208, "columns": 8 },
+      "defaultAnimation": "idle",
+      "animations": {
+        "idle": { "row": 0, "frames": [0], "fps": 4, "playback": "loop" },
+        "move-right": { "row": 1, "frames": [0, 1], "fps": 10, "playback": "loop" }
+      }
     }
   }
 }
 ```
 
-角色素材只在握手、首次快照或宠物包变更时发送，高频快照不重复携带图片。接收端在弹射状态下根据远程宠物当前位置重建临时弹弓，不接收独立弹弓位置。
+角色素材只在握手、首次快照或宠物包变更时发送，高频快照不重复携带图片。只有同样解析 `slingshot` 场景的接收端才根据远程宠物位置重建弹弓，不接收独立弹弓位置。
 
 客户端拥有当前宠物的模拟权，每 50–100 ms 发送一次快照，接收端插值显示：
 
 ```json
 {
   "type": "pet.snapshot",
-  "protocolVersion": 2,
+  "protocolVersion": 3,
   "roomId": "room_xxx",
   "petId": "pet_xxx",
   "ownerId": "user_xxx",
@@ -165,8 +173,8 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 协议规则：
 
 - `seq` 防止乱序消息覆盖新状态。
-- `state` 是弹射流程的唯一协议信号；`sling-ready` 表示可以开始蓄力，`aim-*` 表示正在瞄准，进入飞行状态后完成发射。
-- 快照不传递独立弹弓坐标、图片或其他发射器配置；弹弓视觉由 `state + space` 确定。
+- `slingshot` 通过 `pet.pose.scenePose` 公开弹射流程；`sling-ready` 表示可以开始蓄力，`aim-*` 表示正在瞄准，进入飞行姿态后完成发射。
+- 协议不传递独立弹弓坐标、图片或其他发射器配置；弹弓视觉由场景代码根据 `scenePose + space` 确定。
 - `sentAt` 用于延迟估算，不直接相信客户端时间决定胜负。
 - 普通桌宠以客户端所有权为准；抢夺或传送时由服务端发放短期 `leaseToken`。
 - 接收端保留 100–150 ms 插值缓冲，短暂断网时使用最后速度外推，随后平滑停下。
@@ -174,6 +182,8 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 - 高频位置可使用二进制编码；房间控制、邀请和错误信息继续使用 JSON。
 
 ## 小游戏演进
+
+当前主线已经加入传输无关的 `GameModeRuntime`、固定步进 Runner 和 `game.event` 信封；其边界及尚未实现的多人部分见 [GAME_FRAMEWORK.md](GAME_FRAMEWORK.md)。
 
 ### 阶段 1：桌宠串门
 

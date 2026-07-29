@@ -28,6 +28,32 @@ function snapshot(sequence, x, state = 'idle') {
   };
 }
 
+function pose(sequence, x) {
+  return {
+    petId: 'local',
+    ownerId: 'local',
+    seq: sequence,
+    sceneId: 'ski-adventure',
+    sessionId: 'pose-smoke',
+    scenePose: 'ski-jump-rise',
+    basePose: 'move-up',
+    transform: {
+      rotation: -0.2,
+      direction: 1,
+      opacity: 1
+    },
+    space: {
+      coordinateVersion: 2,
+      displayIndex: 0,
+      displayRole: 'primary',
+      u: x,
+      v: 0.35,
+      velocityU: 0,
+      velocityV: -0.4
+    }
+  };
+}
+
 function waitFor(register, timeoutMs = 3000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('network smoke test timed out')), timeoutMs);
@@ -43,8 +69,21 @@ async function main() {
     hash: 'test-asset',
     dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
     profile: {
-      version: 1,
-      name: 'Test Pet'
+      formatVersion: 3,
+      id: 'test-pet',
+      name: 'Test Pet',
+      sprite: {
+        cellWidth: 192,
+        cellHeight: 208,
+        columns: 8,
+        anchor: { x: 0.5, y: 0.9 }
+      },
+      defaultAnimation: 'idle',
+      animations: {
+        idle: { row: 0, frames: [0], fps: 4, playback: 'loop' },
+        'move-right': { row: 1, frames: [0, 1], fps: 10, playback: 'loop' },
+        'move-up': { row: 3, frames: [0], fps: 10, playback: 'loop' }
+      }
     }
   };
   const alpha = new PetNetworkManager({ identity: identity('Alpha'), asset });
@@ -63,6 +102,8 @@ async function main() {
     const initialBeta = await betaSeenByAlpha;
     assert.equal(initialBeta.asset.hash, asset.hash);
     assert.equal(initialBeta.asset.profile.name, 'Test Pet');
+    assert.equal(initialBeta.asset.profile.defaultAnimation, 'idle');
+    assert.ok(initialBeta.asset.profile.animations['move-up']);
     assert.equal('launcher' in initialBeta.asset.profile, false);
 
     const alphaSeenByBeta = waitFor((done) => {
@@ -95,7 +136,7 @@ async function main() {
       hash: 'changed-asset',
       dataUrl: asset.dataUrl,
       profile: {
-        version: 1,
+        ...asset.profile,
         name: 'Changed Pet'
       }
     }), true);
@@ -108,6 +149,33 @@ async function main() {
     });
     alpha.sendInteraction(beta.identity.petId, 'heart');
     assert.equal((await interactionSeenByBeta).action, 'heart');
+
+    const gameEventSeenByBeta = waitFor((done) => {
+      beta.on('game-event', (event) => {
+        if (event.sessionId === 'runner-smoke') done(event);
+      });
+    });
+    assert.equal(alpha.sendGameEvent({
+      gameId: 'runner',
+      sessionId: 'runner-smoke',
+      seq: 1,
+      kind: 'session.start',
+      payload: { seed: 71642 }
+    }), true);
+    const gameEvent = await gameEventSeenByBeta;
+    assert.equal(gameEvent.gameId, 'runner');
+    assert.equal(gameEvent.payload.seed, 71642);
+
+    const poseSeenByBeta = waitFor((done) => {
+      beta.on('remote-pet-pose', (remotePose) => {
+        if (remotePose.sessionId === 'pose-smoke') done(remotePose);
+      });
+    });
+    assert.equal(alpha.updateLocalPose(pose(3, 0.44)), true);
+    const receivedPose = await poseSeenByBeta;
+    assert.equal(receivedPose.scenePose, 'ski-jump-rise');
+    assert.equal(receivedPose.basePose, 'move-up');
+    assert.equal(receivedPose.space.u, 0.44);
 
     assert.equal(alpha.status().remotePetCount, 1);
     assert.equal(beta.status().inboundCount, 1);

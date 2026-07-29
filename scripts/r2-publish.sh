@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish immutable AngryOwlPet installers and their mandatory SHA-256 sidecars to R2.
+# Publish immutable PetHop installers and their mandatory SHA-256 sidecars to R2.
 set -euo pipefail
 
 : "${R2_ACCOUNT_ID:?R2_ACCOUNT_ID is required}"
