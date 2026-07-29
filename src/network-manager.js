@@ -159,6 +159,7 @@ function validPose(pose) {
     typeof pose.scenePose === 'string' &&
     /^[a-z][a-z0-9-]{0,63}$/.test(pose.scenePose) &&
     BASE_POSES.has(pose.basePose) &&
+    (pose.state === undefined || pose.state === 'playing') &&
     (!pose.sceneSpace || (
       typeof pose.sceneSpace === 'object' &&
       Number(pose.sceneSpace.coordinateVersion) === 1 &&
@@ -325,8 +326,7 @@ class PetRelayServer {
       if (!validGameEvent(event) ||
           event.actorOwnerId !== socket.meta.userId ||
           event.actorPetId !== socket.meta.petId) return;
-      this.trackGameSession(event);
-      this.broadcast(message, socket);
+      this.acceptGameEvent(socket, event);
     }
   }
 
@@ -420,13 +420,45 @@ class PetRelayServer {
     return asset ? { ...value, assetHash: asset.hash, asset } : value;
   }
 
-  trackGameSession(event) {
+  acceptGameEvent(socket, event) {
+    return this.routeGameEvent(event, {
+      except: socket,
+      conflictSocket: socket
+    });
+  }
+
+  observeGameEvent(event) {
+    if (!validGameEvent(event)) return false;
+    return this.routeGameEvent(event);
+  }
+
+  routeGameEvent(event, { except = null, conflictSocket = null } = {}) {
+    const active = this.activeGameSessions.get(event.gameId);
+    if (active?.eventId === event.eventId) return false;
     if (event.kind === 'session.start') {
+      if (active && active.sessionId !== event.sessionId) {
+        const incomingWins = event.sessionId.localeCompare(active.sessionId) < 0;
+        if (!incomingWins) {
+          if (conflictSocket) {
+            this.send(conflictSocket, { type: 'game.event', event: active });
+          }
+          return false;
+        }
+      }
       this.activeGameSessions.set(event.gameId, event);
+    } else if (active && active.sessionId !== event.sessionId) {
+      if (event.kind === 'session.join' && conflictSocket) {
+        this.send(conflictSocket, { type: 'game.event', event: active });
+      }
+      return false;
     } else if (event.kind === 'session.end' &&
-        this.activeGameSessions.get(event.gameId)?.sessionId === event.sessionId) {
+        active?.actorPetId !== event.actorPetId) {
+      return false;
+    } else if (event.kind === 'session.end') {
       this.activeGameSessions.delete(event.gameId);
     }
+    this.broadcast({ type: 'game.event', event }, except);
+    return true;
   }
 
   hasUser(userId) {
@@ -870,6 +902,7 @@ class PetNetworkManager extends EventEmitter {
   deliverGameEvent(event) {
     if (this.seenGameEvents.has(event.eventId)) return;
     this.seenGameEvents.add(event.eventId);
+    this.relayServer.observeGameEvent(event);
     this.emit('game-event', event);
     this.trimSeenGameEvents();
   }

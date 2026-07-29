@@ -83,6 +83,82 @@ test('relay server keeps pet assets separate from high-frequency state', () => {
   assert.equal(messages[3].pet.asset.hash, 'asset-b');
 });
 
+test('relay converges competing starts to one canonical game session', () => {
+  const relay = new PetRelayServer();
+  const broadcasts = [];
+  const replies = [];
+  relay.broadcast = (message, except) => broadcasts.push({ message, except });
+  relay.send = (socket, message) => replies.push({ socket, message });
+  const socketA = { meta: { userId: 'owner-a', petId: 'pet-a' } };
+  const socketB = { meta: { userId: 'owner-b', petId: 'pet-b' } };
+  const start = (sessionId, actorPetId, actorOwnerId) => ({
+    eventId: `event-${sessionId}`,
+    gameId: 'runner',
+    sessionId,
+    actorPetId,
+    actorOwnerId,
+    seq: 1,
+    sentAt: 1,
+    kind: 'session.start',
+    payload: { seed: 42 }
+  });
+
+  assert.equal(relay.acceptGameEvent(
+    socketA,
+    start('session-z', 'pet-a', 'owner-a')
+  ), true);
+  assert.equal(relay.acceptGameEvent(
+    socketB,
+    start('session-a', 'pet-b', 'owner-b')
+  ), true);
+  assert.equal(relay.activeGameSessions.get('runner').sessionId, 'session-a');
+  assert.equal(broadcasts.length, 2);
+
+  assert.equal(relay.acceptGameEvent(
+    socketA,
+    start('session-y', 'pet-a', 'owner-a')
+  ), false);
+  assert.equal(replies.at(-1).socket, socketA);
+  assert.equal(replies.at(-1).message.event.sessionId, 'session-a');
+
+  assert.equal(relay.acceptGameEvent(socketA, {
+    eventId: 'guest-end',
+    gameId: 'runner',
+    sessionId: 'session-a',
+    actorPetId: 'pet-a',
+    actorOwnerId: 'owner-a',
+    seq: 2,
+    sentAt: 2,
+    kind: 'session.end',
+    payload: { reason: 'guest-left' }
+  }), false);
+  assert.equal(relay.activeGameSessions.get('runner').sessionId, 'session-a');
+});
+
+test('relay caches an observed remote session for later and downstream clients', () => {
+  const relay = new PetRelayServer();
+  const broadcasts = [];
+  relay.broadcast = (message, except) => broadcasts.push({ message, except });
+  const event = {
+    eventId: 'remote-start',
+    gameId: 'ski-adventure',
+    sessionId: 'shared-ski',
+    actorPetId: 'remote-pet',
+    actorOwnerId: 'remote-owner',
+    seq: 1,
+    sentAt: 1,
+    kind: 'session.start',
+    payload: { seed: 42 }
+  };
+
+  assert.equal(relay.observeGameEvent(event), true);
+  assert.equal(relay.activeGameSessions.get('ski-adventure'), event);
+  assert.equal(broadcasts.length, 1);
+  assert.equal(broadcasts[0].except, null);
+  assert.equal(relay.observeGameEvent(event), false);
+  assert.equal(broadcasts.length, 1);
+});
+
 function manager(userId = 'device-a') {
   return new PetNetworkManager({
     identity: {

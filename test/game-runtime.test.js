@@ -105,6 +105,19 @@ test('remote scene pose buffer rejects stale poses and clears ended sessions', (
   }), []);
 });
 
+test('remote scene pose buffer exposes the latest pose independently of scene matching', () => {
+  const poses = new RemoteScenePoseBuffer();
+  const pose = {
+    petId: 'remote-pet',
+    sceneId: 'runner',
+    sessionId: 'shared-run',
+    seq: 1
+  };
+  assert.equal(poses.update(pose), true);
+  assert.equal(poses.get('remote-pet'), pose);
+  assert.deepEqual(poses.all(), [pose]);
+});
+
 test('runtime joins a remote session with the advertised seed and session id', () => {
   const events = [];
   let createdOptions = null;
@@ -132,6 +145,58 @@ test('runtime joins a remote session with the advertised seed and session id', (
   assert.equal(runtime.active.sessionId, 'shared-runner');
   assert.equal(runtime.active.role, 'guest');
   assert.equal(createdOptions.seed, 71642);
+  assert.deepEqual(events.map((event) => event.kind), ['session.join']);
+});
+
+test('runtime converges an already-started game to the advertised session', () => {
+  const events = [];
+  const registry = new GameRegistry();
+  registry.register('runner', () => ({}));
+  const runtime = new GameModeRuntime({
+    registry,
+    publish: (event) => events.push(event),
+    makeSessionId: () => 'local-runner'
+  });
+  runtime.start('runner');
+
+  assert.equal(runtime.join({
+    gameId: 'runner',
+    sessionId: 'canonical-runner',
+    seq: 1,
+    kind: 'session.start',
+    actorPetId: 'remote-pet',
+    actorOwnerId: 'remote-owner',
+    payload: { seed: 42 }
+  }), true);
+  assert.equal(runtime.active.sessionId, 'canonical-runner');
+  assert.equal(runtime.active.role, 'guest');
+  assert.deepEqual(events.map((event) => event.kind), [
+    'session.start',
+    'session.end',
+    'session.join'
+  ]);
+  assert.equal(events[1].payload.reason, 'session-converged');
+});
+
+test('guest exit does not end the shared host session', () => {
+  const events = [];
+  const registry = new GameRegistry();
+  registry.register('runner', () => ({}));
+  const runtime = new GameModeRuntime({
+    registry,
+    publish: (event) => events.push(event)
+  });
+  runtime.join({
+    gameId: 'runner',
+    sessionId: 'shared-runner',
+    seq: 1,
+    kind: 'session.start',
+    actorPetId: 'host-pet',
+    actorOwnerId: 'host-owner',
+    payload: { seed: 42 }
+  });
+  runtime.stop('user-exit');
+
   assert.deepEqual(events.map((event) => event.kind), ['session.join']);
 });
 

@@ -271,6 +271,7 @@ vy = velocityV × travel.height
     "sentAt": 1785200000100,
     "sceneId": "ski-adventure",
     "sessionId": "session_xxx",
+    "state": "playing",
     "scenePose": "ski-jump-rise",
     "basePose": "move-up",
     "transform": {
@@ -292,7 +293,7 @@ vy = velocityV × travel.height
       "u": 0.23,
       "v": 0.36,
       "velocityU": 0,
-      "velocityV": -0.42
+      "velocityV": 0
     }
   }
 }
@@ -310,9 +311,9 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 2. 不支持或未进入场景时使用 `basePose`。
 3. 宠物包没有对应动画时，按 v3 回退规则选择移动动画或 `idle`。
 
-当前桌面回退直接使用固定一级动画。跑酷和滑雪的上升、下降、落地与受击分别发布 `move-up`、`move-down`、方向移动动画与 `hit`；细节由 `transform` 与场景状态表达。雪山、雪坡、树、岩石和雪板不会通过此事件发送。
+`state: "playing"` 表示宠物正在独立场景中游玩，它与场景内部的 `scenePose` 分离。未进入相同会话的客户端使用 `playing` 状态和 `idle` 一级动画显示固定在桌面原位置的宠物；进入相同会话后才使用跑酷或滑雪的 `basePose`、`transform` 与 `sceneSpace`。雪山、雪坡、树、岩石和雪板不会通过此事件发送。
 
-`sceneSpace` 是可选的场景 viewport 归一化坐标，不扣除宠物透明轮廓，也不携带绝对桌面像素。接收端会缓存远端场景姿态，但只有本机当前处于相同 `sceneId + sessionId` 时才把它应用到画面，因此同一滑雪或 Runner 会话中的角色位置不会受双方宠物 collider、显示器尺寸或桌面 travel rect 影响，远端进入游戏也不会自动改变本机桌面表现。本机之后主动加入相同会话时会立即应用最新缓存姿态；旧版协议 3 客户端会忽略该可选字段。
+`space` 与 `sceneSpace` 是彼此独立的坐标。进入 Runner 或滑雪时，发送端冻结进入前的桌面 `space` 并把速度清零，后续 50 ms 姿态帧不再用场景角色位置改写它；`sceneSpace` 则继续随场景角色移动。`sceneSpace` 相对于场景 viewport 归一化，不扣除宠物透明轮廓，也不携带绝对桌面像素。接收端只有在当前处于相同 `sceneId + sessionId` 时才使用 `sceneSpace`，否则使用冻结的 `space` 显示“游玩中”。本机之后主动加入相同会话时会立即应用最新缓存姿态；旧版协议 3 客户端会忽略新增的可选 `state` 字段。
 
 入站监听方验证 `petId/ownerId` 与 `hello` 身份一致，并按 `seq` 拒绝旧姿态；每个姿态仍携带当前 `assetHash`，用于校验动画应该绑定的皮肤。场景公开姿态与普通快照使用同一渲染端远程宠物副本；进入游戏模式后仍然每约 50 ms 发布。
 
@@ -371,7 +372,7 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 - `actorPetId` 和 `actorOwnerId` 是字符串；入站连接必须与 `hello` 身份一致。
 - 可选 `payload` 必须是对象，序列化后不超过 16 KB。
 
-网络管理器按 `gameId` 缓存各活动会话的 `session.start`，并在新连接完成 `hello` 后逐一重放；匹配的 `session.end` 会清除对应游戏缓存。它同时通过 `eventId` 防止 P2P 环路重复，游戏运行时再按每个参与者的 `seq` 拒绝乱序或重复事件。Runner 和滑雪大冒险收到远程 `session.start` 后只记录可加入会话，不自动切换场景；本机用户之后主动进入同一种游戏时，才使用相同的 `gameId + sessionId + seed` 加入并回复 `session.join`。弹弓始终独立。参与者列表、邀请确认、逻辑 tick 和权威结算留给未来房间层。
+网络管理器按 `gameId` 缓存各活动会话的 `session.start`，并在新连接完成 `hello` 后逐一重放；从已连接节点收到并验证的规范会话也会写入本地中继缓存，供迟加入和下游节点继续发现。匹配的主机会话 `session.end` 会清除对应游戏缓存。相同 `gameId` 的并发 `session.start` 以 `sessionId` 字典序较小者为规范会话，中继会把已有规范会话回复给冲突发送方，已主动进入同一种游戏的运行时随后迁移到该会话；仍在桌面场景的客户端只缓存它，不会被远程事件自动拉入游戏。访客退出本机场景不会结束主机维护的共享会话。网络层同时通过 `eventId` 防止 P2P 环路重复，游戏运行时再按每个参与者的 `seq` 拒绝乱序或重复事件。弹弓始终独立。参与者列表、邀请确认、逻辑 tick 和权威结算留给未来房间层。
 
 当 `kind` 为 `input` 时，运行时要求 `payload` 符合通用场景输入：
 

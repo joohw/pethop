@@ -128,6 +128,14 @@
       return this.poses.delete(petId);
     }
 
+    get(petId) {
+      return this.poses.get(petId) || null;
+    }
+
+    all() {
+      return [...this.poses.values()];
+    }
+
     clearSession(gameId, sessionId) {
       for (const [petId, pose] of this.poses) {
         if (pose.sceneId === gameId && pose.sessionId === sessionId) {
@@ -207,7 +215,9 @@
     stop(reason = 'user-exit') {
       if (!this.active) return;
       const current = this.active;
-      if (reason !== 'replaced' && reason !== 'remote-ended') {
+      if (current.role === 'host' &&
+          reason !== 'replaced' &&
+          reason !== 'remote-ended') {
         this.emit('session.end', { reason });
       }
       current.game.stop?.(reason);
@@ -263,6 +273,14 @@
       if (this.active?.gameId === event.gameId &&
           this.active?.sessionId === event.sessionId) {
         return this.receive(event);
+      }
+      if (this.active?.gameId === event.gameId &&
+          this.active?.sessionId !== event.sessionId &&
+          this.active?.role === 'host') {
+        this.emit('session.end', {
+          reason: 'session-converged',
+          replacementSessionId: event.sessionId
+        });
       }
       const seed = Number(event.payload?.seed);
       this.start(event.gameId, {

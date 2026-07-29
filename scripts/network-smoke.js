@@ -35,6 +35,7 @@ function pose(sequence, x) {
     seq: sequence,
     sceneId: 'ski-adventure',
     sessionId: 'pose-smoke',
+    state: 'playing',
     scenePose: 'ski-jump-rise',
     basePose: 'move-up',
     transform: {
@@ -53,7 +54,7 @@ function pose(sequence, x) {
       coordinateVersion: 2,
       displayIndex: 0,
       displayRole: 'primary',
-      u: x,
+      u: 0.2,
       v: 0.35,
       velocityU: 0,
       velocityV: -0.4
@@ -194,7 +195,8 @@ async function main() {
     const receivedPose = await poseSeenByBeta;
     assert.equal(receivedPose.scenePose, 'ski-jump-rise');
     assert.equal(receivedPose.basePose, 'move-up');
-    assert.equal(receivedPose.space.u, 0.44);
+    assert.equal(receivedPose.state, 'playing');
+    assert.equal(receivedPose.space.u, 0.2);
     assert.equal(receivedPose.sceneSpace.u, 0.44);
     assert.equal(receivedPose.sceneSpace.v, 0.35);
     assert.equal(receivedPose.asset, undefined);

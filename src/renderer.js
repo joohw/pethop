@@ -142,7 +142,8 @@
     PUNCHED_RIGHT: 'punched-right',
     HEART: 'heart',
     DIZZY: 'dizzy',
-    SLEEP: 'sleep'
+    SLEEP: 'sleep',
+    PLAYING: 'playing'
   });
 
   const stateLabels = Object.freeze({
@@ -171,7 +172,8 @@
     [State.PUNCHED_RIGHT]: '被锤向右',
     [State.HEART]: '爱心反应',
     [State.DIZZY]: '眩晕',
-    [State.SLEEP]: '睡眠'
+    [State.SLEEP]: '睡眠',
+    [State.PLAYING]: '游玩中'
   });
 
   const airborneStates = new Set([
@@ -232,6 +234,7 @@
   let lastNetworkPublish = 0;
   const NETWORK_PUBLISH_INTERVAL_MS = 50;
   let slingshotLaunched = false;
+  let gameWorldSpace = null;
 
   const NETWORK_SYNCED_GAME_IDS = new Set(['runner', 'ski-adventure']);
   const advertisedGameSessions = new Map();
@@ -390,7 +393,17 @@
   );
   const gameRuntime = new window.PetGameRuntime.GameModeRuntime({
     registry: gameRegistry,
-    publish: (event) => window.desktopPet.sendGameEvent(event),
+    publish: (event) => {
+      if (NETWORK_SYNCED_GAME_IDS.has(event.gameId)) {
+        if (event.kind === 'session.start') {
+          advertisedGameSessions.set(event.gameId, event);
+        } else if (event.kind === 'session.end' &&
+            advertisedGameSessions.get(event.gameId)?.sessionId === event.sessionId) {
+          advertisedGameSessions.delete(event.gameId);
+        }
+      }
+      window.desktopPet.sendGameEvent(event);
+    },
     onExit: () => restoreDefaultScene('scene-exit')
   });
   gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
@@ -406,6 +419,7 @@
   function restoreDefaultScene(reason = 'scene-exit') {
     pointerMode = null;
     slingshotLaunched = false;
+    gameWorldSpace = null;
     fsm.transition(State.IDLE, reason);
     gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
     syncRemoteScenePresentations();
@@ -414,6 +428,16 @@
 
   function startGameMode(gameId, options = {}) {
     pointerMode = null;
+    if (NETWORK_SYNCED_GAME_IDS.has(gameId)) {
+      if (!gameWorldSpace) {
+        gameWorldSpace = {
+          ...pointToNetworkSpace(pet.x, pet.y, 0, 0),
+          velocityU: 0,
+          velocityV: 0
+        };
+      }
+      fsm.transition(State.PLAYING, `game-enter:${gameId}`);
+    }
     const advertisedSession = NETWORK_SYNCED_GAME_IDS.has(gameId)
       ? advertisedGameSessions.get(gameId)
       : null;
@@ -469,6 +493,8 @@
     results.push(fsm.state === State.WALL_CLING_LEFT);
     fsm.transition(State.WALL_CLING_RIGHT, 'self-test');
     results.push(fsm.state === State.WALL_CLING_RIGHT);
+    fsm.transition(State.PLAYING, 'self-test');
+    results.push(fsm.state === State.PLAYING);
     results.push(Object.values(State).every((state) => Boolean(stateLabels[state])));
     pet.vx = 0;
     pet.vy = 0;
@@ -1003,6 +1029,9 @@
       sentAt: Date.now(),
       sceneId: pose.sceneId,
       sessionId: pose.sessionId,
+      ...(NETWORK_SYNCED_GAME_IDS.has(pose.sceneId)
+        ? { state: State.PLAYING }
+        : {}),
       scenePose: pose.scenePose,
       basePose: pose.basePose,
       transform: {
@@ -1016,29 +1045,13 @@
         Number(transform.vx) || 0,
         Number(transform.vy) || 0
       ),
-      space: pointToNetworkSpace(
-        Number(transform.x) || 0,
-        Number(transform.y) || 0,
-        Number(transform.vx) || 0,
-        Number(transform.vy) || 0
+      space: gameWorldSpace || pointToNetworkSpace(
+        pet.x,
+        pet.y,
+        pet.vx,
+        pet.vy
       )
     });
-  }
-
-  function stateForBasePose(basePose, direction) {
-    const left = Number(direction) < 0;
-    const states = {
-      idle: State.IDLE,
-      'move-right': State.WALK_RIGHT,
-      'move-left': State.WALK_LEFT,
-      'move-up': left ? State.FLY_RISE_LEFT : State.FLY_RISE_RIGHT,
-      'move-down': left ? State.FLY_FALL_LEFT : State.FLY_FALL_RIGHT,
-      hit: State.IMPACT,
-      dizzy: State.DIZZY,
-      sleep: State.SLEEP,
-      interact: State.HEART,
-    };
-    return states[basePose] || State.IDLE;
   }
 
   function applyRemoteScenePose(pose) {
@@ -1048,7 +1061,7 @@
     receiveRemotePet({
       ...pose,
       publicPose: true,
-      state: stateForBasePose(pose.basePose, direction),
+      state: State.PLAYING,
       stateAgeMs: 0,
       direction,
       rotation: Number(pose.transform?.rotation) || 0
@@ -1068,10 +1081,48 @@
     remote.publicRotation = Number(pose.transform?.rotation) || 0;
   }
 
+  function applyRemotePlayingPresence(pose) {
+    if (!pose || typeof pose.petId !== 'string' || !pose.space) return;
+    const direction = Number(pose.transform?.direction) < 0 ? -1 : 1;
+    const existing = remotePets.get(pose.petId);
+    receiveRemotePet({
+      ...pose,
+      publicPose: true,
+      state: State.PLAYING,
+      stateAgeMs: 0,
+      direction,
+      scenePose: 'playing',
+      basePose: 'idle',
+      transform: {
+        direction,
+        rotation: 0,
+        opacity: 1
+      }
+    }, {
+      force: Boolean(existing &&
+        (existing.sceneId !== pose.sceneId ||
+         existing.sessionId !== pose.sessionId ||
+         existing.state !== State.PLAYING))
+    });
+    const remote = remotePets.get(pose.petId);
+    if (!remote || Number(remote.seq) !== Number(pose.seq)) return;
+    remote.sceneId = pose.sceneId;
+    remote.sessionId = pose.sessionId;
+    remote.sceneSpace = pose.sceneSpace || null;
+    remote.scenePose = pose.scenePose;
+    remote.basePose = 'idle';
+    remote.state = State.PLAYING;
+    remote.opacity = 1;
+    remote.publicRotation = null;
+  }
+
   function receiveRemotePose(pose) {
     if (!remoteScenePoses.update(pose)) return;
-    if (!window.PetGameRuntime.isSameSceneSession(gameRuntime.active, pose)) return;
-    applyRemoteScenePose(pose);
+    if (window.PetGameRuntime.isSameSceneSession(gameRuntime.active, pose)) {
+      applyRemoteScenePose(pose);
+    } else if (NETWORK_SYNCED_GAME_IDS.has(pose.sceneId)) {
+      applyRemotePlayingPresence(pose);
+    }
   }
 
   function restoreRemoteDesktopPresentation(petId) {
@@ -1089,13 +1140,17 @@
 
   function syncRemoteScenePresentations() {
     for (const remote of [...remotePets.values()]) {
-      if (remote.sceneId &&
-          !window.PetGameRuntime.isSameSceneSession(gameRuntime.active, remote)) {
+      const pose = remoteScenePoses.get(remote.petId);
+      if (!pose && remote.sceneId) {
         restoreRemoteDesktopPresentation(remote.petId);
       }
     }
-    for (const pose of remoteScenePoses.matching(gameRuntime.active)) {
-      applyRemoteScenePose(pose);
+    for (const pose of remoteScenePoses.all()) {
+      if (window.PetGameRuntime.isSameSceneSession(gameRuntime.active, pose)) {
+        applyRemoteScenePose(pose);
+      } else if (NETWORK_SYNCED_GAME_IDS.has(pose.sceneId)) {
+        applyRemotePlayingPresence(pose);
+      }
     }
   }
 
@@ -2001,6 +2056,24 @@
         ctx.fillText('♥', remote.x + 30, remote.y - 62);
         ctx.restore();
       }
+      if (remote.state === State.PLAYING &&
+          !window.PetGameRuntime.isSameSceneSession(gameRuntime.active, remote)) {
+        ctx.save();
+        ctx.font = '600 12px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const label = stateLabels[State.PLAYING];
+        const width = Math.ceil(ctx.measureText(label).width) + 16;
+        const x = remote.x - width / 2;
+        const y = remote.y - PET_SIZE / 2 - 26;
+        ctx.fillStyle = 'rgba(25, 35, 54, 0.82)';
+        ctx.beginPath();
+        ctx.roundRect(x, y, width, 22, 11);
+        ctx.fill();
+        ctx.fillStyle = '#f4f8ff';
+        ctx.fillText(label, remote.x, y + 11);
+        ctx.restore();
+      }
     }
   }
 
@@ -2104,7 +2177,19 @@
   window.desktopPet.onGameEvent((event) => {
     if (event.kind === 'session.start' &&
         NETWORK_SYNCED_GAME_IDS.has(event.gameId)) {
-      advertisedGameSessions.set(event.gameId, event);
+      const advertised = advertisedGameSessions.get(event.gameId);
+      const preferred = !advertised ||
+          event.sessionId.localeCompare(advertised.sessionId) < 0
+        ? event
+        : advertised;
+      advertisedGameSessions.set(event.gameId, preferred);
+      if (gameRuntime.active?.gameId === event.gameId &&
+          gameRuntime.active.sessionId !== preferred.sessionId &&
+          gameRuntime.active.gameId !== 'default') {
+        gameRuntime.join(preferred);
+        syncRemoteScenePresentations();
+        setInteractive(true);
+      }
       return;
     }
     if (event.kind === 'session.end' &&
@@ -2114,6 +2199,7 @@
         advertisedGameSessions.delete(event.gameId);
       }
       remoteScenePoses.clearSession(event.gameId, event.sessionId);
+      syncRemoteScenePresentations();
     }
     gameRuntime.receive(event);
     if (!gameRuntime.active) {
