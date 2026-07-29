@@ -74,4 +74,11 @@ jobs:
             docker run -d --name pethop-landing --restart unless-stopped \
               -p "${LANDING_HOST_PORT}:3000" "$IMAGE"
             docker image prune -af >/dev/null 2>&1 || true
-            curl -fsS "http://127.0.0.1:${LANDING_HOST_PORT}/" >/dev/null
+            for attempt in $(seq 1 15); do
+              if curl -fsS "http://127.0.0.1:${LANDING_HOST_PORT}/" >/dev/null; then
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "landing health check did not become ready" >&2
+            exit 1
