@@ -47,8 +47,8 @@
       ctx.restore();
     }
 
-    drawLocalDisplayName(displayName, x, y) {
-      this.drawBadge(displayName, x, y - this.petSize / 2 - 15, {
+    drawLocalDisplayName(displayName, x, y, renderHeight = this.petSize) {
+      this.drawBadge(displayName, x, y - renderHeight / 2 - 15, {
         background: 'rgba(84, 48, 18, 0.88)',
         foreground: '#fff1d5'
       });
@@ -114,6 +114,10 @@
         const renderedRotation = remote.publicRotation === null
           ? rotation
           : remote.publicRotation;
+        const scenePresentation = remote.presentationMode === 'scene';
+        const renderWidth = scenePresentation ? remote.renderWidth : this.petSize;
+        const renderHeight = scenePresentation ? remote.renderHeight : this.petSize;
+        if (!renderWidth || !renderHeight) continue;
 
         ctx.save();
         ctx.translate(remote.x, remote.y + bob);
@@ -126,14 +130,14 @@
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(
           image,
-          -this.petSize / 2,
-          -this.petSize / 2,
-          this.petSize,
-          this.petSize
+          -renderWidth / 2,
+          -renderHeight / 2,
+          renderWidth,
+          renderHeight
         );
         ctx.restore();
 
-        const nameY = remote.y + bob - this.petSize / 2 - 15;
+        const nameY = remote.y + bob - renderHeight / 2 - 15;
         this.drawBadge(remote.displayName || '远程宠物', remote.x, nameY);
 
         if (loved && Math.floor(t * 4) % 2 === 0) {

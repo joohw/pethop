@@ -505,8 +505,12 @@
           y: this.player.y + this.player.height / 2,
           vx: 0,
           vy: this.player.vy,
-          rotation: this.player.rotation,
+          rotation: this.playerState === PlayerState.HIT
+            ? this.player.rotation + 0.8
+            : this.player.rotation,
           direction: 1,
+          width: this.player.width,
+          height: this.player.height,
           opacity: this.invincibleTimer > 0 &&
             Math.floor(this.invincibleTimer * 10) % 2 === 0
             ? 0.38

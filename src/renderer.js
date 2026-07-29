@@ -164,6 +164,15 @@
     poseBuffer: new window.PetGameRuntime.RemoteScenePoseBuffer(),
     defaultImage: sprite,
     defaultCollider: petCollider,
+    petSize: PET_SIZE,
+    sceneRenderSize: (sceneId) => {
+      const pose = gameRuntime.publicPose();
+      if (pose?.sceneId !== sceneId) return null;
+      return {
+        width: Number(pose.transform?.width),
+        height: Number(pose.transform?.height)
+      };
+    },
     statePlaying: State.PLAYING,
     basePoseForState,
     targetForRemote,
@@ -1468,6 +1477,8 @@
         vy: pet.vy,
         rotation: poseForState(performance.now()).rotation,
         direction: pet.direction,
+        width: PET_SIZE,
+        height: PET_SIZE,
         opacity: 1
       }
     };
@@ -1695,8 +1706,8 @@
     return basePoseForState(state);
   }
 
-  function drawLocalDisplayName(x, y) {
-    petCanvasRenderer.drawLocalDisplayName(localDisplayName, x, y);
+  function drawLocalDisplayName(x, y, renderHeight = PET_SIZE) {
+    petCanvasRenderer.drawLocalDisplayName(localDisplayName, x, y, renderHeight);
   }
 
   function drawPet(now) {
@@ -1768,7 +1779,8 @@
       if (localPose?.transform) {
         drawLocalDisplayName(
           Number(localPose.transform.x) || pet.x,
-          Number(localPose.transform.y) || pet.y
+          Number(localPose.transform.y) || pet.y,
+          Number(localPose.transform.height) || PET_SIZE
         );
       }
       publishGamePose(now);

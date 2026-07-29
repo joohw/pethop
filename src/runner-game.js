@@ -326,8 +326,14 @@
           vy: this.player.vy,
           rotation: this.playerState === PlayerState.HIT
             ? 0.55 + (HIT_RECOVERY_SECONDS - this.hitTimer) * 4.2
-            : 0,
+            : this.playerState === PlayerState.JUMP_RISE
+              ? -0.12
+              : this.playerState === PlayerState.JUMP_FALL
+                ? 0.1
+                : 0,
           direction: 1,
+          width: this.player.width,
+          height: this.player.height,
           opacity: this.invincibleTimer > 0 &&
             Math.floor(this.invincibleTimer * 10) % 2 === 0
             ? 0.38

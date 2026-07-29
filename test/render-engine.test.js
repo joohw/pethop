@@ -6,6 +6,7 @@ const {
   frameFromAnimation
 } = require('../src/pet-animation');
 const { RemotePetPresentationSystem } = require('../src/remote-pet-system');
+const { PetCanvasRenderer } = require('../src/pet-canvas-renderer');
 
 test('render engine runs global systems before the active scene and selects one branch', () => {
   const calls = [];
@@ -108,6 +109,9 @@ test('remote presentation switches the same cached pose from desktop to scene sp
     getActiveScene: () => active,
     isSameSceneSession: sameSession,
     isNetworkSyncedScene: (sceneId) => sceneId === 'runner',
+    sceneRenderSize: (sceneId) => sceneId === 'runner'
+      ? { width: 62, height: 68 }
+      : null,
     now: () => 1000
   });
   const pose = {
@@ -130,6 +134,8 @@ test('remote presentation switches the same cached pose from desktop to scene sp
   system.sync();
   assert.equal(system.pets.get('pet-b').presentationMode, 'scene');
   assert.equal(system.pets.get('pet-b').x, 80);
+  assert.equal(system.pets.get('pet-b').renderWidth, 62);
+  assert.equal(system.pets.get('pet-b').renderHeight, 68);
 
   assert.equal(system.receivePose({
     ...pose,
@@ -139,4 +145,61 @@ test('remote presentation switches the same cached pose from desktop to scene sp
   system.update(1 / 13);
   assert.equal(system.pets.get('pet-b').x, 90);
   assert.equal(system.pets.get('pet-b').y, 60);
+});
+
+test('remote scene pets use the active scene render dimensions', () => {
+  const drawCalls = [];
+  const noop = () => {};
+  const context = {
+    save: noop,
+    restore: noop,
+    translate: noop,
+    rotate: noop,
+    scale: noop,
+    beginPath: noop,
+    roundRect: noop,
+    fill: noop,
+    fillText: noop,
+    measureText: () => ({ width: 20 }),
+    drawImage: (...args) => drawCalls.push(args)
+  };
+  const renderer = new PetCanvasRenderer({
+    context,
+    petSize: 88,
+    states: {
+      WALK_LEFT: 'walk-left',
+      WALK_RIGHT: 'walk-right',
+      PUNCHED_LEFT: 'punched-left',
+      PUNCHED_RIGHT: 'punched-right',
+      HEART: 'heart',
+      PLAYING: 'playing'
+    },
+    stateLabels: { playing: '游玩中' },
+    airborneStates: new Set(),
+    frameFromAnimation: () => ({ width: 192, height: 208 }),
+    basePoseForState: () => 'idle',
+    getActiveScene: () => ({ gameId: 'runner', sessionId: 'shared' }),
+    isSameSceneSession: () => true
+  });
+  renderer.drawRemotePets(new Map([['pet-b', {
+    petId: 'pet-b',
+    displayName: 'Beta',
+    x: 100,
+    y: 120,
+    state: 'playing',
+    direction: 1,
+    hit: 0,
+    opacity: 1,
+    publicRotation: 0,
+    basePose: 'move-right',
+    presentationMode: 'scene',
+    animations: new Map(),
+    animationElapsedOffset: 0,
+    animationStartedAt: performance.now(),
+    renderWidth: 62,
+    renderHeight: 68
+  }]]), performance.now());
+
+  assert.equal(drawCalls.length, 1);
+  assert.deepEqual(drawCalls[0].slice(1), [-31, -34, 62, 68]);
 });

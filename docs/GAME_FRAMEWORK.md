@@ -164,6 +164,8 @@ handleInput(input, {
     vy,
     rotation,
     direction,
+    width,
+    height,
     opacity
   }
 }
@@ -171,7 +173,9 @@ handleInput(input, {
 
 - `scenePose` 保留具体玩法语义，只要求对应场景理解。
 - `basePose` 是所有客户端都能解释的通用回退。
-- `transform` 是角色位置、速度和绘制变换，不携带场景资源。
+- `transform` 是角色位置、速度和绘制变换，不携带场景资源。场景内部的 `width/height`
+  使用 DIP 描述本机角色绘制尺寸；同一客户端渲染远程角色时复用当前场景的这组尺寸，
+  不把它们写入 `pet.pose`。
 - `GameModeRuntime.publicPose()` 自动补充 `sceneId` 和 `sessionId`。
 - 渲染器同时发布两套归一化位置：`space` 在进入游戏时冻结，用于未进入相同场景时的桌面“游玩中”状态；`sceneSpace` 直接相对于场景 viewport，并随相同 `sceneId + sessionId` 中的角色移动。
 

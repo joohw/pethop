@@ -419,6 +419,8 @@ test('runner is deterministic for a shared seed and fixed input', () => {
   assert.equal(alpha.publicPose().scenePose, alpha.playerState);
   assert.ok(['move-up', 'move-down', 'move-right', 'hit']
     .includes(alpha.publicPose().basePose));
+  assert.equal(alpha.publicPose().transform.width, 62);
+  assert.equal(alpha.publicPose().transform.height, 68);
 });
 
 test('runner restores shared progress for a late joining client', () => {
@@ -538,6 +540,8 @@ test('ski adventure is deterministic for a shared seed and input', () => {
   assert.equal(alpha.publicPose().scenePose, alpha.playerState);
   assert.ok(['move-up', 'move-down', 'move-right', 'hit']
     .includes(alpha.publicPose().basePose));
+  assert.equal(alpha.publicPose().transform.width, 66);
+  assert.equal(alpha.publicPose().transform.height, 68);
 });
 
 test('ski adventure restores distance, terrain sequence and obstacles for late join', () => {

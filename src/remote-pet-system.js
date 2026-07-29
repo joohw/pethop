@@ -5,11 +5,20 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createRemotePetSystemApi() {
   'use strict';
 
+  function normalizedRenderDimension(value) {
+    const dimension = Number(value);
+    return Number.isFinite(dimension) && dimension >= 1 && dimension <= 256
+      ? dimension
+      : null;
+  }
+
   class RemotePetPresentationSystem {
     constructor({
       poseBuffer,
       defaultImage,
       defaultCollider,
+      petSize = 88,
+      sceneRenderSize = () => null,
       statePlaying,
       basePoseForState,
       targetForRemote,
@@ -23,6 +32,8 @@
       this.poseBuffer = poseBuffer;
       this.defaultImage = defaultImage;
       this.defaultCollider = defaultCollider;
+      this.petSize = petSize;
+      this.sceneRenderSize = sceneRenderSize;
       this.statePlaying = statePlaying;
       this.basePoseForState = basePoseForState;
       this.targetForRemote = targetForRemote;
@@ -105,6 +116,8 @@
         animationKey: null,
         animationElapsedOffset: 0,
         animationStartedAt: this.now(),
+        renderWidth: null,
+        renderHeight: null,
         lastSeen: this.now()
       };
       const receivedAt = this.now();
@@ -158,8 +171,13 @@
       if (!snapshot.publicPose) {
         remote.opacity = 1;
         remote.publicRotation = null;
+        remote.renderWidth = null;
+        remote.renderHeight = null;
         remote.basePose = this.basePoseForState(snapshot.state);
       } else {
+        const renderSize = this.sceneRenderSize(snapshot.sceneId);
+        remote.renderWidth = normalizedRenderDimension(renderSize?.width);
+        remote.renderHeight = normalizedRenderDimension(renderSize?.height);
         remote.basePose = snapshot.basePose;
       }
 
@@ -291,8 +309,19 @@
       let bestDistance = Infinity;
       for (const remote of this.pets.values()) {
         const collider = remote.collider || this.defaultCollider;
-        const dx = (x - remote.x - collider.offsetX) / (collider.radiusX + padding);
-        const dy = (y - remote.y - collider.offsetY) / (collider.radiusY + padding);
+        const renderWidth = remote.presentationMode === 'scene'
+          ? remote.renderWidth
+          : this.petSize;
+        const renderHeight = remote.presentationMode === 'scene'
+          ? remote.renderHeight
+          : this.petSize;
+        if (!renderWidth || !renderHeight) continue;
+        const scaleX = renderWidth / this.petSize;
+        const scaleY = renderHeight / this.petSize;
+        const dx = (x - remote.x - collider.offsetX * scaleX) /
+          (collider.radiusX * scaleX + padding);
+        const dy = (y - remote.y - collider.offsetY * scaleY) /
+          (collider.radiusY * scaleY + padding);
         const distance = Math.hypot(dx, dy);
         if (distance <= 1 && distance < bestDistance) {
           best = remote;
