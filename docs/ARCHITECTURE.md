@@ -11,6 +11,7 @@
 - 每台设备通过 UDP `17655` 广播与组播自动发现同一局域网中的 PetHop；用户无需配置端口或输入地址，但需要在附近设备列表中手动点击连接。
 - 宠物所有者是权威端：只在自己的电脑上执行完整状态机、拖拽和弹射模拟。
 - 中继按每只宠物独立缓存图片和最后状态；图片只在握手、首次状态、素材变化或迟加入重放时发送，高频姿态不携带 atlas。接收方按 50 ms 快照插值渲染远程宠物。
+- `PetRelayServer` 通过无 Canvas 的 `ServerSceneCoordinator` 推进 Runner 与滑雪的共享世界；同一服务器按 `gameId` 各保留一个活动进度，每 50 ms 发布服务器权威 `sceneTick` 检查点。客户端不上传世界检查点，创建者也不是房主；只要仍有参与者，创建者退出不会终止场景。
 - 互动采用离散事件，目前仅允许 `punch` 和 `heart`。
 - 弹弓是 `slingshot` 场景专属的临时视觉，不属于 `default`，也不是拥有独立坐标的网络对象。只有进入该场景时才根据 `scenePose` 和宠物位置绘制；离开场景后立即隐藏。
 - 宠物初始状态为 `idle`；加载或切换角色素材不会隐式进入弹射状态。
@@ -106,12 +107,12 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 
 ### 宠物包与握手
 
-协议版本 3 在 `hello.asset` 中传递 pethop v3 atlas，并通过 `profile` 描述固定一级动画。弹弓视觉由 `slingshot` 场景根据一级动画、状态和位置派生，不属于角色素材：
+网络协议版本 4 在 `hello.asset` 中传递 pethop v3 atlas，并通过 `profile` 描述固定一级动画。弹弓视觉由 `slingshot` 场景根据一级动画、状态和位置派生，不属于角色素材：
 
 ```json
 {
   "type": "hello",
-  "protocolVersion": 3,
+  "protocolVersion": 4,
   "userId": "user_xxx",
   "petId": "pet_xxx",
   "displayName": "示例用户",
@@ -141,7 +142,7 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 ```json
 {
   "type": "pet.snapshot",
-  "protocolVersion": 3,
+  "protocolVersion": 4,
   "roomId": "room_xxx",
   "petId": "pet_xxx",
   "ownerId": "user_xxx",

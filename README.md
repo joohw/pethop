@@ -14,9 +14,9 @@
 - 每个网络状态帧携带当前皮肤的 `assetHash`；远端换宠物时会显示提示，素材更新不会回滚移动状态或场景 tick。
 - 宠物间使用椭圆近似刚体碰撞；远程宠物的位置不会被本机直接改写。
 - 支持 PNG、JPEG、WebP 和 `.pet.json` 宠物包。
-- 内置 WebSocket 协议 v2，可同步宠物素材、状态、方向、速度和显示器局部归一化坐标。
+- 内置 WebSocket 协议 v4，可同步宠物素材、状态、方向、速度、显示器局部归一化坐标和服务器权威场景进度。
 - 远程互动目前只有 `punch` 和 `heart`。
-- 内置确定性跳跃模式和滑雪大冒险；其他玩家不会被强制切换场景，只有主动进入同一种游戏时才加入已有会话并共享场景种子。
+- 内置确定性跳跃模式和滑雪大冒险；同一服务器上同一种游戏同时只有一个进度，其他玩家不会被强制切换场景，主动进入后会恢复服务器最新 `sceneTick`、地图距离、障碍和随机数状态并立即一起游玩。场景没有房主，创建者退出后仍可继续。
 - 游戏场景使用按 `petId` 路由的通用输入事件，统一支持瞬时、按住、释放和连续值输入。
 - 默认场景支持自动抓住左右屏幕边缘，并以镜像 Transform 共用一张贴墙姿态。
 - 场景通过 `pet.pose` 分享场景姿态和通用基础姿态；进入游戏后桌面坐标保持不变，未进入同一会话的玩家会在宠物原位置看到“游玩中”，主动进入后才按场景坐标显示其他宠物的跳跃、翻转或复活。
@@ -48,6 +48,7 @@ npm run test:network
 - 右键远程宠物：选择“锤一下”或“送爱心”。
 - 托盘菜单“桌宠网络…”：查看局域网自动发现状态和附近的 PetHop 设备。
 - 托盘菜单“小游戏”：可进入弹弓、跳跃模式或滑雪大冒险；游戏中按 Escape 退出。
+- 托盘悬浮提示和菜单底部会显示当前应用版本号。
 
 PetHop 自动监听固定的 WebSocket 端口 `17654`，并通过 UDP `17655` 在局域网中发现其他设备。用户不需要设置端口或输入 IP 地址，在“桌宠网络”面板选择发现的设备并点击连接即可。联网功能目前只适合可信局域网，不要直接把端口暴露到公网。
 
@@ -110,11 +111,12 @@ src/
 ├── game-runtime.js      游戏注册、模式切换、会话序号和远端事件入口
 ├── runner-game.js       固定步进的跳跃跑酷实现
 ├── ski-adventure-game.js 固定步进的确定性雪坡、滑雪和障碍实现
-├── network-manager.js   WebSocket v3 的服务端、客户端、路由和校验
+├── network-manager.js   WebSocket v4 的服务端、客户端、路由和校验
+├── server-scene-coordinator.js 服务器权威场景推进和检查点
 ├── preload.js           桌宠覆盖层的安全 IPC 桥
 └── network-*            网络面板及其 IPC 桥
 scripts/
-├── mock-client.js       协议 v3 模拟客户端
+├── mock-client.js       协议 v4 模拟客户端
 └── network-smoke.js     两个网络管理器的端到端冒烟测试
 test/                    Node 测试
 docs/                    架构、状态机、协议和发布文档
@@ -123,7 +125,7 @@ docs/                    架构、状态机、协议和发布文档
 ## 文档
 
 - [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md)：22 个宠物状态、转换条件和副作用。
-- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v2 消息与处理规则。
+- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v4 消息与处理规则。
 - [`docs/GAME_FRAMEWORK.md`](docs/GAME_FRAMEWORK.md)：游戏模式分层、Runner 实现及联机扩展契约。
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：当前对等架构与未来中心房间服务方向。
 - [`docs/ROADMAP.md`](docs/ROADMAP.md)：pethop 产品化、公网互动、Steamworks 集成和 Steam 发售路线。

@@ -83,7 +83,7 @@ test('relay server keeps pet assets separate from high-frequency state', () => {
   assert.equal(messages[3].pet.asset.hash, 'asset-b');
 });
 
-test('relay converges competing starts to one canonical game session', () => {
+test('relay keeps the first server-owned session for each game id', () => {
   const relay = new PetRelayServer();
   const broadcasts = [];
   const replies = [];
@@ -110,53 +110,155 @@ test('relay converges competing starts to one canonical game session', () => {
   assert.equal(relay.acceptGameEvent(
     socketB,
     start('session-a', 'pet-b', 'owner-b')
-  ), true);
-  assert.equal(relay.activeGameSessions.get('runner').sessionId, 'session-a');
-  assert.equal(broadcasts.length, 2);
-
-  assert.equal(relay.acceptGameEvent(
-    socketA,
-    start('session-y', 'pet-a', 'owner-a')
   ), false);
-  assert.equal(replies.at(-1).socket, socketA);
-  assert.equal(replies.at(-1).message.event.sessionId, 'session-a');
-
-  assert.equal(relay.acceptGameEvent(socketA, {
-    eventId: 'guest-end',
-    gameId: 'runner',
-    sessionId: 'session-a',
-    actorPetId: 'pet-a',
-    actorOwnerId: 'owner-a',
-    seq: 2,
-    sentAt: 2,
-    kind: 'session.end',
-    payload: { reason: 'guest-left' }
-  }), false);
-  assert.equal(relay.activeGameSessions.get('runner').sessionId, 'session-a');
+  assert.equal(relay.activeGameSessions.get('runner').sessionId, 'session-z');
+  assert.equal(broadcasts.length, 2);
+  assert.equal(replies.at(-1).socket, socketB);
+  assert.equal(replies.at(-1).message.event.sessionId, 'session-z');
 });
 
-test('relay caches an observed remote session for later and downstream clients', () => {
+test('relay can run one progress per different game id', () => {
+  const relay = new PetRelayServer();
+  const replies = [];
+  relay.broadcast = () => {};
+  relay.send = (socket, message) => replies.push({ socket, message });
+  const runnerSocket = { meta: { userId: 'runner-owner', petId: 'runner-pet' } };
+  const skiSocket = { meta: { userId: 'ski-owner', petId: 'ski-pet' } };
+  const start = (gameId, sessionId, actorPetId, actorOwnerId) => ({
+    eventId: `start-${sessionId}`,
+    gameId,
+    sessionId,
+    actorPetId,
+    actorOwnerId,
+    seq: 1,
+    sentAt: 1,
+    kind: 'session.start',
+    payload: { seed: 42 }
+  });
+
+  assert.equal(relay.acceptGameEvent(
+    runnerSocket,
+    start('runner', 'session-a', 'runner-pet', 'runner-owner')
+  ), true);
+  assert.equal(relay.acceptGameEvent(
+    skiSocket,
+    start('ski-adventure', 'session-z', 'ski-pet', 'ski-owner')
+  ), true);
+  assert.equal(relay.activeGameSessions.size, 2);
+  assert.equal(relay.activeGameSessions.get('runner').sessionId, 'session-a');
+  assert.equal(
+    relay.activeGameSessions.get('ski-adventure').sessionId,
+    'session-z'
+  );
+  assert.equal(replies.length, 0);
+});
+
+test('relay publishes and caches its own scene checkpoints', () => {
   const relay = new PetRelayServer();
   const broadcasts = [];
-  relay.broadcast = (message, except) => broadcasts.push({ message, except });
-  const event = {
-    eventId: 'remote-start',
-    gameId: 'ski-adventure',
-    sessionId: 'shared-ski',
-    actorPetId: 'remote-pet',
-    actorOwnerId: 'remote-owner',
+  relay.broadcast = (message) => broadcasts.push(message);
+  relay.send = () => {};
+  const socket = { meta: { userId: 'owner-a', petId: 'pet-a' } };
+  const start = {
+    eventId: 'start',
+    gameId: 'runner',
+    sessionId: 'shared-runner',
+    actorPetId: 'pet-a',
+    actorOwnerId: 'owner-a',
     seq: 1,
     sentAt: 1,
     kind: 'session.start',
     payload: { seed: 42 }
   };
 
-  assert.equal(relay.observeGameEvent(event), true);
-  assert.equal(relay.activeGameSessions.get('ski-adventure'), event);
-  assert.equal(broadcasts.length, 1);
-  assert.equal(broadcasts[0].except, null);
-  assert.equal(relay.observeGameEvent(event), false);
-  assert.equal(broadcasts.length, 1);
+  assert.equal(relay.acceptGameEvent(socket, start), true);
+  const initial = relay.activeSceneStates.get('runner');
+  assert.equal(initial.actorPetId.startsWith('server:'), true);
+  assert.equal(initial.payload.authority, 'server');
+  assert.equal(initial.payload.sceneTick, 0);
+  assert.equal(relay.acceptGameEvent(socket, {
+    ...initial,
+    eventId: 'forged-client-checkpoint',
+    actorPetId: 'pet-a',
+    actorOwnerId: 'owner-a',
+    seq: 2
+  }), false);
+  assert.equal(
+    relay.activeSceneStates.get('runner').eventId,
+    initial.eventId
+  );
+  assert.equal(
+    broadcasts.filter((message) =>
+      message.event?.payload?.authority === 'server'
+    ).length,
+    1
+  );
+});
+
+test('server scene continues after its creator leaves while a guest remains', () => {
+  const relay = new PetRelayServer();
+  relay.broadcast = () => {};
+  relay.send = () => {};
+  const hostSocket = { meta: { userId: 'host-owner', petId: 'host-pet' } };
+  const guestSocket = { meta: { userId: 'guest-owner', petId: 'guest-pet' } };
+  const start = {
+    eventId: 'start',
+    gameId: 'runner',
+    sessionId: 'shared-runner',
+    actorPetId: 'host-pet',
+    actorOwnerId: 'host-owner',
+    seq: 1,
+    sentAt: 1,
+    kind: 'session.start',
+    payload: { seed: 42 }
+  };
+  const event = (kind, actorPetId, actorOwnerId, seq, payload) => ({
+    eventId: `${kind}-${actorPetId}-${seq}`,
+    gameId: 'runner',
+    sessionId: 'shared-runner',
+    actorPetId,
+    actorOwnerId,
+    seq,
+    sentAt: seq,
+    kind,
+    payload
+  });
+
+  assert.equal(relay.acceptGameEvent(hostSocket, start), true);
+  assert.equal(relay.acceptGameEvent(
+    guestSocket,
+    event('session.join', 'guest-pet', 'guest-owner', 1, {})
+  ), true);
+  assert.equal(relay.acceptGameEvent(
+    hostSocket,
+    event('input', 'host-pet', 'host-owner', 2, {
+      control: 'jump',
+      phase: 'trigger'
+    })
+  ), true);
+  relay.sceneCoordinator.advanceBy(1);
+  const beforeLeave = relay.activeSceneStates.get('runner').payload.sceneTick;
+  assert.equal(beforeLeave > 0, true);
+  assert.equal(relay.acceptGameEvent(
+    hostSocket,
+    event('session.end', 'host-pet', 'host-owner', 3, {
+      reason: 'creator-left'
+    })
+  ), true);
+  assert.equal(relay.activeGameSessions.has('runner'), true);
+  relay.sceneCoordinator.advanceBy(0.5);
+  assert.equal(
+    relay.activeSceneStates.get('runner').payload.sceneTick > beforeLeave,
+    true
+  );
+  assert.equal(relay.acceptGameEvent(
+    guestSocket,
+    event('session.end', 'guest-pet', 'guest-owner', 2, {
+      reason: 'guest-left'
+    })
+  ), true);
+  assert.equal(relay.activeGameSessions.has('runner'), false);
+  assert.equal(relay.activeSceneStates.has('runner'), false);
 });
 
 function manager(userId = 'device-a') {
@@ -207,7 +309,7 @@ test('valid LAN discovery records a peer and waits for an explicit connection', 
   assert.equal(network.connectDiscoveredPeer('device-z'), 'ws://192.168.1.27:17654');
   assert.deepEqual(connections, [{
     url: 'ws://192.168.1.27:17654',
-    metadata: { peerUserId: 'device-z' }
+    metadata: { peerUserId: 'device-z', gameServer: true }
   }]);
 });
 
@@ -234,4 +336,68 @@ test('discovery ignores self and incompatible protocols without connecting', () 
     Buffer.from(JSON.stringify({ ...incompatible, protocolVersion: PROTOCOL_VERSION })),
     { address: '192.168.1.20' }
   ), true);
+});
+
+test('game events use only the selected server socket', () => {
+  const network = manager('device-a');
+  const localSocket = { readyState: 1, meta: { localRelay: true } };
+  const remoteSocket = {
+    readyState: 1,
+    meta: { url: 'ws://192.168.1.27:17654', peerUserId: 'device-z' }
+  };
+  network.localRelayUrl = 'ws://127.0.0.1:17654';
+  network.gameServerUrl = 'ws://192.168.1.27:17654';
+  network.outbound.set(network.localRelayUrl, localSocket);
+  network.outbound.set(network.gameServerUrl, remoteSocket);
+  const deliveries = [];
+  network.send = (socket, message) => deliveries.push({ socket, message });
+
+  assert.equal(network.sendGameEvent({
+    gameId: 'runner',
+    sessionId: 'selected-server',
+    seq: 1,
+    kind: 'session.start',
+    payload: { seed: 42 }
+  }), true);
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0].socket, remoteSocket);
+});
+
+test('mutual discovered connections deterministically keep one game server', () => {
+  const lower = manager('device-a');
+  const remoteUrl = 'ws://192.168.1.27:17654';
+  lower.gameServerUrl = remoteUrl;
+  lower.outbound.set(remoteUrl, {
+    readyState: 1,
+    meta: { peerUserId: 'device-z' }
+  });
+  lower.relayServer.clients.add({
+    readyState: 1,
+    meta: {
+      authenticated: true,
+      userId: 'device-z',
+      petId: 'pet-device-z'
+    }
+  });
+
+  lower.reconcileGameServer();
+  assert.equal(lower.gameServerUrl, null);
+
+  const higher = manager('device-z');
+  higher.gameServerUrl = remoteUrl;
+  higher.outbound.set(remoteUrl, {
+    readyState: 1,
+    meta: { peerUserId: 'device-a' }
+  });
+  higher.relayServer.clients.add({
+    readyState: 1,
+    meta: {
+      authenticated: true,
+      userId: 'device-a',
+      petId: 'pet-device-a'
+    }
+  });
+
+  higher.reconcileGameServer();
+  assert.equal(higher.gameServerUrl, remoteUrl);
 });

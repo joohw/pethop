@@ -91,7 +91,7 @@ function sendSnapshot() {
 socket.on('open', () => {
   send({
     type: 'hello',
-    protocolVersion: 3,
+    protocolVersion: 4,
     userId,
     petId,
     displayName: '模拟访客',

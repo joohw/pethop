@@ -187,9 +187,9 @@
       this.active = {
         gameId,
         sessionId,
-        role: options.role || 'host',
         localEventSeq: 0,
         remoteEventSeq: new Map(),
+        latestSceneTick: -1,
         pets,
         game
       };
@@ -215,8 +215,7 @@
     stop(reason = 'user-exit') {
       if (!this.active) return;
       const current = this.active;
-      if (current.role === 'host' &&
-          reason !== 'replaced' &&
+      if (current.gameId !== 'default' &&
           reason !== 'remote-ended') {
         this.emit('session.end', { reason });
       }
@@ -274,24 +273,15 @@
           this.active?.sessionId === event.sessionId) {
         return this.receive(event);
       }
-      if (this.active?.gameId === event.gameId &&
-          this.active?.sessionId !== event.sessionId &&
-          this.active?.role === 'host') {
-        this.emit('session.end', {
-          reason: 'session-converged',
-          replacementSessionId: event.sessionId
-        });
-      }
       const seed = Number(event.payload?.seed);
       this.start(event.gameId, {
         announce: false,
-        role: 'guest',
         sessionId: event.sessionId,
         ...(Number.isInteger(seed) ? { seed } : {})
       });
       this.receive(event);
       this.emit('session.join', {
-        hostActorPetId: event.actorPetId || null
+        creatorPetId: event.actorPetId || null
       });
       return true;
     }
@@ -325,6 +315,18 @@
       }
       if (event.kind === 'session.start' || event.kind === 'session.join') {
         return true;
+      }
+      if (event.kind === 'state' && event.payload?.scope === 'scene') {
+        const tick = Number(event.payload.sceneTick);
+        if (event.payload.authority !== 'server' ||
+            !Number.isInteger(tick) ||
+            tick <= this.active.latestSceneTick ||
+            event.payload.version !== 1 ||
+            typeof this.active.game.applySceneState !== 'function' ||
+            event.payload.snapshot?.sceneTick !== tick) return false;
+        const accepted = this.active.game.applySceneState(event.payload.snapshot);
+        if (accepted) this.active.latestSceneTick = tick;
+        return accepted;
       }
       if (event.kind === 'input') {
         let input;

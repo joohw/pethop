@@ -733,7 +733,7 @@ function createTray() {
     quality: 'best'
   });
   tray = new Tray(icon);
-  tray.setToolTip('pethop');
+  tray.setToolTip(`pethop v${app.getVersion()}`);
   refreshTrayMenu();
   tray.on('double-click', () =>
     overlay.webContents.send('pet-command', 'scene:slingshot:start')
@@ -777,6 +777,8 @@ function refreshTrayMenu() {
       ]
     },
     { label: '桌宠网络…', click: createNetworkPanel },
+    { type: 'separator' },
+    { label: `版本 v${app.getVersion()}`, enabled: false },
     { type: 'separator' },
     { label: '退出', click: () => { isQuitting = true; app.quit(); } }
   ];

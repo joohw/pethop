@@ -23,13 +23,18 @@
 
   function seededRandom(seed) {
     let value = seed >>> 0;
-    return () => {
+    const random = () => {
       value += 0x6D2B79F5;
       let result = value;
       result = Math.imul(result ^ result >>> 15, result | 1);
       result ^= result + Math.imul(result ^ result >>> 7, result | 61);
       return ((result ^ result >>> 14) >>> 0) / 4294967296;
     };
+    random.getState = () => value >>> 0;
+    random.setState = (next) => {
+      value = Number(next) >>> 0;
+    };
+    return random;
   }
 
   function intersects(a, b, inset = 7) {
@@ -68,6 +73,7 @@
       this.random = seededRandom(this.seed);
       this.fixedStep = 1 / 120;
       this.accumulator = 0;
+      this.sceneTick = 0;
       this.state = GameState.READY;
       this.playerState = PlayerState.RUN;
       this.elapsed = 0;
@@ -161,6 +167,7 @@
 
     step(dt) {
       if (this.state !== GameState.PLAYING) return;
+      this.sceneTick += 1;
       this.elapsed += dt;
       this.score = Math.floor(this.elapsed * 10);
       this.speed = Math.min(720, 300 + this.elapsed * 8);
@@ -329,8 +336,87 @@
       };
     }
 
+    exportSceneState() {
+      const area = this.viewport();
+      return {
+        version: 1,
+        sceneTick: this.sceneTick,
+        gameState: this.state,
+        elapsed: this.elapsed,
+        score: this.score,
+        speed: this.speed,
+        spawnDistance: this.spawnDistance,
+        obstacleSerial: this.obstacleSerial,
+        randomState: this.random.getState(),
+        obstacles: this.obstacles.map((obstacle) => ({
+          id: obstacle.id,
+          u: (obstacle.x - area.x) / Math.max(1, area.width),
+          width: obstacle.width,
+          height: obstacle.height
+        }))
+      };
+    }
+
+    applySceneState(snapshot) {
+      if (!snapshot || snapshot.version !== 1 ||
+          !Number.isInteger(snapshot.sceneTick) ||
+          snapshot.sceneTick < 0 ||
+          !Object.values(GameState).includes(snapshot.gameState) ||
+          !Number.isFinite(snapshot.elapsed) ||
+          snapshot.elapsed < 0 ||
+          !Number.isFinite(snapshot.speed) ||
+          snapshot.speed < 0 ||
+          !Number.isFinite(snapshot.spawnDistance) ||
+          !Number.isInteger(snapshot.obstacleSerial) ||
+          snapshot.obstacleSerial < 0 ||
+          !Number.isInteger(snapshot.randomState) ||
+          !Array.isArray(snapshot.obstacles) ||
+          snapshot.obstacles.length > 64) return false;
+      const obstacles = [];
+      const area = this.viewport();
+      for (const obstacle of snapshot.obstacles) {
+        if (!obstacle ||
+            !Number.isInteger(obstacle.id) ||
+            !Number.isFinite(obstacle.u) ||
+            obstacle.u < -2 ||
+            obstacle.u > 3 ||
+            !Number.isFinite(obstacle.width) ||
+            obstacle.width <= 0 ||
+            obstacle.width > 200 ||
+            !Number.isFinite(obstacle.height) ||
+            obstacle.height <= 0 ||
+            obstacle.height > 240) return false;
+        obstacles.push({
+          id: obstacle.id,
+          x: area.x + obstacle.u * area.width,
+          y: this.groundY() - obstacle.height,
+          width: obstacle.width,
+          height: obstacle.height
+        });
+      }
+      const wasFresh = this.sceneTick === 0 && this.state === GameState.READY;
+      this.sceneTick = snapshot.sceneTick;
+      this.state = snapshot.gameState;
+      this.elapsed = snapshot.elapsed;
+      this.score = Number.isFinite(snapshot.score)
+        ? Number(snapshot.score)
+        : Math.floor(this.elapsed * 10);
+      this.speed = snapshot.speed;
+      this.spawnDistance = snapshot.spawnDistance;
+      this.obstacleSerial = snapshot.obstacleSerial;
+      this.obstacles = obstacles;
+      this.random.setState(snapshot.randomState);
+      this.accumulator = 0;
+      if (wasFresh) {
+        this.resetPlayer();
+        this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
+      }
+      return true;
+    }
+
     snapshot() {
       return {
+        sceneTick: this.sceneTick,
         gameState: this.state,
         playerState: this.playerState,
         elapsed: this.elapsed,

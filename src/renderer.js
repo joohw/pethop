@@ -238,6 +238,7 @@
 
   const NETWORK_SYNCED_GAME_IDS = new Set(['runner', 'ski-adventure']);
   const advertisedGameSessions = new Map();
+  const advertisedSceneStates = new Map();
   const remoteScenePoses = new window.PetGameRuntime.RemoteScenePoseBuffer();
   const remoteDesktopSnapshots = new Map();
   const remotePets = new Map();
@@ -449,6 +450,7 @@
         return;
       }
       if (gameRuntime.join(advertisedSession)) {
+        applyAdvertisedSceneState(advertisedSession);
         syncRemoteScenePresentations();
         setInteractive(true);
         return;
@@ -1136,6 +1138,12 @@
       preserveSequence: true,
       skipDesktopCache: true
     });
+  }
+
+  function applyAdvertisedSceneState(session) {
+    const event = advertisedSceneStates.get(session.gameId);
+    if (!event || event.sessionId !== session.sessionId) return false;
+    return gameRuntime.receive(event);
   }
 
   function syncRemoteScenePresentations() {
@@ -2177,18 +2185,32 @@
   window.desktopPet.onGameEvent((event) => {
     if (event.kind === 'session.start' &&
         NETWORK_SYNCED_GAME_IDS.has(event.gameId)) {
-      const advertised = advertisedGameSessions.get(event.gameId);
-      const preferred = !advertised ||
-          event.sessionId.localeCompare(advertised.sessionId) < 0
-        ? event
-        : advertised;
-      advertisedGameSessions.set(event.gameId, preferred);
+      advertisedGameSessions.set(event.gameId, event);
+      const previousState = advertisedSceneStates.get(event.gameId);
+      if (previousState?.sessionId !== event.sessionId) {
+        advertisedSceneStates.delete(event.gameId);
+      }
       if (gameRuntime.active?.gameId === event.gameId &&
-          gameRuntime.active.sessionId !== preferred.sessionId &&
-          gameRuntime.active.gameId !== 'default') {
-        gameRuntime.join(preferred);
+          gameRuntime.active.sessionId !== event.sessionId) {
+        gameRuntime.join(event);
+        applyAdvertisedSceneState(event);
         syncRemoteScenePresentations();
         setInteractive(true);
+      }
+      return;
+    }
+    if (event.kind === 'state' &&
+        event.payload?.scope === 'scene' &&
+        NETWORK_SYNCED_GAME_IDS.has(event.gameId)) {
+      const previous = advertisedSceneStates.get(event.gameId);
+      if (!previous ||
+          previous.sessionId !== event.sessionId ||
+          Number(event.payload.sceneTick) > Number(previous.payload.sceneTick)) {
+        advertisedSceneStates.set(event.gameId, event);
+      }
+      if (gameRuntime.active?.gameId === event.gameId &&
+          gameRuntime.active?.sessionId === event.sessionId) {
+        gameRuntime.receive(event);
       }
       return;
     }
@@ -2197,6 +2219,9 @@
       const advertised = advertisedGameSessions.get(event.gameId);
       if (advertised?.sessionId === event.sessionId) {
         advertisedGameSessions.delete(event.gameId);
+      }
+      if (advertisedSceneStates.get(event.gameId)?.sessionId === event.sessionId) {
+        advertisedSceneStates.delete(event.gameId);
       }
       remoteScenePoses.clearSession(event.gameId, event.sessionId);
       syncRemoteScenePresentations();

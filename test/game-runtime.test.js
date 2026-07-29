@@ -143,9 +143,86 @@ test('runtime joins a remote session with the advertised seed and session id', (
   assert.equal(joined, true);
   assert.equal(runtime.active.gameId, 'runner');
   assert.equal(runtime.active.sessionId, 'shared-runner');
-  assert.equal(runtime.active.role, 'guest');
   assert.equal(createdOptions.seed, 71642);
   assert.deepEqual(events.map((event) => event.kind), ['session.join']);
+});
+
+test('runtime restores newer server scene checkpoints and rejects stale ticks', () => {
+  const applied = [];
+  const registry = new GameRegistry();
+  registry.register('runner', () => ({
+    applySceneState(snapshot) {
+      applied.push(snapshot.sceneTick);
+      return true;
+    }
+  }));
+  const runtime = new GameModeRuntime({ registry });
+  const startEvent = {
+    gameId: 'runner',
+    sessionId: 'shared-runner',
+    seq: 1,
+    kind: 'session.start',
+    actorPetId: 'host-pet',
+    actorOwnerId: 'host-owner',
+    payload: { seed: 71642 }
+  };
+  runtime.join(startEvent);
+  const checkpoint = (sceneTick, seq) => ({
+    gameId: 'runner',
+    sessionId: 'shared-runner',
+    seq,
+    kind: 'state',
+    actorPetId: 'server:relay',
+    actorOwnerId: 'server:relay',
+    payload: {
+      scope: 'scene',
+      authority: 'server',
+      version: 1,
+      sceneTick,
+      snapshot: { sceneTick }
+    }
+  });
+
+  assert.equal(runtime.receive(checkpoint(480, 2)), true);
+  assert.equal(runtime.receive(checkpoint(479, 3)), false);
+  assert.equal(runtime.receive(checkpoint(480, 4)), false);
+  assert.equal(runtime.receive(checkpoint(600, 5)), true);
+  assert.deepEqual(applied, [480, 600]);
+});
+
+test('scene creator never exposes checkpoints and accepts server authority', () => {
+  const applied = [];
+  const registry = new GameRegistry();
+  registry.register('runner', () => ({
+    exportSceneState: () => ({ version: 1, sceneTick: 12 }),
+    applySceneState: (snapshot) => {
+      applied.push(snapshot.sceneTick);
+      return true;
+    }
+  }));
+  const runtime = new GameModeRuntime({
+    registry,
+    makeSessionId: () => 'host-session'
+  });
+  runtime.start('runner', { seed: 1, announce: false });
+
+  assert.equal(runtime.sceneStatePayload, undefined);
+  assert.equal(runtime.receive({
+    gameId: 'runner',
+    sessionId: 'host-session',
+    seq: 1,
+    kind: 'state',
+    actorPetId: 'server:relay',
+    actorOwnerId: 'server:relay',
+    payload: {
+      scope: 'scene',
+      authority: 'server',
+      version: 1,
+      sceneTick: 20,
+      snapshot: { sceneTick: 20 }
+    }
+  }), true);
+  assert.deepEqual(applied, [20]);
 });
 
 test('runtime converges an already-started game to the advertised session', () => {
@@ -169,16 +246,15 @@ test('runtime converges an already-started game to the advertised session', () =
     payload: { seed: 42 }
   }), true);
   assert.equal(runtime.active.sessionId, 'canonical-runner');
-  assert.equal(runtime.active.role, 'guest');
   assert.deepEqual(events.map((event) => event.kind), [
     'session.start',
     'session.end',
     'session.join'
   ]);
-  assert.equal(events[1].payload.reason, 'session-converged');
+  assert.equal(events[1].payload.reason, 'replaced');
 });
 
-test('guest exit does not end the shared host session', () => {
+test('every participant announces its own scene exit to the server', () => {
   const events = [];
   const registry = new GameRegistry();
   registry.register('runner', () => ({}));
@@ -197,7 +273,10 @@ test('guest exit does not end the shared host session', () => {
   });
   runtime.stop('user-exit');
 
-  assert.deepEqual(events.map((event) => event.kind), ['session.join']);
+  assert.deepEqual(events.map((event) => event.kind), [
+    'session.join',
+    'session.end'
+  ]);
 });
 
 test('scene inputs accept only structured controls', () => {
@@ -342,6 +421,36 @@ test('runner is deterministic for a shared seed and fixed input', () => {
     .includes(alpha.publicPose().basePose));
 });
 
+test('runner restores shared progress for a late joining client', () => {
+  const host = new RunnerGame({
+    seed: 71642,
+    sessionId: 'shared',
+    viewport: () => ({ x: 0, y: 0, width: 1280, height: 720 })
+  });
+  const guest = new RunnerGame({
+    seed: 71642,
+    sessionId: 'shared',
+    viewport: () => ({ x: 0, y: 0, width: 960, height: 720 })
+  });
+  host.start();
+  guest.start();
+  localInput(host, 'jump');
+  for (let index = 0; index < 720; index += 1) host.update(1 / 120);
+  const checkpoint = host.exportSceneState();
+
+  assert.equal(guest.applySceneState(checkpoint), true);
+  assert.equal(guest.sceneTick, host.sceneTick);
+  assert.equal(guest.elapsed, host.elapsed);
+  assert.equal(guest.speed, host.speed);
+  assert.equal(guest.obstacleSerial, host.obstacleSerial);
+  assert.deepEqual(
+    guest.exportSceneState().obstacles.map((obstacle) => obstacle.u),
+    checkpoint.obstacles.map((obstacle) => obstacle.u)
+  );
+  assert.equal(guest.state, 'playing');
+  assert.ok(guest.invincibleTimer >= 3);
+});
+
 test('runner ignores collisions for three seconds then animates a hit and respawns', () => {
   const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
   const game = new RunnerGame({
@@ -429,6 +538,35 @@ test('ski adventure is deterministic for a shared seed and input', () => {
   assert.equal(alpha.publicPose().scenePose, alpha.playerState);
   assert.ok(['move-up', 'move-down', 'move-right', 'hit']
     .includes(alpha.publicPose().basePose));
+});
+
+test('ski adventure restores distance, terrain sequence and obstacles for late join', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const host = new SkiAdventureGame({
+    seed: 20260729,
+    sessionId: 'shared',
+    viewport
+  });
+  const guest = new SkiAdventureGame({
+    seed: 20260729,
+    sessionId: 'shared',
+    viewport
+  });
+  host.start();
+  guest.start();
+  localInput(host, 'jump');
+  for (let index = 0; index < 960; index += 1) host.update(1 / 120);
+  const checkpoint = host.exportSceneState();
+
+  assert.equal(guest.applySceneState(checkpoint), true);
+  assert.equal(guest.sceneTick, host.sceneTick);
+  assert.equal(guest.distance, host.distance);
+  assert.equal(guest.elapsed, host.elapsed);
+  assert.equal(guest.nextObstacleX, host.nextObstacleX);
+  assert.equal(guest.random.getState(), host.random.getState());
+  assert.deepEqual(guest.obstacles, host.obstacles);
+  assert.equal(guest.state, SkiGameState.PLAYING);
+  assert.ok(guest.invincibleTimer >= 3);
 });
 
 test('ski terrain is stable and seed-dependent', () => {

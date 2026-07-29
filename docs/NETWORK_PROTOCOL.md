@@ -1,4 +1,4 @@
-# PetHop 局域网发现与 WebSocket 宠物事件协议 v3
+# PetHop 局域网发现与 WebSocket 宠物事件协议 v4
 
 本文记录 `src/network-manager.js` 当前实际接受和发送的协议，不是未来房间协议。设备通过 UDP 自动发现，再使用 WebSocket 文本帧交换 JSON；服务端关闭压缩并把单连接 `maxPayload` 设为 3 MiB。
 
@@ -20,7 +20,7 @@
 {
   "type": "pethop.discovery",
   "discoveryVersion": 1,
-  "protocolVersion": 3,
+  "protocolVersion": 4,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -77,7 +77,7 @@ sequenceDiagram
 ```json
 {
   "type": "hello",
-  "protocolVersion": 3,
+  "protocolVersion": 4,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -107,10 +107,10 @@ sequenceDiagram
 
 强制检查：
 
-- `protocolVersion === 3`
+- `protocolVersion === 4`
 - `userId` 和 `petId` 是字符串
 
-协议 3 更换了宠物 atlas profile 和 `basePose` 白名单。协议 2 客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。
+协议 4 把 Runner 与滑雪的共享世界进度迁移到中继服务器，并要求场景检查点带服务器权威标记。协议 3 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。宠物 atlas profile 仍使用 pethop v3 格式，这与网络协议版本相互独立。
 
 `displayName` 被转换为字符串并截断至 40 个字符。素材无效时不会拒绝握手，而是把素材记为 `null`。
 
@@ -131,7 +131,7 @@ sequenceDiagram
 {
   "type": "pet.snapshot",
   "pet": {
-    "protocolVersion": 3,
+    "protocolVersion": 4,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "displayName": "Alice-Mac",
@@ -185,7 +185,7 @@ sequenceDiagram
 
 - `pet` 是对象。
 - `petId`、`ownerId` 和 `state` 是字符串。
-- 新版协议 3 发送端始终提供 `assetHash`；为兼容同版本旧客户端，接收端仍允许缺失。存在时必须是 1–128 字符的字符串。
+- 自协议 3 起发送端始终提供 `assetHash`；接收端仍允许缺失。存在时必须是 1–128 字符的字符串。
 - `seq` 可转为有限数字。
 - `space` 存在，`space.u` 与 `space.v` 可转为有限数字。
 
@@ -209,7 +209,7 @@ sequenceDiagram
 
 pethop v3 在 `asset.dataUrl` 中只传一次 atlas；`asset.profile` 携带 192×208 单格、8 列和固定一级动画定义。接收方按 `basePose → v3 回退 → idle` 解析并在本地按 `fps` 播放。Data URL 小于 1.2 MB，profile 小于 12 KB。素材哈希覆盖 atlas；更换图片会触发远端缓存更新。
 
-`assetHash` 是协议 3 的向后兼容可选字段：旧客户端会忽略它，新客户端在每个网络状态帧中发送它。它不是完整素材，也不随 Canvas 的本地渲染帧发送。
+`assetHash` 是可选字段：发送端在每个网络状态帧中提供它。它不是完整素材，也不随 Canvas 的本地渲染帧发送。
 
 ### 坐标
 
@@ -263,7 +263,7 @@ vy = velocityV × travel.height
 {
   "type": "pet.pose",
   "pose": {
-    "protocolVersion": 3,
+    "protocolVersion": 4,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "seq": 1843,
@@ -313,7 +313,7 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 
 `state: "playing"` 表示宠物正在独立场景中游玩，它与场景内部的 `scenePose` 分离。未进入相同会话的客户端使用 `playing` 状态和 `idle` 一级动画显示固定在桌面原位置的宠物；进入相同会话后才使用跑酷或滑雪的 `basePose`、`transform` 与 `sceneSpace`。雪山、雪坡、树、岩石和雪板不会通过此事件发送。
 
-`space` 与 `sceneSpace` 是彼此独立的坐标。进入 Runner 或滑雪时，发送端冻结进入前的桌面 `space` 并把速度清零，后续 50 ms 姿态帧不再用场景角色位置改写它；`sceneSpace` 则继续随场景角色移动。`sceneSpace` 相对于场景 viewport 归一化，不扣除宠物透明轮廓，也不携带绝对桌面像素。接收端只有在当前处于相同 `sceneId + sessionId` 时才使用 `sceneSpace`，否则使用冻结的 `space` 显示“游玩中”。本机之后主动加入相同会话时会立即应用最新缓存姿态；旧版协议 3 客户端会忽略新增的可选 `state` 字段。
+`space` 与 `sceneSpace` 是彼此独立的坐标。进入 Runner 或滑雪时，发送端冻结进入前的桌面 `space` 并把速度清零，后续 50 ms 姿态帧不再用场景角色位置改写它；`sceneSpace` 则继续随场景角色移动。`sceneSpace` 相对于场景 viewport 归一化，不扣除宠物透明轮廓，也不携带绝对桌面像素。接收端只有在当前处于相同 `sceneId + sessionId` 时才使用 `sceneSpace`，否则使用冻结的 `space` 显示“游玩中”。本机之后主动加入相同会话时会立即应用最新缓存姿态。
 
 入站监听方验证 `petId/ownerId` 与 `hello` 身份一致，并按 `seq` 拒绝旧姿态；每个姿态仍携带当前 `assetHash`，用于校验动画应该绑定的皮肤。场景公开姿态与普通快照使用同一渲染端远程宠物副本；进入游戏模式后仍然每约 50 ms 发布。
 
@@ -372,7 +372,39 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 - `actorPetId` 和 `actorOwnerId` 是字符串；入站连接必须与 `hello` 身份一致。
 - 可选 `payload` 必须是对象，序列化后不超过 16 KB。
 
-网络管理器按 `gameId` 缓存各活动会话的 `session.start`，并在新连接完成 `hello` 后逐一重放；从已连接节点收到并验证的规范会话也会写入本地中继缓存，供迟加入和下游节点继续发现。匹配的主机会话 `session.end` 会清除对应游戏缓存。相同 `gameId` 的并发 `session.start` 以 `sessionId` 字典序较小者为规范会话，中继会把已有规范会话回复给冲突发送方，已主动进入同一种游戏的运行时随后迁移到该会话；仍在桌面场景的客户端只缓存它，不会被远程事件自动拉入游戏。访客退出本机场景不会结束主机维护的共享会话。网络层同时通过 `eventId` 防止 P2P 环路重复，游戏运行时再按每个参与者的 `seq` 拒绝乱序或重复事件。弹弓始终独立。参与者列表、邀请确认、逻辑 tick 和权威结算留给未来房间层。
+每个 `PetRelayServer` 按 `gameId` 缓存一个活动会话，因此同一服务器可同时运行一个 Runner 和一个滑雪进度，但不能运行两个 Runner 进度。服务器先收到的 `session.start` 生效；冲突发送方会收到已有 `session.start` 和最新检查点。仍在桌面场景的客户端只缓存会话，不会被远程事件自动拉入游戏；用户主动进入同一种游戏时才发送 `session.join`。
+
+`session.end` 表示发送者退出参与者集合，不表示房主关闭场景。场景没有房主：创建者退出后，只要还有参与者，服务器仍继续推进；最后一个参与者退出或断线时，服务器才广播权威 `session.end` 并清除缓存。弹弓始终独立。
+
+服务器使用已有的 `state` 事件发布可恢复场景检查点：
+
+```json
+{
+  "kind": "state",
+  "payload": {
+    "scope": "scene",
+    "authority": "server",
+    "version": 1,
+    "sceneTick": 480,
+    "snapshot": {
+      "version": 1,
+      "sceneTick": 480,
+      "gameState": "playing",
+      "elapsed": 4,
+      "distance": 3040,
+      "speed": 760,
+      "nextObstacleX": 3800,
+      "obstacleSerial": 4,
+      "randomState": 1234,
+      "obstacles": []
+    }
+  }
+}
+```
+
+`ServerSceneCoordinator` 使用固定 120 Hz 游戏步进，并由中继每 50 ms 推进和发布一次检查点。服务器事件的 `actorPetId`/`actorOwnerId` 使用 `server:<serverId>`，`payload.authority` 必须为 `"server"`。中继拒绝所有客户端提交的 `scope: "scene"` 检查点；最新服务器检查点会在新连接握手和 `session.join` 时重放。客户端只恢复共享世界，不覆盖本机宠物物理、碰撞动画或进入后 3 秒无敌状态。整个 `payload` 仍受 16 KB 上限约束。
+
+客户端只把游戏事件发送到当前选定的游戏服务器，不再向所有 P2P 出站连接复制。通过局域网设备连接时，连接目标的中继成为游戏服务器；若双方同时互连，则按稳定的设备 `userId` 选择一方，避免形成两个场景权威源。没有远端游戏服务器时使用本机回环中继。
 
 当 `kind` 为 `input` 时，运行时要求 `payload` 符合通用场景输入：
 

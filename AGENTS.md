@@ -7,7 +7,7 @@
 - 技术栈：Electron 43、CommonJS、原生 Canvas、`ws`；没有 TypeScript、前端框架或构建转译层。
 - 应用入口：`src/main.js`。
 - 桌面状态机和物理由 `src/default-scene.js` 作为 `default` 场景接入，具体桌面实现暂由 `src/renderer.js` 提供；相对显示器坐标算法位于 `src/screen-space.js`。
-- 联网实现集中在 `src/network-manager.js`，当前协议常量为 `PROTOCOL_VERSION = 3`。
+- 联网实现集中在 `src/network-manager.js`，当前协议常量为 `PROTOCOL_VERSION = 4`。
 - 游戏模式框架位于 `src/game-runtime.js`，首个游戏位于 `src/runner-game.js`。
 - 当前网络模型是可信局域网 P2P：每个应用同时可监听和连接 WebSocket。
 - `docs/ARCHITECTURE.md` 后半部分包含未来中心房间服务设想，不代表已经实现。
@@ -33,6 +33,7 @@
    - 破坏兼容性的改动必须增加 `PROTOCOL_VERSION`，并说明旧版本行为。
    - 素材不应出现在每个高频快照中。
 6. 把当前实现与未来规划分开描述。房间、密码、账号、中心服务器目前均未实现。
+7. 每次提交一组新的 dev 修改时，递增 `package.json` 的 SemVer 补丁版本，并同步 `package-lock.json` 的根版本；同一组修改只递增一次。托盘显示的版本必须继续以 Electron 的 `app.getVersion()` 为唯一来源，不要另设版本常量。
 
 ## 关键不变量
 

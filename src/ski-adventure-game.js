@@ -25,13 +25,18 @@
 
   function seededRandom(seed) {
     let value = seed >>> 0;
-    return () => {
+    const random = () => {
       value += 0x6D2B79F5;
       let result = value;
       result = Math.imul(result ^ result >>> 15, result | 1);
       result ^= result + Math.imul(result ^ result >>> 7, result | 61);
       return ((result ^ result >>> 14) >>> 0) / 4294967296;
     };
+    random.getState = () => value >>> 0;
+    random.setState = (next) => {
+      value = Number(next) >>> 0;
+    };
+    return random;
   }
 
   function terrainNoise(seed, worldX) {
@@ -71,6 +76,7 @@
       this.random = seededRandom(this.seed);
       this.fixedStep = 1 / 120;
       this.accumulator = 0;
+      this.sceneTick = 0;
       this.state = GameState.READY;
       this.playerState = PlayerState.SKI;
       this.elapsed = 0;
@@ -215,6 +221,7 @@
 
     step(dt) {
       if (this.state !== GameState.PLAYING) return;
+      this.sceneTick += 1;
       const area = this.viewport();
       this.elapsed += dt;
       this.distance += this.speed * dt;
@@ -508,8 +515,85 @@
       };
     }
 
+    exportSceneState() {
+      return {
+        version: 1,
+        sceneTick: this.sceneTick,
+        gameState: this.state,
+        elapsed: this.elapsed,
+        distance: this.distance,
+        score: this.score,
+        speed: this.speed,
+        nextObstacleX: this.nextObstacleX,
+        obstacleSerial: this.obstacleSerial,
+        randomState: this.random.getState(),
+        obstacles: this.obstacles.map((obstacle) => ({ ...obstacle }))
+      };
+    }
+
+    applySceneState(snapshot) {
+      if (!snapshot || snapshot.version !== 1 ||
+          !Number.isInteger(snapshot.sceneTick) ||
+          snapshot.sceneTick < 0 ||
+          !Object.values(GameState).includes(snapshot.gameState) ||
+          !Number.isFinite(snapshot.elapsed) ||
+          snapshot.elapsed < 0 ||
+          !Number.isFinite(snapshot.distance) ||
+          snapshot.distance < 0 ||
+          !Number.isFinite(snapshot.speed) ||
+          snapshot.speed <= 0 ||
+          !Number.isFinite(snapshot.nextObstacleX) ||
+          snapshot.nextObstacleX < snapshot.distance - 1000 ||
+          !Number.isInteger(snapshot.obstacleSerial) ||
+          snapshot.obstacleSerial < 0 ||
+          !Number.isInteger(snapshot.randomState) ||
+          !Array.isArray(snapshot.obstacles) ||
+          snapshot.obstacles.length > 96) return false;
+      const obstacles = [];
+      for (const obstacle of snapshot.obstacles) {
+        if (!obstacle ||
+            !Number.isInteger(obstacle.id) ||
+            (obstacle.kind !== 'tree' && obstacle.kind !== 'rock') ||
+            !Number.isFinite(obstacle.worldX) ||
+            obstacle.worldX < snapshot.distance - 1000 ||
+            obstacle.worldX > snapshot.distance + 100000 ||
+            !Number.isFinite(obstacle.width) ||
+            obstacle.width <= 0 ||
+            obstacle.width > 200 ||
+            !Number.isFinite(obstacle.height) ||
+            obstacle.height <= 0 ||
+            obstacle.height > 240) return false;
+        obstacles.push({ ...obstacle });
+      }
+      const wasFresh = this.sceneTick === 0 && this.state === GameState.READY;
+      this.sceneTick = snapshot.sceneTick;
+      this.state = snapshot.gameState;
+      this.elapsed = snapshot.elapsed;
+      this.distance = snapshot.distance;
+      this.score = Number.isFinite(snapshot.score)
+        ? Number(snapshot.score)
+        : Math.floor(this.distance / 10 + this.elapsed * 3);
+      this.speed = snapshot.speed;
+      this.nextObstacleX = snapshot.nextObstacleX;
+      this.obstacleSerial = snapshot.obstacleSerial;
+      this.obstacles = obstacles;
+      this.random.setState(snapshot.randomState);
+      this.accumulator = 0;
+      if (wasFresh) {
+        this.resetPlayer();
+        this.invincibleTimer = 3;
+      } else if (this.player.grounded && this.deathTimer === 0) {
+        const area = this.viewport();
+        const playerWorldX = this.distance + this.player.screenX - area.x;
+        this.player.y = this.terrainY(playerWorldX, this.player.screenX) -
+          this.player.height;
+      }
+      return true;
+    }
+
     snapshot() {
       return {
+        sceneTick: this.sceneTick,
         gameState: this.state,
         playerState: this.playerState,
         elapsed: this.elapsed,
