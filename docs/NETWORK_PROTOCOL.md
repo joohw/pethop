@@ -118,7 +118,7 @@ sequenceDiagram
 - `hash` 和 `dataUrl` 是字符串。
 - Data URL MIME 为 `image/png`、`image/jpeg` 或 `image/webp`。
 - `dataUrl.length < 1,200,000`。
-- 可选 `profile` 必须是合法 PetHop v3 动画配置；`idle` 与 `move-right` 必需。
+- 可选 `profile` 必须是合法 pethop v3 动画配置；`idle` 与 `move-right` 必需。
 
 `mimeType` 字段本身当前不参与接收校验，实际类型由 Data URL 前缀决定。
 
@@ -202,7 +202,7 @@ sequenceDiagram
 - `hello.asset` 用作素材缓存。首次广播某只宠物时包含素材，后续高频广播通常移除 `asset`。
 - `setAsset()` 会用当前序号主动广播带新素材的快照；相同序号通过“素材哈希变化”规则被监听方接受。
 
-PetHop v3 在 `asset.dataUrl` 中只传一次 atlas；`asset.profile` 携带 192×208 单格、8 列和固定一级动画定义。接收方按 `basePose → v3 回退 → idle` 解析并在本地按 `fps` 播放。Data URL 小于 1.2 MB，profile 小于 12 KB。素材哈希覆盖 atlas；更换图片会触发远端缓存更新。
+pethop v3 在 `asset.dataUrl` 中只传一次 atlas；`asset.profile` 携带 192×208 单格、8 列和固定一级动画定义。接收方按 `basePose → v3 回退 → idle` 解析并在本地按 `fps` 播放。Data URL 小于 1.2 MB，profile 小于 12 KB。素材哈希覆盖 atlas；更换图片会触发远端缓存更新。
 
 ### 坐标
 

@@ -176,7 +176,7 @@ handleInput(input, {
 
 ## 一级动画解析
 
-PetHop 宠物包 v3 使用固定 8×9 atlas：
+pethop 宠物包 v3 使用固定 8×9 atlas：
 
 ```json
 {

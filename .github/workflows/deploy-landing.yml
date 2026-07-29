@@ -47,7 +47,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          IMAGE="${DOCKER_REGISTRY}/angry-owl-pet-landing:${IMAGE_TAG:-latest}"
+          IMAGE="${DOCKER_REGISTRY}/pethop-landing:${IMAGE_TAG:-latest}"
           printf '%s' "$DOCKER_PASSWORD" | docker login "$DOCKER_REGISTRY" -u "$DOCKER_USERNAME" --password-stdin
           docker buildx build --platform linux/amd64 --push -t "$IMAGE" landing
 
@@ -68,11 +68,11 @@ jobs:
           script_stop: true
           script: |
             set -eu
-            IMAGE="${DOCKER_REGISTRY}/angry-owl-pet-landing:${IMAGE_TAG:-latest}"
+            IMAGE="${DOCKER_REGISTRY}/pethop-landing:${IMAGE_TAG:-latest}"
             printf '%s' "$DOCKER_PASSWORD" | docker login "$DOCKER_REGISTRY" -u "$DOCKER_USERNAME" --password-stdin
             docker pull "$IMAGE"
-            docker rm -f angry-owl-pet-landing >/dev/null 2>&1 || true
-            docker run -d --name angry-owl-pet-landing --restart unless-stopped \
+            docker rm -f angry-owl-pet-landing pethop-landing >/dev/null 2>&1 || true
+            docker run -d --name pethop-landing --restart unless-stopped \
               -p "127.0.0.1:${LANDING_HOST_PORT}:3000" "$IMAGE"
             docker image prune -af >/dev/null 2>&1 || true
             curl -fsS "http://127.0.0.1:${LANDING_HOST_PORT}/" >/dev/null

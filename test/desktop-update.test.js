@@ -18,17 +18,17 @@ test('normalizes and compares release versions', () => {
 });
 
 test('uses immutable versioned installer URLs for each supported platform', () => {
-  assert.equal(installerFileName('win32', '2.0.2'), 'PetHop-2.0.2-setup.exe');
-  assert.equal(installerFileName('darwin', '2.0.2'), 'PetHop-2.0.2-universal.dmg');
+  assert.equal(installerFileName('win32', '2.0.2'), 'pethop-2.0.2-setup.exe');
+  assert.equal(installerFileName('darwin', '2.0.2'), 'pethop-2.0.2-universal.dmg');
   assert.equal(
     installerDownloadUrl('v2.0.2', 'win32'),
-    'https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/v2.0.2/PetHop-2.0.2-setup.exe',
+    'https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/v2.0.2/pethop-2.0.2-setup.exe',
   );
   assert.throws(() => installerFileName('linux', '2.0.2'), /not supported/);
 });
 
 test('accepts sha256 sidecars in standard checksum format only', () => {
   const digest = 'a'.repeat(64);
-  assert.equal(parseChecksumDigest(`${digest}  PetHop-2.0.2-setup.exe`), digest);
+  assert.equal(parseChecksumDigest(`${digest}  pethop-2.0.2-setup.exe`), digest);
   assert.equal(parseChecksumDigest('not-a-checksum'), '');
 });

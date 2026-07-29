@@ -45,8 +45,8 @@ function latestUrl() {
 function installerFileName(platform = process.platform, versionTag = '') {
   const version = normalizeVersion(versionTag);
   if (!version) throw new Error('Desktop version is required.');
-  if (platform === 'win32') return `PetHop-${version}-setup.exe`;
-  if (platform === 'darwin') return `PetHop-${version}-universal.dmg`;
+  if (platform === 'win32') return `pethop-${version}-setup.exe`;
+  if (platform === 'darwin') return `pethop-${version}-universal.dmg`;
   throw new Error(`Desktop updates are not supported on ${platform}.`);
 }
 
@@ -63,7 +63,7 @@ function installerChecksumUrl(versionTag, platform = process.platform) {
 function requestUrl(url, timeoutMs, onResponse) {
   const source = new URL(url);
   const transport = source.protocol === 'http:' ? http : https;
-  const request = transport.get(source, { headers: { 'User-Agent': 'PetHop-Desktop-Updater', 'Cache-Control': 'no-cache' } }, onResponse);
+  const request = transport.get(source, { headers: { 'User-Agent': 'pethop-desktop-updater', 'Cache-Control': 'no-cache' } }, onResponse);
   request.setTimeout(timeoutMs, () => request.destroy(new Error(`Timed out fetching ${url}`)));
   return request;
 }

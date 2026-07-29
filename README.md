@@ -1,4 +1,4 @@
-# PetHop
+# pethop
 
 一个运行在 Windows 10/11 和 macOS 上的 Electron 桌面宠物。它支持拖拽、弹弓发射、屏幕边缘与宠物间碰撞、自定义宠物图片，以及可信局域网内的多宠物互动。
 
@@ -49,7 +49,7 @@ PetHop 自动监听固定的 WebSocket 端口 `17654`，并通过 UDP `17655` �
 
 ## 自定义宠物
 
-默认橙色猫头鹰使用 PetHop 宠物包 v3。素材是一张 8×9 atlas：单格 192×208，最多 8 帧，固定一级动画为 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。
+默认橙色猫头鹰使用 pethop 宠物包 v3。素材是一张 8×9 atlas：单格 192×208，最多 8 帧，固定一级动画为 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。
 
 从托盘菜单选择“选择宠物包…”，加载 `formatVersion: 3` 的 `.pet.json`：
 
@@ -120,7 +120,7 @@ docs/                    架构、状态机、协议和发布文档
 - [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v2 消息与处理规则。
 - [`docs/GAME_FRAMEWORK.md`](docs/GAME_FRAMEWORK.md)：游戏模式分层、Runner 实现及联机扩展契约。
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：当前对等架构与未来中心房间服务方向。
-- [`docs/ROADMAP.md`](docs/ROADMAP.md)：PetHop 产品化、公网互动、Steamworks 集成和 Steam 发售路线。
+- [`docs/ROADMAP.md`](docs/ROADMAP.md)：pethop 产品化、公网互动、Steamworks 集成和 Steam 发售路线。
 - [`docs/LANDING_DEPLOYMENT.md`](docs/LANDING_DEPLOYMENT.md)：落地页部署说明。
 - [`AGENTS.md`](AGENTS.md)：供 AI 编码代理使用的仓库约束和验证清单。
 

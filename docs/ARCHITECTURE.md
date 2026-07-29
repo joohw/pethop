@@ -105,7 +105,7 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 
 ### 宠物包与握手
 
-协议版本 3 在 `hello.asset` 中传递 PetHop v3 atlas，并通过 `profile` 描述固定一级动画。弹弓视觉由 `slingshot` 场景根据一级动画、状态和位置派生，不属于角色素材：
+协议版本 3 在 `hello.asset` 中传递 pethop v3 atlas，并通过 `profile` 描述固定一级动画。弹弓视觉由 `slingshot` 场景根据一级动画、状态和位置派生，不属于角色素材：
 
 ```json
 {

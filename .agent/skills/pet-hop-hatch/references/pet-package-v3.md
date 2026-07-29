@@ -1,4 +1,4 @@
-# PetHop pet package v3
+# pethop pet package v3
 
 ## Atlas contract
 
@@ -79,7 +79,7 @@ The runtime owns directional transforms. A missing vertical animation may reuse 
 
 ## State separation
 
-The package describes visuals, not physics. PetHop maps physical states such as dragging, rising, falling, landing, wall cling, and slingshot aim to a first-class animation and a Transform. Scenes may choose an animation but may not introduce package assets or new first-class animation names.
+The package describes visuals, not physics. pethop maps physical states such as dragging, rising, falling, landing, wall cling, and slingshot aim to a first-class animation and a Transform. Scenes may choose an animation but may not introduce package assets or new first-class animation names.
 
 Animation changes reset animation time. Physical-state changes that resolve to the same animation preserve animation time.
 

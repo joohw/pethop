@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本文件供在 PetHop 仓库工作的 AI 编码代理使用。面向用户的产品介绍在 `README.md`，实现细节在 `docs/`。
+本文件供在 pethop 仓库工作的 AI 编码代理使用。面向用户的产品介绍在 `README.md`，实现细节在 `docs/`。
 
 ## 仓库事实
 
@@ -45,7 +45,7 @@
 - 场景输入必须使用 `control + phase` 通用接口，并按 `petId` 进入 `ScenePetRegistry`；不要让传输层解释具体操作。
 - 不要恢复字符串场景动作或 `game.input(action)` 运行时回退；不符合结构化输入协议的本地和远程事件必须拒绝。
 - 场景公开动作通过 `scenePose + basePose + transform` 发布；不要把场景资源、Canvas 或绝对桌面像素放入 `pet.pose`。
-- 动画图片归宠物包；`basePose` 只允许 PetHop v3 的九个一级动画，场景通过 `scenePose + basePose + transform` 回退，不携带资源。
+- 动画图片归宠物包；`basePose` 只允许 pethop v3 的九个一级动画，场景通过 `scenePose + basePose + transform` 回退，不携带资源。
 - 弹弓只属于 `slingshot` 场景；`default` 不得绘制、重建或隐式进入弹弓流程。场景需要退出时使用运行时注入的 `requestExit(reason)`。
 - 自定义图片只作为图片解码，不执行脚本；保持格式和大小限制。
 - 远程宠物首次映射到所选显示器，并在该显示器的可移动区域内按 `u/v` 投影。

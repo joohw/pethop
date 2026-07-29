@@ -185,7 +185,7 @@ function defaultPetProfile() {
 function normalizePetProfile(manifest, manifestPath) {
   if (!manifest || typeof manifest !== 'object') throw new Error('宠物包格式无效');
   if (Number(manifest.formatVersion) !== 3) {
-    throw new Error('PetHop 只支持 formatVersion 3 宠物包');
+    throw new Error('pethop 只支持 formatVersion 3 宠物包');
   }
   const baseDirectory = path.dirname(manifestPath);
   const id = String(manifest.id || '');
@@ -292,7 +292,7 @@ function loadPetProfile() {
 
 function loadPetProfileFromPath(filePath) {
   if (path.extname(filePath).toLowerCase() !== '.json') {
-    throw new Error('请选择 PetHop formatVersion 3 的 .pet.json 文件');
+    throw new Error('请选择 pethop formatVersion 3 的 .pet.json 文件');
   }
   const manifest = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   return normalizePetProfile(manifest, filePath);
@@ -323,7 +323,7 @@ async function choosePetProfile() {
     title: '选择宠物包或宠物图片',
     properties: ['openFile'],
     filters: [
-      { name: 'PetHop 宠物包', extensions: ['pet.json', 'json'] }
+      { name: 'pethop 宠物包', extensions: ['pet.json', 'json'] }
     ]
   });
   if (result.canceled || !result.filePaths[0]) return;
@@ -639,7 +639,7 @@ function createTray() {
     quality: 'best'
   });
   tray = new Tray(icon);
-  tray.setToolTip('PetHop');
+  tray.setToolTip('pethop');
   refreshTrayMenu();
   tray.on('double-click', () =>
     overlay.webContents.send('pet-command', 'scene:slingshot:start')

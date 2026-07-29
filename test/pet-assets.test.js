@@ -34,7 +34,7 @@ function readWebpSize(filePath) {
   throw new Error(`${filePath} has no supported WebP image chunk`);
 }
 
-test('default pet is a PetHop v3 animated atlas', () => {
+test('default pet is a pethop v3 animated atlas', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.formatVersion, 3);
   assert.equal(manifest.id, 'orange-owl');

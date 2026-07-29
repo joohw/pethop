@@ -1,6 +1,6 @@
-# PetHop 宠物包 v3
+# pethop 宠物包 v3
 
-PetHop v3 是破坏式的新宠物包格式，只支持固定网格的多帧 atlas，不兼容旧 `pet.image` 和 `pet.poses`。
+pethop v3 是破坏式的新宠物包格式，只支持固定网格的多帧 atlas，不兼容旧 `pet.image` 和 `pet.poses`。
 
 ## 帧网格
 

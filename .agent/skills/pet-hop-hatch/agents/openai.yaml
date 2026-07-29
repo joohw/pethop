@@ -1,4 +1,4 @@
 interface:
-  display_name: "PetHop Hatch"
-  short_description: "Create and validate PetHop animated pet packages"
-  default_prompt: "Use $pet-hop-hatch to create or validate a PetHop animated pet package."
+  display_name: "pethop Hatch"
+  short_description: "Create and validate pethop animated pet packages"
+  default_prompt: "Use $pet-hop-hatch to create or validate a pethop animated pet package."

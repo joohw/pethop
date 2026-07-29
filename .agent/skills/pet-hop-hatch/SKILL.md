@@ -1,11 +1,11 @@
 ---
 name: pet-hop-hatch
-description: Create, convert, inspect, and validate PetHop formatVersion 3 animated pet packages and their 8x9 sprite atlases. Use when building a PetHop pet, preparing a frame grid, authoring a .pet.json manifest, mapping animation rows, checking required animations, or adapting Codex-style 192x208 sprite cells to PetHop.
+description: Create, convert, inspect, and validate pethop formatVersion 3 animated pet packages and their 8x9 sprite atlases. Use when building a pethop pet, preparing a frame grid, authoring a .pet.json manifest, mapping animation rows, checking required animations, or adapting Codex-style 192x208 sprite cells to pethop.
 ---
 
-# PetHop Hatch
+# pethop Hatch
 
-Create PetHop pets from approved character art or an existing compatible sprite atlas. Keep the package format deterministic; use image generation only when the user asks to create or redraw animation art.
+Create pethop pets from approved character art or an existing compatible sprite atlas. Keep the package format deterministic; use image generation only when the user asks to create or redraw animation art.
 
 ## Workflow
 
@@ -41,13 +41,13 @@ Require `idle` and `move-right`. Other animations may use `source` and `flipX`, 
 - Keep locomotion cycles visibly alternating and seamless.
 - Use `move-right` as the canonical locomotion cycle.
 - Derive `move-left` with `source` plus `flipX` only for genuinely symmetric characters; otherwise draw it independently.
-- Draw `move-up` and `move-down` when vertical motion must read distinctly. If omitted, PetHop uses the documented directional fallback.
+- Draw `move-up` and `move-down` when vertical motion must read distinctly. If omitted, pethop uses the documented directional fallback.
 - Keep `hit` and `interact` transient. Keep `idle`, movement, `dizzy`, and `sleep` loopable.
 - Express aim, wall cling, flight, landing, and scene actions through a base animation plus Transform. Do not allocate atlas rows for them.
 
 ## Package boundaries
 
-- Treat `formatVersion: 3` as a breaking PetHop format. Do not emit legacy `pet.image`, `pet.poses`, or `version: 1|2`.
+- Treat `formatVersion: 3` as a breaking pethop format. Do not emit legacy `pet.image`, `pet.poses`, or `version: 1|2`.
 - Keep physics and state transitions out of the package manifest.
 - Keep scripts and absolute desktop coordinates out of pet packages.
 - Never infer runtime state transitions from animation completion.

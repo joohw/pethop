@@ -1,7 +1,7 @@
 {
   "name": "pethop",
   "version": "2.0.2",
-  "description": "PetHop, a cross-platform animated desktop pet for Windows and macOS.",
+  "description": "pethop, a cross-platform animated desktop pet for Windows and macOS.",
   "main": "src/main.js",
   "author": "Codex",
   "license": "UNLICENSED",
@@ -21,7 +21,7 @@
   },
   "build": {
     "appId": "com.pethop.desktop",
-    "productName": "PetHop",
+    "productName": "pethop",
     "asar": true,
     "directories": {
       "output": "dist"
@@ -44,7 +44,7 @@
           ]
         }
       ],
-      "artifactName": "PetHop-${version}-setup.${ext}"
+      "artifactName": "pethop-${version}-setup.${ext}"
     },
     "mac": {
       "icon": "assets/pet-hd.png",
@@ -53,7 +53,7 @@
         "dmg",
         "zip"
       ],
-      "artifactName": "PetHop-${version}-${arch}.${ext}"
+      "artifactName": "pethop-${version}-${arch}.${ext}"
     }
   },
   "dependencies": {

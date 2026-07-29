@@ -4,7 +4,7 @@ The desktop release channel is active. The landing deployment workflow is intent
 
 Do not run `Deploy landing` before that sync. The workflow explicitly checks for `landing/Dockerfile` and will stop instead of replacing the existing VPS container with an empty or unrelated build.
 
-## Already configured in `joohw/AngryOwlPet`
+## Already configured in `joohw/pethop`
 
 The following GitHub Actions secrets were configured for the desktop release channel. Their values are intentionally not stored in this repository or displayed by GitHub.
 
@@ -33,7 +33,7 @@ GitHub does not allow reading an existing repository secret value back out. The 
 | `DOCKER_PASSWORD` | Registry login password/token |
 | `SSH_USERNAME` | VPS SSH user |
 | `SSH_PASSWORD` | VPS SSH password |
-| `LANDING_HOST_PORT` (GitHub variable) | Unused loopback port for `angry-owl-pet-landing` on the VPS |
+| `LANDING_HOST_PORT` (GitHub variable) | Unused loopback port for `pethop-landing` on the VPS |
 | `LANDING_SSH_PORT` (optional GitHub variable) | SSH port; defaults to `22` |
 
 ## Expected landing contract
@@ -50,13 +50,13 @@ landing/
 The workflow builds a `linux/amd64` image named:
 
 ```text
-${DOCKER_REGISTRY}/angry-owl-pet-landing:<tag>
+${DOCKER_REGISTRY}/pethop-landing:<tag>
 ```
 
 It then restarts one isolated container on the VPS:
 
 ```text
-angry-owl-pet-landing
+pethop-landing
 127.0.0.1:${LANDING_HOST_PORT}:3000
 ```
 
