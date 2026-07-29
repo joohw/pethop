@@ -209,6 +209,29 @@
       };
     }
 
+    join(event) {
+      if (!event || event.kind !== 'session.start' ||
+          !this.registry.has(event.gameId) ||
+          typeof event.sessionId !== 'string' ||
+          !event.sessionId) return false;
+      if (this.active?.gameId === event.gameId &&
+          this.active?.sessionId === event.sessionId) {
+        return this.receive(event);
+      }
+      const seed = Number(event.payload?.seed);
+      this.start(event.gameId, {
+        announce: false,
+        role: 'guest',
+        sessionId: event.sessionId,
+        ...(Number.isInteger(seed) ? { seed } : {})
+      });
+      this.receive(event);
+      this.emit('session.join', {
+        hostActorPetId: event.actorPetId || null
+      });
+      return true;
+    }
+
     emit(kind, payload) {
       if (!this.active) return;
       const event = {
@@ -234,6 +257,9 @@
       this.active.remoteEventSeq.set(actorKey, sequence);
       if (event.kind === 'session.end') {
         this.stop('remote-ended');
+        return true;
+      }
+      if (event.kind === 'session.start' || event.kind === 'session.join') {
         return true;
       }
       if (event.kind === 'input') {

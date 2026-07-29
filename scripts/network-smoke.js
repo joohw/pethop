@@ -88,6 +88,14 @@ async function main() {
   };
   const alpha = new PetNetworkManager({ identity: identity('Alpha'), asset });
   const beta = new PetNetworkManager({ identity: identity('Beta'), asset });
+  const poseOnlyHost = new PetNetworkManager({
+    identity: identity('PoseOnlyHost'),
+    asset
+  });
+  const lateClient = new PetNetworkManager({
+    identity: identity('LateClient'),
+    asset
+  });
 
   try {
     beta.updateLocalPet(snapshot(1, 0.7));
@@ -179,9 +187,50 @@ async function main() {
 
     assert.equal(alpha.status().remotePetCount, 1);
     assert.equal(beta.status().inboundCount, 1);
+
+    assert.equal(poseOnlyHost.updateLocalPose(pose(1, 0.2)), true);
+    assert.equal(poseOnlyHost.sendGameEvent({
+      gameId: 'ski-adventure',
+      sessionId: 'late-session',
+      seq: 1,
+      kind: 'session.start',
+      payload: { seed: 20260729 }
+    }), true);
+    await poseOnlyHost.startServer(0);
+    const latePoseSeen = waitFor((done) => {
+      lateClient.on('remote-pet-pose', (remotePose) => {
+        if (remotePose.petId === poseOnlyHost.identity.petId) done(remotePose);
+      });
+    });
+    const lateSessionSeen = waitFor((done) => {
+      lateClient.on('game-event', (event) => {
+        if (event.sessionId === 'late-session') done(event);
+      });
+    });
+    lateClient.connect(`ws://127.0.0.1:${poseOnlyHost.serverPort}`);
+    const latePose = await latePoseSeen;
+    const lateSession = await lateSessionSeen;
+    assert.equal(latePose.asset.hash, asset.hash);
+    assert.ok(latePose.asset.profile.animations['move-up']);
+    assert.equal(lateSession.kind, 'session.start');
+    assert.equal(lateSession.payload.seed, 20260729);
+    assert.equal(poseOnlyHost.sendGameEvent({
+      gameId: 'ski-adventure',
+      sessionId: 'late-session',
+      seq: 2,
+      kind: 'session.end',
+      payload: { reason: 'smoke-complete' }
+    }), true);
+    assert.equal(poseOnlyHost.activeGameSession, null);
+
     process.stdout.write('network smoke test passed\n');
   } finally {
-    await Promise.all([alpha.shutdown(), beta.shutdown()]);
+    await Promise.all([
+      alpha.shutdown(),
+      beta.shutdown(),
+      poseOnlyHost.shutdown(),
+      lateClient.shutdown()
+    ]);
   }
 }
 

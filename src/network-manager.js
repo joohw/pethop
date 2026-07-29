@@ -72,6 +72,7 @@ class PetNetworkManager extends EventEmitter {
     this.outbound = new Map();
     this.serverPets = new Map();
     this.serverPoses = new Map();
+    this.activeGameSession = null;
     this.remoteRoutes = new Map();
     this.localSnapshot = null;
     this.seenInteractions = new Set();
@@ -335,7 +336,16 @@ class PetNetworkManager extends EventEmitter {
         this.send(socket, { type: 'pet.snapshot', pet });
       }
       for (const pose of this.serverPoses.values()) {
-        this.send(socket, { type: 'pet.pose', pose });
+        this.send(socket, {
+          type: 'pet.pose',
+          pose: this.withCachedPoseAsset(pose)
+        });
+      }
+      if (this.activeGameSession) {
+        this.send(socket, {
+          type: 'game.event',
+          event: this.activeGameSession
+        });
       }
       this.emitStatus();
       return;
@@ -563,6 +573,14 @@ class PetNetworkManager extends EventEmitter {
     return wirePet;
   }
 
+  withCachedPoseAsset(pose) {
+    const cachedAsset = this.validAsset(pose.asset)
+      ? pose.asset
+      : this.serverPets.get(pose.petId)?.asset ||
+        (pose.petId === this.identity.petId ? this.asset : null);
+    return cachedAsset ? { ...pose, asset: cachedAsset } : pose;
+  }
+
   sendInteraction(targetPetId, action) {
     if (!ALLOWED_INTERACTIONS.has(action) || typeof targetPetId !== 'string') return;
     const event = {
@@ -601,6 +619,7 @@ class PetNetworkManager extends EventEmitter {
     };
     if (!this.validGameEvent(event)) return false;
     this.seenGameEvents.add(event.eventId);
+    this.trackGameSession(event);
     const message = { type: 'game.event', event };
     this.broadcastInbound(message);
     for (const socket of this.outbound.values()) this.send(socket, message);
@@ -618,8 +637,19 @@ class PetNetworkManager extends EventEmitter {
   deliverGameEvent(event) {
     if (this.seenGameEvents.has(event.eventId)) return;
     this.seenGameEvents.add(event.eventId);
+    this.trackGameSession(event);
     this.emit('game-event', event);
     this.trimSeenGameEvents();
+  }
+
+  trackGameSession(event) {
+    if (event.kind === 'session.start') {
+      this.activeGameSession = event;
+    } else if (event.kind === 'session.end' &&
+        this.activeGameSession?.gameId === event.gameId &&
+        this.activeGameSession?.sessionId === event.sessionId) {
+      this.activeGameSession = null;
+    }
   }
 
   trimSeenInteractions() {

@@ -57,6 +57,36 @@ test('runtime emits ordered session and input events', () => {
   assert.deepEqual(inputs, [{ control: 'jump', phase: 'trigger' }]);
 });
 
+test('runtime joins a remote session with the advertised seed and session id', () => {
+  const events = [];
+  let createdOptions = null;
+  const registry = new GameRegistry();
+  registry.register('runner', (options) => {
+    createdOptions = options;
+    return {};
+  });
+  const runtime = new GameModeRuntime({
+    registry,
+    publish: (event) => events.push(event)
+  });
+  const joined = runtime.join({
+    gameId: 'runner',
+    sessionId: 'shared-runner',
+    seq: 1,
+    kind: 'session.start',
+    actorPetId: 'host-pet',
+    actorOwnerId: 'host-owner',
+    payload: { seed: 71642 }
+  });
+
+  assert.equal(joined, true);
+  assert.equal(runtime.active.gameId, 'runner');
+  assert.equal(runtime.active.sessionId, 'shared-runner');
+  assert.equal(runtime.active.role, 'guest');
+  assert.equal(createdOptions.seed, 71642);
+  assert.deepEqual(events.map((event) => event.kind), ['session.join']);
+});
+
 test('scene inputs accept only structured controls', () => {
   assert.deepEqual(normalizeSceneInput({
     control: 'aim',
@@ -197,6 +227,60 @@ test('runner is deterministic for a shared seed and fixed input', () => {
   assert.equal(alpha.publicPose().scenePose, alpha.playerState);
   assert.ok(['move-up', 'move-down', 'move-right', 'hit']
     .includes(alpha.publicPose().basePose));
+});
+
+test('runner ignores collisions for three seconds then animates a hit and respawns', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const game = new RunnerGame({
+    seed: 71642,
+    sessionId: 'runner-hit',
+    viewport
+  });
+  game.start();
+  game.state = 'playing';
+  game.spawnDistance = 100000;
+  const collidingObstacle = () => ({
+    id: 1,
+    x: game.player.x,
+    y: game.player.y,
+    width: game.player.width,
+    height: game.player.height
+  });
+
+  game.obstacles = [collidingObstacle()];
+  game.step(1 / 120);
+  assert.equal(game.hitCount, 0);
+
+  game.obstacles = [];
+  for (let index = 0; index < 360; index += 1) game.step(1 / 120);
+  assert.equal(game.invincibleTimer, 0);
+
+  game.obstacles = [collidingObstacle()];
+  game.step(1 / 120);
+  assert.equal(game.state, 'playing');
+  assert.equal(game.playerState, 'runner-hit');
+  assert.equal(game.hitCount, 1);
+  assert.ok(game.hitTimer > 1);
+  assert.equal(game.publicPose().basePose, 'hit');
+
+  for (let index = 0; index < 140; index += 1) game.step(1 / 120);
+  assert.equal(game.hitTimer, 0);
+  assert.equal(game.playerState, 'runner-run');
+  assert.ok(game.invincibleTimer > 2.8);
+});
+
+test('remote input starts runner and ski shared scene simulation', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const runner = new RunnerGame({ seed: 3, sessionId: 'runner-shared', viewport });
+  const ski = new SkiAdventureGame({ seed: 3, sessionId: 'ski-shared', viewport });
+  runner.start();
+  ski.start();
+  const context = { source: 'remote', petId: 'remote-pet' };
+
+  assert.equal(runner.handleInput({ control: 'jump', phase: 'trigger' }, context), true);
+  assert.equal(ski.handleInput({ control: 'jump', phase: 'trigger' }, context), true);
+  assert.equal(runner.state, 'playing');
+  assert.equal(ski.state, SkiGameState.PLAYING);
 });
 
 test('seeded random produces repeatable sequences', () => {

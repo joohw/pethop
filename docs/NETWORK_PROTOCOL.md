@@ -201,6 +201,7 @@ sequenceDiagram
 - 主动连接方和渲染层要求 `seq` 严格大于当前远程副本；旧值被丢弃。
 - `hello.asset` 用作素材缓存。首次广播某只宠物时包含素材，后续高频广播通常移除 `asset`。
 - `setAsset()` 会用当前序号主动广播带新素材的快照；相同序号通过“素材哈希变化”规则被监听方接受。
+- 新连接完成 `hello` 后，监听方重放缓存姿态时会从对应快照或本机配置补齐一次 `asset`；后续约 50 ms 的 `pet.pose` 不重复发送素材。
 
 pethop v3 在 `asset.dataUrl` 中只传一次 atlas；`asset.profile` 携带 192×208 单格、8 列和固定一级动画定义。接收方按 `basePose → v3 回退 → idle` 解析并在本地按 `fps` 播放。Data URL 小于 1.2 MB，profile 小于 12 KB。素材哈希覆盖 atlas；更换图片会触发远端缓存更新。
 
@@ -297,7 +298,7 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 
 当前桌面回退直接使用固定一级动画。跑酷和滑雪的上升、下降、落地与受击分别发布 `move-up`、`move-down`、方向移动动画与 `hit`；细节由 `transform` 与场景状态表达。雪山、雪坡、树、岩石和雪板不会通过此事件发送。
 
-入站监听方验证 `petId/ownerId` 与 `hello` 身份一致，并按 `seq` 拒绝旧姿态。场景公开姿态与普通快照使用同一渲染端远程宠物副本；进入游戏模式后仍然每约 100 ms 发布。
+入站监听方验证 `petId/ownerId` 与 `hello` 身份一致，并按 `seq` 拒绝旧姿态。场景公开姿态与普通快照使用同一渲染端远程宠物副本；进入游戏模式后仍然每约 50 ms 发布。
 
 ## `pet.remove`
 
@@ -354,7 +355,7 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 - `actorPetId` 和 `actorOwnerId` 是字符串；入站连接必须与 `hello` 身份一致。
 - 可选 `payload` 必须是对象，序列化后不超过 16 KB。
 
-网络管理器通过 `eventId` 防止 P2P 环路重复，游戏运行时再按每个参与者的 `seq` 拒绝乱序或重复事件。当前 Runner 会广播确定性种子和本机输入，但远程开局不会强制本地加入；显式邀请、加入确认、参与者列表和权威结算留给未来房间层。
+网络管理器通过 `eventId` 防止 P2P 环路重复，游戏运行时再按每个参与者的 `seq` 拒绝乱序或重复事件。监听方缓存当前活动的 `session.start`，并在新连接完成 `hello` 后重放，因此晚加入客户端也能进入当前场景；匹配的 `session.end` 会清除缓存。Runner 和滑雪大冒险收到远程 `session.start` 后，会使用相同的 `gameId + sessionId + seed` 自动进入场景并回复 `session.join`；弹弓不会自动加入。参与者列表、邀请确认、逻辑 tick 和权威结算留给未来房间层。
 
 当 `kind` 为 `input` 时，运行时要求 `payload` 符合通用场景输入：
 

@@ -147,7 +147,10 @@
     }
 
     handleInput(input, context) {
-      if (context.source === 'remote') return true;
+      if (context.source === 'remote') {
+        if (this.state === GameState.READY) this.state = GameState.PLAYING;
+        return true;
+      }
       if ((input.control === 'move-left' || input.control === 'move-right') &&
           input.phase === 'start') {
         if (this.deathTimer > 0 || this.state === GameState.GAME_OVER) return false;

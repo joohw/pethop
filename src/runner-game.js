@@ -18,6 +18,8 @@
     LAND: 'runner-land',
     HIT: 'runner-hit'
   });
+  const SPAWN_INVINCIBLE_SECONDS = 3;
+  const HIT_RECOVERY_SECONDS = 1.15;
 
   function seededRandom(seed) {
     let value = seed >>> 0;
@@ -74,12 +76,15 @@
       this.spawnDistance = 560;
       this.obstacleSerial = 0;
       this.obstacles = [];
+      this.hitTimer = 0;
+      this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
+      this.hitCount = 0;
       this.player = { x: 140, y: 0, vy: 0, width: 62, height: 68, grounded: true };
     }
 
     rules() {
       return {
-        version: 1,
+        version: 2,
         fixedHz: 120,
         gravity: 2200,
         jumpSpeed: 820
@@ -108,7 +113,10 @@
     }
 
     handleInput(input, context) {
-      if (context.source === 'remote') return true;
+      if (context.source === 'remote') {
+        if (this.state === GameState.READY) this.state = GameState.PLAYING;
+        return true;
+      }
       if (input.control !== 'jump' || input.phase !== 'trigger') return false;
       if (this.state === GameState.GAME_OVER) {
         this.restart();
@@ -137,6 +145,9 @@
       this.spawnDistance = 560;
       this.obstacleSerial = 0;
       this.obstacles = [];
+      this.hitTimer = 0;
+      this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
+      this.hitCount = 0;
       this.resetPlayer();
     }
 
@@ -153,8 +164,19 @@
       this.elapsed += dt;
       this.score = Math.floor(this.elapsed * 10);
       this.speed = Math.min(720, 300 + this.elapsed * 8);
+      if (this.invincibleTimer > 0) {
+        this.invincibleTimer = Math.max(0, this.invincibleTimer - dt);
+      }
 
-      if (!this.player.grounded) {
+      if (this.hitTimer > 0) {
+        this.hitTimer = Math.max(0, this.hitTimer - dt);
+        this.player.vy += 1500 * dt;
+        this.player.y += this.player.vy * dt;
+        if (this.hitTimer === 0) {
+          this.resetPlayer();
+          this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
+        }
+      } else if (!this.player.grounded) {
         this.player.vy += 2200 * dt;
         this.player.y += this.player.vy * dt;
         this.playerState = this.player.vy < 0
@@ -176,14 +198,27 @@
       this.spawnDistance -= this.speed * dt;
       if (this.spawnDistance <= 0) this.spawnObstacle();
 
+      if (this.hitTimer > 0 || this.invincibleTimer > 0) return;
       for (const obstacle of this.obstacles) {
         if (intersects(this.player, obstacle)) {
-          this.state = GameState.GAME_OVER;
-          this.playerState = PlayerState.HIT;
-          this.onFinish({ score: this.score, elapsed: this.elapsed });
+          this.beginHit();
           break;
         }
       }
+    }
+
+    beginHit() {
+      if (this.hitTimer > 0 || this.invincibleTimer > 0) return;
+      this.hitTimer = HIT_RECOVERY_SECONDS;
+      this.hitCount += 1;
+      this.playerState = PlayerState.HIT;
+      this.player.vy = -180;
+      this.player.grounded = false;
+      this.onFinish({
+        score: this.score,
+        elapsed: this.elapsed,
+        hitCount: this.hitCount
+      });
     }
 
     spawnObstacle() {
@@ -231,11 +266,19 @@
       );
       if (this.playerState === PlayerState.JUMP_RISE) ctx.rotate(-0.12);
       if (this.playerState === PlayerState.JUMP_FALL) ctx.rotate(0.1);
-      if (this.playerState === PlayerState.HIT) ctx.rotate(0.55);
+      if (this.playerState === PlayerState.HIT) {
+        ctx.rotate(0.55 + (HIT_RECOVERY_SECONDS - this.hitTimer) * 4.2);
+      }
+      if (this.invincibleTimer > 0 && this.hitTimer === 0) {
+        ctx.globalAlpha = Math.floor(this.invincibleTimer * 10) % 2 === 0 ? 0.38 : 1;
+      }
       ctx.imageSmoothingEnabled = false;
       const image = this.resolvePose(
         this.playerState,
-        basePoseForPlayerState(this.playerState)
+        basePoseForPlayerState(this.playerState),
+        this.playerState === PlayerState.HIT
+          ? HIT_RECOVERY_SECONDS - this.hitTimer
+          : this.elapsed
       );
       if (image?.naturalWidth || image?.width) {
         ctx.drawImage(
@@ -256,8 +299,10 @@
       ctx.font = '13px "Microsoft YaHei UI", sans-serif';
       const message = this.state === GameState.READY
         ? '点击宠物或按空格开始'
-        : this.state === GameState.GAME_OVER
-          ? '撞到了！点击或按空格重试'
+        : this.hitTimer > 0
+          ? '撞到障碍 · 正在复活…'
+          : this.invincibleTimer > 0
+            ? `复活无敌 ${this.invincibleTimer.toFixed(1)} 秒`
           : '点击或按空格跳跃 · Esc 退出';
       ctx.fillText(message, area.x + 32, area.y + 70);
       ctx.restore();
@@ -272,9 +317,14 @@
           y: this.player.y + this.player.height / 2,
           vx: 0,
           vy: this.player.vy,
-          rotation: this.playerState === PlayerState.HIT ? 0.55 : 0,
+          rotation: this.playerState === PlayerState.HIT
+            ? 0.55 + (HIT_RECOVERY_SECONDS - this.hitTimer) * 4.2
+            : 0,
           direction: 1,
-          opacity: 1
+          opacity: this.invincibleTimer > 0 &&
+            Math.floor(this.invincibleTimer * 10) % 2 === 0
+            ? 0.38
+            : 1
         }
       };
     }
@@ -286,6 +336,9 @@
         elapsed: this.elapsed,
         score: this.score,
         speed: this.speed,
+        hitTimer: this.hitTimer,
+        invincibleTimer: this.invincibleTimer,
+        hitCount: this.hitCount,
         player: { ...this.player }
       };
     }
@@ -295,6 +348,8 @@
     GameState,
     PlayerState,
     RunnerGame,
-    seededRandom
+    seededRandom,
+    SPAWN_INVINCIBLE_SECONDS,
+    HIT_RECOVERY_SECONDS
   };
 });

@@ -230,8 +230,10 @@
   let networkSequence = 0;
   let receivedDesktopBounds = false;
   let lastNetworkPublish = 0;
+  const NETWORK_PUBLISH_INTERVAL_MS = 50;
   let slingshotLaunched = false;
 
+  const NETWORK_SYNCED_GAME_IDS = new Set(['runner', 'ski-adventure']);
   const remotePets = new Map();
   const interactionParticles = [];
   const petCollider = {
@@ -363,9 +365,10 @@
     sprite,
     resolvePose: resolveLocalPose,
     onFinish: (result) => gameRuntime.emit('state', {
-      phase: 'finished',
+      phase: 'player-hit',
       score: result.score,
-      elapsed: result.elapsed
+      elapsed: result.elapsed,
+      hitCount: result.hitCount
     })
   }));
   gameRegistry.register('ski-adventure', (options) =>
@@ -717,8 +720,28 @@
       animations: new Map(),
       stateAgeMs: Number(snapshot.stateAgeMs) || 0,
       stateReceivedAt: performance.now(),
+      animationKey: null,
+      animationElapsedOffset: 0,
+      animationStartedAt: performance.now(),
       lastSeen: performance.now()
     };
+    const receivedAt = performance.now();
+    const nextBasePose = snapshot.publicPose
+      ? snapshot.basePose
+      : basePoseForState(snapshot.state);
+    const nextAnimationKey = snapshot.publicPose
+      ? `${snapshot.sceneId}:${snapshot.scenePose}:${nextBasePose}`
+      : `${snapshot.state}:${nextBasePose}`;
+    if (remote.animationKey !== nextAnimationKey) {
+      remote.animationKey = nextAnimationKey;
+      remote.animationElapsedOffset = snapshot.publicPose
+        ? 0
+        : (Number(snapshot.stateAgeMs) || 0) / 1000;
+      remote.animationStartedAt = receivedAt;
+    } else if (!snapshot.publicPose) {
+      remote.animationElapsedOffset = (Number(snapshot.stateAgeMs) || 0) / 1000;
+      remote.animationStartedAt = receivedAt;
+    }
     const target = networkSpaceToPoint(
       snapshot.space,
       snapshot.targetDisplayId,
@@ -734,7 +757,7 @@
     remote.vy = target.vy;
     remote.state = snapshot.state;
     remote.stateAgeMs = Number(snapshot.stateAgeMs) || 0;
-    remote.stateReceivedAt = performance.now();
+    remote.stateReceivedAt = receivedAt;
     remote.direction = snapshot.direction || 1;
     remote.seq = Number(snapshot.seq);
     remote.displayName = snapshot.displayName || remote.displayName;
@@ -747,6 +770,8 @@
       remote.sceneId = null;
       remote.scenePose = null;
       remote.basePose = basePoseForState(snapshot.state);
+    } else {
+      remote.basePose = snapshot.basePose;
     }
 
     if (snapshot.asset?.dataUrl && snapshot.asset.hash !== remote.assetHash) {
@@ -815,7 +840,7 @@
   }
 
   function publishNetworkSnapshot(now) {
-    if (now - lastNetworkPublish < 100) return;
+    if (now - lastNetworkPublish < NETWORK_PUBLISH_INTERVAL_MS) return;
     lastNetworkPublish = now;
     window.desktopPet.publishSnapshot({
       petId: 'local',
@@ -842,7 +867,7 @@
   }
 
   function publishGamePose(now) {
-    if (now - lastNetworkPublish < 100) return;
+    if (now - lastNetworkPublish < NETWORK_PUBLISH_INTERVAL_MS) return;
     const pose = gameRuntime.publicPose();
     if (!pose?.transform) return;
     lastNetworkPublish = now;
@@ -1757,8 +1782,8 @@
     const t = now / 1000;
     for (const remote of remotePets.values()) {
       const animationName = remote.basePose || basePoseForState(remote.state);
-      const animationElapsed = remote.stateAgeMs / 1000 +
-        (performance.now() - remote.stateReceivedAt) / 1000;
+      const animationElapsed = remote.animationElapsedOffset +
+        (performance.now() - remote.animationStartedAt) / 1000;
       const image = frameFromAnimation(
         remote.animations,
         animationName,
@@ -1912,10 +1937,9 @@
   });
   window.desktopPet.onPetInteraction(applyInteraction);
   window.desktopPet.onGameEvent((event) => {
-    if (event.kind === 'session.start' && gameRegistry.has(event.gameId) &&
-        !isSpecialSceneActive()) {
-      // A connected peer can advertise a deterministic session. Joining remains
-      // explicit in future room UI; do not force the local user into a game.
+    if (event.kind === 'session.start' &&
+        NETWORK_SYNCED_GAME_IDS.has(event.gameId)) {
+      if (gameRuntime.join(event)) setInteractive(true);
       return;
     }
     gameRuntime.receive(event);
