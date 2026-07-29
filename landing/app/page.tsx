@@ -1,4 +1,4 @@
-import Image from "next/image";
+/* eslint-disable @next/next/no-img-element */
 
 const windowsDownloadUrl =
   "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/v2.0.2/AngryOwlPet-2.0.2-setup.exe";
@@ -67,7 +67,7 @@ export default function Home() {
       <header className="site-header">
         <a className="brand" href="#top" aria-label="pethop 首页">
           <span className="brand-mark">
-            <Image src="/owl.png" alt="" width={34} height={34} priority />
+            <img src="/owl.png" alt="" width={34} height={34} />
           </span>
           <span>pethop</span>
           <span className="version">v2.0.2</span>
@@ -129,11 +129,11 @@ export default function Home() {
               <div className="grid-lines" />
               <div className="visit-screen visit-screen-home">
                 <span className="screen-owner">你的桌面</span>
-                <Image src="/owl.png" alt="你的 pethop 宠物" width={150} height={150} priority />
+                <img src="/owl.png" alt="你的 pethop 宠物" width={150} height={150} />
               </div>
               <div className="visit-screen visit-screen-friend">
                 <span className="screen-owner">朋友的桌面</span>
-                <Image src="/panda.png" alt="朋友的 pethop 宠物" width={150} height={150} />
+                <img src="/panda.png" alt="朋友的 pethop 宠物" width={150} height={150} />
               </div>
             </div>
           </div>
@@ -182,7 +182,7 @@ export default function Home() {
         <div className="machine-visual" aria-label="pethop 宠物个性与状态示意">
           <div className="machine-grid" />
           <div className="machine-node node-main">
-            <Image src="/owl.png" alt="" width={118} height={118} />
+            <img src="/owl.png" alt="" width={118} height={118} />
             <span>此刻心情</span>
             <strong>READY TO PLAY</strong>
           </div>
@@ -232,7 +232,7 @@ export default function Home() {
               </div>
               <div className="pet-image-wrap">
                 <div className="pet-halo" />
-                <Image
+                <img
                   src={pet.image}
                   alt={pet.name}
                   width={360}
@@ -266,7 +266,7 @@ export default function Home() {
                 {game.visual === "physics" && (
                   <>
                     <div className="mini-orbit" />
-                    <Image src="/owl.png" alt="" width={112} height={112} />
+                    <img src="/owl.png" alt="" width={112} height={112} />
                     <span className="speed-line line-a" />
                     <span className="speed-line line-b" />
                     <span className="speed-line line-c" />
@@ -303,11 +303,11 @@ export default function Home() {
             <div className="radar-ring ring-three" />
             <div className="radar-line" />
             <div className="radar-pet pet-local">
-              <Image src="/owl.png" alt="" width={82} height={82} />
+              <img src="/owl.png" alt="" width={82} height={82} />
               <span>本机</span>
             </div>
             <div className="radar-pet pet-remote">
-              <Image src="/panda.png" alt="" width={74} height={74} />
+              <img src="/panda.png" alt="" width={74} height={74} />
               <span>朋友</span>
             </div>
             <i className="signal signal-a" />
@@ -359,7 +359,7 @@ export default function Home() {
       <footer>
         <a className="brand footer-brand" href="#top">
           <span className="brand-mark">
-            <Image src="/owl.png" alt="" width={30} height={30} />
+            <img src="/owl.png" alt="" width={30} height={30} />
           </span>
           <span>pethop</span>
         </a>
