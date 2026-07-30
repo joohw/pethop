@@ -5,6 +5,16 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Platform to build (manual runs do not publish a release)'
+        required: true
+        default: macos
+        type: choice
+        options:
+          - macos
+          - windows
+          - all
 
 permissions:
   contents: read
@@ -33,6 +43,7 @@ jobs:
   build-windows:
     needs: validate
     runs-on: windows-latest
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -53,6 +64,7 @@ jobs:
   build-macos:
     needs: validate
     runs-on: macos-latest
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'windows'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -94,6 +106,7 @@ jobs:
     needs: [validate, build-windows, build-macos]
     runs-on: ubuntu-latest
     environment: release
+    if: github.event_name == 'push'
     env:
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
