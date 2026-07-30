@@ -34,8 +34,11 @@ test("server-renders the pethop product landing page", async () => {
   assert.match(html, /自定义宠物角色/);
   assert.match(html, /自定义互动小游戏/);
   assert.match(html, /和朋友连线/);
-  assert.match(html, /下载 Windows 版/);
-  assert.match(html, /下载 macOS 版/);
+  assert.match(html, /下载推荐版本/);
+  assert.match(html, /Windows/);
+  assert.match(html, /macOS/);
+  assert.match(html, /desktop\/v2\.0\.9\/pethop-2\.0\.9-setup\.exe/);
+  assert.doesNotMatch(html, /AngryOwlPet-2\.0\.2/);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton/i);
 });
 

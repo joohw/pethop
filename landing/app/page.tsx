@@ -1,9 +1,6 @@
 /* eslint-disable @next/next/no-img-element */
 
-const windowsDownloadUrl =
-  "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/v2.0.2/AngryOwlPet-2.0.2-setup.exe";
-const macDownloadUrl =
-  "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/v2.0.2/AngryOwlPet-2.0.2-universal.dmg";
+import { FinalDownloadActions, HeroDownloadActions } from "./download-actions";
 
 const games = [
   {
@@ -70,7 +67,6 @@ export default function Home() {
             <img src="/owl.png" alt="" width={34} height={34} />
           </span>
           <span>pethop</span>
-          <span className="version">v2.0.2</span>
         </a>
         <nav aria-label="主要导航">
           <a href="#personality">个性脾气</a>
@@ -95,22 +91,7 @@ export default function Home() {
             <br />
             也会顺着一张邀请，跑去朋友那里串门。
           </p>
-          <div className="hero-actions">
-            <a
-              className="button primary"
-              href="#download"
-            >
-              把宠物放出来 <span>↓</span>
-            </a>
-            <a
-              className="button text-button"
-              href={windowsDownloadUrl}
-              target="_blank"
-              rel="noreferrer"
-            >
-              下载 Windows 版 <span>↗</span>
-            </a>
-          </div>
+          <HeroDownloadActions />
         </div>
 
         <div className="hero-stage" aria-label="pethop 宠物去朋友桌面串门的场景示意">
@@ -336,24 +317,7 @@ export default function Home() {
 
       <section className="final-cta" id="download">
         <h2>领养你的桌面宠物吧</h2>
-        <div className="final-actions">
-          <a
-            className="button primary large"
-            href={windowsDownloadUrl}
-            target="_blank"
-            rel="noreferrer"
-          >
-            下载 Windows 版 <span>↓</span>
-          </a>
-          <a
-            className="button dark-outline large"
-            href={macDownloadUrl}
-            target="_blank"
-            rel="noreferrer"
-          >
-            下载 macOS 版 <span>↓</span>
-          </a>
-        </div>
+        <FinalDownloadActions />
       </section>
 
       <footer>
