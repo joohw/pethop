@@ -16,23 +16,12 @@
     JUMP_RISE: 'ski-jump-rise',
     JUMP_FALL: 'ski-jump-fall',
     LAND: 'ski-land',
-    TUMBLE: 'ski-tumble',
     HIT: 'ski-hit',
     RESPAWN_FALL: 'ski-respawn-fall'
   });
-  const DOWNHILL_GRADE = 0.46;
-  const SKI_SPEED = 560;
-  const MIN_SKI_SPEED = 440;
-  const MAX_SKI_SPEED = 760;
+  const DOWNHILL_GRADE = 0.4;
+  const SKI_SPEED = 760;
   const TERRAIN_BASE_RATIO = 0.25;
-  const LANDING_TOLERANCE = 0.92;
-  const PERFECT_LANDING_TOLERANCE = 0.32;
-  const BACKFLIP_HOLD_DELAY = 0.18;
-  const COYOTE_TIME = 0.1;
-  const JUMP_BUFFER_TIME = 0.12;
-  const JUMP_FEATURE_SPACING = 1850;
-  const SCENE_FEATURE_SPACING = 2600;
-  const SCENE_FEATURE_LENGTH = 690;
 
   function seededRandom(seed) {
     let value = seed >>> 0;
@@ -52,41 +41,9 @@
 
   function terrainNoise(seed, worldX) {
     const phase = (seed % 997) / 997 * Math.PI * 2;
-    return Math.sin(worldX / 260 + phase) * 55 +
-      Math.sin(worldX / 520 + phase * 1.7) * 65 +
-      Math.sin(worldX / 940 + phase * 0.4) * 45 +
-      Math.sin(worldX / 1550 + phase * 2.3) * 78;
-  }
-
-  function smoothstep(edge0, edge1, value) {
-    const x = clamp((value - edge0) / Math.max(1, edge1 - edge0), 0, 1);
-    return x * x * (3 - 2 * x);
-  }
-
-  function terrainFeatureOffset(seed, worldX) {
-    const phase = 520 + (seed % 431);
-    const local = ((worldX + phase) % JUMP_FEATURE_SPACING + JUMP_FEATURE_SPACING) %
-      JUMP_FEATURE_SPACING;
-    const drop = 78 + (seed % 5) * 6;
-    if (local < 240) return smoothstep(0, 240, local) * drop;
-    if (local < 780) return drop - smoothstep(240, 780, local) * 22;
-    if (local < 1460) return drop - 22 - smoothstep(780, 1460, local) * 34;
-    return drop - 56 - smoothstep(1460, JUMP_FEATURE_SPACING, local) * (drop - 56);
-  }
-
-  function sceneFeatureForIndex(seed, index) {
-    return ['cave', 'bridge', 'roof'][(seed + index * 7) % 3];
-  }
-
-  function clamp(value, min, max) {
-    return Math.max(min, Math.min(max, value));
-  }
-
-  function angleDifference(a, b) {
-    let value = a - b;
-    while (value > Math.PI) value -= Math.PI * 2;
-    while (value < -Math.PI) value += Math.PI * 2;
-    return value;
+    return Math.sin(worldX / 250 + phase) * 34 +
+      Math.sin(worldX / 91 + phase * 1.7) * 13 +
+      Math.sin(worldX / 570 + phase * 0.4) * 22;
   }
 
   function basePoseForPlayerState(state) {
@@ -95,7 +52,6 @@
       [PlayerState.JUMP_RISE]: 'move-up',
       [PlayerState.JUMP_FALL]: 'move-down',
       [PlayerState.LAND]: 'move-right',
-      [PlayerState.TUMBLE]: 'dizzy',
       [PlayerState.HIT]: 'hit',
       [PlayerState.RESPAWN_FALL]: 'move-down'
     };
@@ -130,26 +86,10 @@
       this.nextObstacleX = 720;
       this.obstacleSerial = 0;
       this.obstacles = [];
-      this.backflipHeld = false;
-      this.jumpHoldTime = 0;
-      this.coyoteTimer = 0;
-      this.jumpBufferTimer = 0;
-      this.jumpBufferHeld = false;
+      this.horizontalInput = { left: false, right: false };
       this.deathTimer = 0;
-      this.tumbleTimer = 0;
       this.invincibleTimer = 0;
       this.deathCount = 0;
-      this.trickRotation = 0;
-      this.lastAirRotation = 0;
-      this.completedFlips = 0;
-      this.combo = 0;
-      this.trickScore = 0;
-      this.lastLanding = null;
-      this.landingMessageTimer = 0;
-      this.feedbackParticles = [];
-      this.floatingTexts = [];
-      this.screenShake = 0;
-      this.speedPulse = 0;
       this.player = {
         screenX: 175,
         targetScreenX: 175,
@@ -164,15 +104,11 @@
 
     rules() {
       return {
-        version: 3,
+        version: 1,
         fixedHz: 120,
-        gravity: 1500,
-        jumpSpeed: 760,
-        terrainVersion: 3,
-        speedRange: [MIN_SKI_SPEED, MAX_SKI_SPEED],
-        controls: ['jump'],
-        obstacles: ['rock', 'snowbank', 'crevasse', 'tree'],
-        features: ['jump-drop', 'cave', 'bridge', 'roof']
+        gravity: 1900,
+        jumpSpeed: 690,
+        terrainVersion: 1
       };
     }
 
@@ -190,8 +126,7 @@
         : screenX;
       return area.y + area.height * TERRAIN_BASE_RATIO +
         (projectedX - area.x) * DOWNHILL_GRADE +
-        terrainNoise(this.seed, worldX) +
-        terrainFeatureOffset(this.seed, worldX);
+        terrainNoise(this.seed, worldX);
     }
 
     terrainSlope(worldX, screenX) {
@@ -215,12 +150,6 @@
       this.player.grounded = true;
       this.player.rotation = 0;
       this.playerState = PlayerState.SKI;
-      this.trickRotation = 0;
-      this.lastAirRotation = 0;
-      this.completedFlips = 0;
-      this.coyoteTimer = COYOTE_TIME;
-      this.jumpBufferTimer = 0;
-      this.jumpBufferHeld = false;
     }
 
     handleInput(input, context) {
@@ -228,44 +157,36 @@
         if (this.state === GameState.READY) this.state = GameState.PLAYING;
         return true;
       }
-      if (input.control !== 'jump') return false;
-      if (input.phase === 'stop') {
-        this.backflipHeld = false;
-        this.jumpHoldTime = 0;
-        this.jumpBufferHeld = false;
+      if ((input.control === 'move-left' || input.control === 'move-right') &&
+          input.phase === 'start') {
+        if (this.deathTimer > 0 || this.state === GameState.GAME_OVER) return false;
+        if (this.state === GameState.READY) this.state = GameState.PLAYING;
+        this.horizontalInput[input.control === 'move-left' ? 'left' : 'right'] = true;
         return true;
       }
-      if (input.phase !== 'trigger' && input.phase !== 'start') return false;
+      if ((input.control === 'move-left' || input.control === 'move-right') &&
+          input.phase === 'stop') {
+        this.horizontalInput[input.control === 'move-left' ? 'left' : 'right'] = false;
+        this.player.targetScreenX = this.player.screenX;
+        return true;
+      }
+      if (input.control !== 'jump' || input.phase !== 'trigger') return false;
       if (this.deathTimer > 0) return false;
       if (this.state === GameState.GAME_OVER) this.restart();
       if (this.state === GameState.READY) this.state = GameState.PLAYING;
-      const held = input.phase === 'start';
-      if (!this.player.grounded && this.coyoteTimer <= 0) {
-        this.jumpBufferTimer = JUMP_BUFFER_TIME;
-        this.jumpBufferHeld = held;
-        if (held) {
-          this.backflipHeld = true;
-          this.jumpHoldTime = 0;
-        }
-        return true;
-      }
-      this.beginJump(held);
+      if (!this.player.grounded) return false;
+      this.player.grounded = false;
+      this.player.vy = -690;
+      this.playerState = PlayerState.JUMP_RISE;
       return true;
     }
 
-    beginJump(held = false) {
-      this.backflipHeld = held;
-      this.jumpHoldTime = 0;
-      this.jumpBufferTimer = 0;
-      this.jumpBufferHeld = false;
-      this.coyoteTimer = 0;
-      this.player.grounded = false;
-      this.player.vy = -760;
-      this.trickRotation = 0;
-      this.lastAirRotation = this.player.rotation;
-      this.completedFlips = 0;
-      this.playerState = PlayerState.JUMP_RISE;
-      this.emitSnowBurst(this.player.screenX + this.player.width * 0.45, this.player.y + this.player.height, 8, 1);
+    horizontalBounds() {
+      const area = this.viewport();
+      return {
+        min: area.x + Math.max(72, area.width * 0.07),
+        max: area.x + Math.min(520, area.width * 0.46)
+      };
     }
 
     receive(event) {
@@ -282,26 +203,11 @@
       this.nextObstacleX = 720;
       this.obstacleSerial = 0;
       this.obstacles = [];
-      this.backflipHeld = false;
-      this.jumpHoldTime = 0;
-      this.coyoteTimer = 0;
-      this.jumpBufferTimer = 0;
-      this.jumpBufferHeld = false;
+      this.horizontalInput.left = false;
+      this.horizontalInput.right = false;
       this.deathTimer = 0;
-      this.tumbleTimer = 0;
       this.invincibleTimer = 0;
       this.deathCount = 0;
-      this.trickRotation = 0;
-      this.lastAirRotation = 0;
-      this.completedFlips = 0;
-      this.combo = 0;
-      this.trickScore = 0;
-      this.lastLanding = null;
-      this.landingMessageTimer = 0;
-      this.feedbackParticles = [];
-      this.floatingTexts = [];
-      this.screenShake = 0;
-      this.speedPulse = 0;
       this.resetPlayer();
     }
 
@@ -319,19 +225,7 @@
       const area = this.viewport();
       this.elapsed += dt;
       this.distance += this.speed * dt;
-      this.updateSharedSpeed(dt, area);
-      this.score = this.worldScore() + this.trickScore;
-      this.updateFeedback(dt);
-      if (this.speedPulse > 0) this.speedPulse = Math.max(0, this.speedPulse - dt * 1.7);
-      if (this.jumpBufferTimer > 0) {
-        this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
-      }
-      if (!this.player.grounded && this.coyoteTimer > 0) {
-        this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
-      }
-      if (this.landingMessageTimer > 0) {
-        this.landingMessageTimer = Math.max(0, this.landingMessageTimer - dt);
-      }
+      this.score = Math.floor(this.distance / 10 + this.elapsed * 3);
       if (this.invincibleTimer > 0) {
         this.invincibleTimer = Math.max(0, this.invincibleTimer - dt);
       }
@@ -342,71 +236,42 @@
         this.player.y += this.player.vy * dt;
         this.player.rotation += 5.2 * dt;
         if (this.deathTimer === 0) this.respawnFromTopLeft();
-      } else if (this.tumbleTimer > 0) {
-        this.tumbleTimer = Math.max(0, this.tumbleTimer - dt);
-        this.player.vy += 1550 * dt;
-        this.player.y += this.player.vy * dt;
-        this.player.rotation += 4.4 * dt;
-        this.playerState = PlayerState.TUMBLE;
-        const playerWorldX = this.distance + this.player.screenX - area.x;
-        const groundTop = this.terrainY(playerWorldX, this.player.screenX) -
-          this.player.height;
-        if (this.player.y >= groundTop) {
-          this.player.y = groundTop;
-          this.player.vy = 0;
-        }
-        if (this.tumbleTimer === 0) {
-          this.player.grounded = true;
-          this.playerState = PlayerState.SKI;
-          this.player.rotation = this.terrainSlope(playerWorldX, this.player.screenX);
-        }
       } else {
+        const horizontalDirection =
+          (this.horizontalInput.right ? 1 : 0) -
+          (this.horizontalInput.left ? 1 : 0);
+        const horizontalBounds = this.horizontalBounds();
+        this.player.screenX = Math.max(
+          horizontalBounds.min,
+          Math.min(
+            horizontalBounds.max,
+            this.player.screenX + horizontalDirection * 420 * dt
+          )
+        );
         this.player.targetScreenX = this.player.screenX;
 
         const playerWorldX = this.distance + this.player.screenX - area.x;
         const groundTop = this.terrainY(playerWorldX, this.player.screenX) -
           this.player.height;
         if (!this.player.grounded) {
-          this.player.vy += 1500 * dt;
+          this.player.vy += 1900 * dt;
           this.player.y += this.player.vy * dt;
-          if (this.player.y < area.y + 12) {
-            this.player.y = area.y + 12;
-            if (this.player.vy < 0) this.player.vy = 0;
-          }
-          if (this.backflipHeld) this.jumpHoldTime += dt;
-          const backflipRamp = this.backflipHeld
-            ? clamp((this.jumpHoldTime - BACKFLIP_HOLD_DELAY) / 0.24, 0, 1)
-            : 0;
-          const activeBackflip = -9.4 * backflipRamp;
-          const naturalForwardTilt = this.player.vy < 0 ? 0.16 : 0.54;
-          this.player.rotation += (activeBackflip + naturalForwardTilt) * dt;
-          this.trackAirTrick();
+          this.player.rotation += (this.player.vy < 0 ? -0.4 : 0.5) * dt;
           this.playerState = this.playerState === PlayerState.RESPAWN_FALL
             ? PlayerState.RESPAWN_FALL
             : this.player.vy < 0
               ? PlayerState.JUMP_RISE
               : PlayerState.JUMP_FALL;
-          if (this.player.y >= groundTop - 14 && this.player.vy >= 0) {
-            const slope = this.terrainSlope(playerWorldX, this.player.screenX);
-            const landingError = Math.abs(angleDifference(this.player.rotation, slope));
-            if (landingError <= LANDING_TOLERANCE) {
-              this.player.rotation += angleDifference(slope, this.player.rotation) * 0.45;
-            }
+          if (this.player.y >= groundTop && this.player.vy >= 0) {
             this.player.y = groundTop;
             this.player.vy = 0;
             this.player.grounded = true;
-            this.resolveLanding(slope);
-            this.coyoteTimer = COYOTE_TIME;
-            if (this.jumpBufferTimer > 0 &&
-                this.deathTimer === 0 &&
-                this.tumbleTimer === 0) {
-              this.beginJump(this.jumpBufferHeld);
-            }
+            this.playerState = PlayerState.LAND;
+            this.player.rotation = this.terrainSlope(playerWorldX, this.player.screenX);
           }
         } else {
           this.player.y = groundTop;
           this.player.rotation = this.terrainSlope(playerWorldX, this.player.screenX);
-          this.coyoteTimer = COYOTE_TIME;
           this.playerState = this.playerState === PlayerState.LAND
             ? PlayerState.SKI
             : this.playerState;
@@ -426,108 +291,19 @@
         width: this.player.width - 18,
         height: this.player.height - 12
       };
-      if (this.deathTimer > 0 || this.tumbleTimer > 0 || this.invincibleTimer > 0) return;
+      if (this.deathTimer > 0 || this.invincibleTimer > 0) return;
       for (const obstacle of this.obstacles) {
+        if (obstacle.kind !== 'rock') continue;
         const x = area.x + obstacle.worldX - this.distance;
         const y = this.terrainY(obstacle.worldX, x) - obstacle.height;
         if (playerBox.x < x + obstacle.width &&
             playerBox.x + playerBox.width > x &&
             playerBox.y < y + obstacle.height &&
             playerBox.y + playerBox.height > y) {
-          this.hitObstacle(obstacle);
+          this.beginDeath();
           break;
         }
       }
-    }
-
-    worldScore() {
-      return Math.floor(this.distance / 10 + this.elapsed * 3);
-    }
-
-    updateSharedSpeed(dt, area) {
-      const probeScreenX = area.x + area.width * 0.36;
-      const probeWorldX = this.distance + probeScreenX - area.x;
-      const slope = this.terrainSlope(probeWorldX, probeScreenX);
-      const downhill = clamp(Math.sin(slope) / Math.sin(0.7), -1, 1);
-      const target = clamp(
-        SKI_SPEED + downhill * 145,
-        MIN_SKI_SPEED,
-        MAX_SKI_SPEED
-      );
-      const response = target > this.speed ? 0.75 : 1.05;
-      this.speed += (target - this.speed) * response * dt;
-      this.speed = clamp(this.speed, MIN_SKI_SPEED, MAX_SKI_SPEED);
-    }
-
-    trackAirTrick() {
-      const delta = angleDifference(this.player.rotation, this.lastAirRotation);
-      this.trickRotation += delta;
-      this.lastAirRotation = this.player.rotation;
-      this.completedFlips = Math.floor(Math.abs(this.trickRotation) / (Math.PI * 2));
-    }
-
-    resolveLanding(slope) {
-      const error = Math.abs(angleDifference(this.player.rotation, slope));
-      if (error <= LANDING_TOLERANCE) {
-        const perfect = error <= PERFECT_LANDING_TOLERANCE;
-        const flips = this.completedFlips;
-        this.combo = flips > 0 || perfect ? this.combo + 1 : Math.max(0, this.combo - 1);
-        const landingBonus = (perfect ? 45 : 18) + flips * 120 * Math.max(1, this.combo);
-        this.trickScore += landingBonus;
-        this.lastLanding = {
-          kind: perfect ? 'perfect' : 'safe',
-          flips,
-          combo: this.combo,
-          bonus: landingBonus
-        };
-        this.landingMessageTimer = 1.2;
-        this.emitLandingFeedback(perfect, flips);
-        if (perfect) {
-          this.speedPulse = Math.min(1, this.speedPulse + 0.38 + flips * 0.12);
-          this.screenShake = Math.max(this.screenShake, 0.05);
-          this.emitFloatingText('提速!', this.player.screenX + this.player.width * 0.5, this.player.y - 34, '#fff4a8');
-        }
-        this.player.rotation = slope;
-        this.playerState = PlayerState.LAND;
-        this.score = this.worldScore() + this.trickScore;
-      } else if (this.invincibleTimer > 0) {
-        this.player.rotation = slope;
-        this.playerState = PlayerState.LAND;
-      } else {
-        this.beginTumble('bad-landing');
-      }
-      this.trickRotation = 0;
-      this.lastAirRotation = slope;
-      this.completedFlips = 0;
-    }
-
-    beginTumble(reason = 'stumble') {
-      if (this.tumbleTimer > 0 || this.deathTimer > 0 || this.invincibleTimer > 0) return;
-      this.tumbleTimer = reason === 'snowbank' ? 0.55 : 0.85;
-      this.playerState = PlayerState.TUMBLE;
-      this.player.vy = -90;
-      this.player.grounded = false;
-      this.jumpHoldTime = 0;
-      this.coyoteTimer = 0;
-      this.jumpBufferTimer = 0;
-      this.jumpBufferHeld = false;
-      this.combo = 0;
-      this.lastLanding = { kind: reason, flips: 0, combo: 0, bonus: 0 };
-      this.landingMessageTimer = 1;
-      this.screenShake = reason === 'snowbank' ? 0.12 : 0.2;
-      this.emitSnowBurst(this.player.screenX + this.player.width * 0.5, this.player.y + this.player.height * 0.72, 16, 1.25);
-      this.emitFloatingText(reason === 'snowbank' ? '雪堆!' : '失衡!', this.player.screenX + this.player.width * 0.5, this.player.y - 12, '#ffd3c4');
-      this.backflipHeld = false;
-      this.jumpHoldTime = 0;
-    }
-
-    hitObstacle(obstacle) {
-      if (obstacle.kind === 'tree') return;
-      if (obstacle.kind === 'snowbank') {
-        this.beginTumble('snowbank');
-        return;
-      }
-      this.beginDeath();
     }
 
     beginDeath() {
@@ -537,17 +313,8 @@
       this.playerState = PlayerState.HIT;
       this.player.vy = -180;
       this.player.grounded = false;
-      this.backflipHeld = false;
-      this.jumpHoldTime = 0;
-      this.coyoteTimer = 0;
-      this.jumpBufferTimer = 0;
-      this.jumpBufferHeld = false;
-      this.combo = 0;
-      this.trickRotation = 0;
-      this.completedFlips = 0;
-      this.screenShake = 0.3;
-      this.emitImpact(this.player.screenX + this.player.width * 0.5, this.player.y + this.player.height * 0.5);
-      this.emitFloatingText('撞击!', this.player.screenX + this.player.width * 0.5, this.player.y - 12, '#ffd0c0');
+      this.horizontalInput.left = false;
+      this.horizontalInput.right = false;
       this.onPlayerDeath({
         score: this.score,
         distance: this.distance,
@@ -557,7 +324,8 @@
 
     respawnFromTopLeft() {
       const area = this.viewport();
-      this.player.screenX = area.x + Math.min(175, area.width * 0.2);
+      const bounds = this.horizontalBounds();
+      this.player.screenX = Math.max(bounds.min, area.x + 82);
       this.player.targetScreenX = this.player.screenX;
       this.player.y = area.y + 18;
       this.player.vy = 0;
@@ -565,149 +333,21 @@
       this.player.rotation = 0;
       this.playerState = PlayerState.RESPAWN_FALL;
       this.invincibleTimer = 3;
-      this.tumbleTimer = 0;
-      this.jumpHoldTime = 0;
     }
 
     spawnObstacle() {
-      const roll = this.random();
-      const kind = roll > 0.76
-        ? 'tree'
-        : roll > 0.52
-          ? 'snowbank'
-          : roll > 0.3
-            ? 'crevasse'
-            : 'rock';
-      const variant = Math.floor(this.random() * 6);
-      const size = this.obstacleSize(kind, variant);
+      const isTree = this.random() > 0.57;
+      const width = isTree ? 38 : 46;
+      const height = isTree ? 76 : 36;
       this.obstacles.push({
         id: ++this.obstacleSerial,
-        kind,
-        variant,
+        kind: isTree ? 'tree' : 'rock',
         worldX: this.nextObstacleX,
-        width: size.width,
-        height: size.height
+        width,
+        height
       });
-      const reactionTime = 1.25 + this.random() * 1.05;
-      this.nextObstacleX += Math.max(430, this.speed * reactionTime);
-    }
-
-    obstacleSize(kind, variant = 0) {
-      if (kind === 'tree') {
-        return { width: variant % 3 === 2 ? 56 : 42, height: variant % 3 === 1 ? 94 : 78 };
-      }
-      if (kind === 'snowbank') {
-        return { width: variant % 3 === 1 ? 92 : 68, height: variant % 3 === 2 ? 34 : 24 };
-      }
-      if (kind === 'crevasse') {
-        return { width: variant % 3 === 2 ? 112 : 78, height: variant > 2 ? 30 : 24 };
-      }
-      return { width: variant % 3 === 1 ? 58 : 48, height: variant % 3 === 2 ? 52 : 38 };
-    }
-
-    updateFeedback(dt) {
-      this.screenShake = Math.max(0, this.screenShake - dt);
-      if (this.state === GameState.PLAYING &&
-          this.player.grounded &&
-          this.deathTimer === 0 &&
-          this.tumbleTimer === 0 &&
-          this.sceneTick % 5 === 0) {
-        this.emitSnowTrail();
-      }
-      for (const particle of this.feedbackParticles) {
-        particle.age += dt;
-        particle.x += particle.vx * dt;
-        particle.y += particle.vy * dt;
-        particle.vy += (particle.gravity || 0) * dt;
-      }
-      this.feedbackParticles = this.feedbackParticles.filter((particle) => particle.age < particle.life);
-      for (const text of this.floatingTexts) {
-        text.age += dt;
-        text.y -= 38 * dt;
-      }
-      this.floatingTexts = this.floatingTexts.filter((text) => text.age < text.life);
-    }
-
-    emitSnowTrail() {
-      const footX = this.player.screenX + this.player.width * 0.46;
-      const footY = this.player.y + this.player.height - 2;
-      this.feedbackParticles.push({
-        x: footX - 22,
-        y: footY,
-        vx: -this.speed * (0.18 + this.speedPulse * 0.08),
-        vy: -18,
-        radius: 3,
-        color: 'rgba(235, 250, 255, 0.85)',
-        age: 0,
-        life: 0.42,
-        gravity: 55
-      });
-      this.feedbackParticles.push({
-        x: footX + 18,
-        y: footY + 2,
-        vx: -this.speed * (0.14 + this.speedPulse * 0.06),
-        vy: -12,
-        radius: 2.4,
-        color: 'rgba(183, 225, 243, 0.72)',
-        age: 0,
-        life: 0.35,
-        gravity: 50
-      });
-    }
-
-    emitSnowBurst(x, y, count, force = 1) {
-      for (let index = 0; index < count; index += 1) {
-        const angle = -Math.PI * 0.9 + (Math.PI * 0.8 * index) / Math.max(1, count - 1);
-        const speed = (75 + (index % 5) * 18) * force;
-        this.feedbackParticles.push({
-          x,
-          y,
-          vx: Math.cos(angle) * speed - this.speed * 0.08,
-          vy: Math.sin(angle) * speed,
-          radius: 2.5 + (index % 4),
-          color: index % 3 === 0 ? '#ffffff' : '#ccefff',
-          age: 0,
-          life: 0.55,
-          gravity: 150
-        });
-      }
-    }
-
-    emitLandingFeedback(perfect, flips) {
-      const x = this.player.screenX + this.player.width * 0.5;
-      const y = this.player.y + this.player.height;
-      this.emitSnowBurst(x, y, perfect ? 22 : 14, perfect ? 1.35 : 1);
-      if (perfect || flips > 0) {
-        this.emitFloatingText(
-          flips > 0 ? `${flips}圈翻转!` : '完美!',
-          x,
-          this.player.y - 16,
-          perfect ? '#fff4a8' : '#d9fff7'
-        );
-      }
-    }
-
-    emitImpact(x, y) {
-      const colors = ['#fff8e8', '#c8efff', '#83bdda'];
-      for (let index = 0; index < 20; index += 1) {
-        const angle = (Math.PI * 2 * index) / 20;
-        const speed = 90 + (index % 6) * 22;
-        this.feedbackParticles.push({
-          x,
-          y,
-          vx: Math.cos(angle) * speed - this.speed * 0.08,
-          vy: Math.sin(angle) * speed,
-          radius: 2 + (index % 4),
-          color: colors[index % colors.length],
-          age: 0,
-          life: 0.5,
-          gravity: 170
-        });
-      }
-    }
-
-    emitFloatingText(text, x, y, color) {
-      this.floatingTexts.push({ text, x, y, color, age: 0, life: 1 });
+      const reactionTime = 1.05 + this.random() * 0.85;
+      this.nextObstacleX += Math.max(360, this.speed * reactionTime);
     }
 
     drawTerrain(ctx, area) {
@@ -751,45 +391,56 @@
 
       drawLayer({
         baseRatio: 0.53,
-        height: area.height * 0.16,
-        period: 520,
-        parallax: 0.012,
-        color: 'rgba(103, 145, 172, 0.16)'
+        height: area.height * 0.2,
+        period: 440,
+        parallax: 0.035,
+        color: 'rgba(91, 139, 171, 0.28)'
       });
       drawLayer({
         baseRatio: 0.59,
-        height: area.height * 0.12,
-        period: 410,
-        parallax: 0.025,
-        color: 'rgba(167, 205, 224, 0.18)'
+        height: area.height * 0.16,
+        period: 330,
+        parallax: 0.075,
+        color: 'rgba(149, 194, 216, 0.38)'
       });
     }
 
     draw(ctx) {
       const area = this.viewport();
       ctx.save();
-      if (this.screenShake > 0) {
-        const shake = Math.sin(this.elapsed * 110) * this.screenShake * 9;
-        ctx.translate(shake, -shake * 0.4);
-      }
       const sky = ctx.createLinearGradient(0, area.y, 0, area.y + area.height);
-      sky.addColorStop(0, 'rgba(94, 167, 207, 0.12)');
-      sky.addColorStop(1, 'rgba(222, 246, 255, 0.06)');
+      sky.addColorStop(0, 'rgba(81, 166, 215, 0.2)');
+      sky.addColorStop(1, 'rgba(209, 241, 255, 0.08)');
       ctx.fillStyle = sky;
       ctx.fillRect(area.x, area.y, area.width, area.height);
       this.drawMountains(ctx, area);
-      this.drawSpeedLines(ctx, area);
-      this.drawSceneFeatures(ctx, area);
       this.drawTerrain(ctx, area);
 
       for (const obstacle of this.obstacles) {
         const x = area.x + obstacle.worldX - this.distance;
         if (x < area.x - 80 || x > area.x + area.width + 80) continue;
         const ground = this.terrainY(obstacle.worldX, x);
-        const slope = this.terrainSlope(obstacle.worldX, x);
-        this.drawObstacle(ctx, obstacle, x, ground, slope);
+        if (obstacle.kind === 'tree') {
+          ctx.globalAlpha = 0.72;
+          ctx.fillStyle = '#6b4229';
+          ctx.fillRect(x + 15, ground - 34, 8, 34);
+          ctx.fillStyle = '#287a62';
+          ctx.beginPath();
+          ctx.moveTo(x + 19, ground - obstacle.height);
+          ctx.lineTo(x, ground - 25);
+          ctx.lineTo(x + obstacle.width, ground - 25);
+          ctx.closePath();
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.fillStyle = '#71818a';
+          ctx.beginPath();
+          ctx.roundRect(x, ground - obstacle.height, obstacle.width, obstacle.height, 12);
+          ctx.fill();
+          ctx.fillStyle = '#aebbc1';
+          ctx.fillRect(x + 9, ground - obstacle.height + 8, obstacle.width - 20, 5);
+        }
       }
-      this.drawFeedback(ctx);
 
       ctx.save();
       ctx.translate(
@@ -802,7 +453,12 @@
       if (this.invincibleTimer > 0 && this.deathTimer === 0) {
         ctx.globalAlpha = Math.floor(this.invincibleTimer * 10) % 2 === 0 ? 0.38 : 1;
       }
-      this.drawSkiBoard(ctx);
+      ctx.strokeStyle = '#e6533d';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-30, 30);
+      ctx.lineTo(34, 34);
+      ctx.stroke();
       ctx.imageSmoothingEnabled = false;
       const image = this.resolvePose(
         this.playerState,
@@ -830,324 +486,13 @@
       );
       ctx.font = '13px "Microsoft YaHei UI", sans-serif';
       const message = this.state === GameState.READY
-        ? '按住空格出发并后空翻'
+        ? '点击或按空格出发 · ← → 左右移动'
         : this.deathTimer > 0
           ? '撞到岩石 · 正在复活…'
           : this.invincibleTimer > 0
             ? `复活无敌 ${this.invincibleTimer.toFixed(1)} 秒`
-            : '按住空格后空翻 · 松开自然前倾 · Esc 退出';
+            : '空格跳跃 · ← → 左右移动 · Esc 退出';
       ctx.fillText(message, area.x + 32, area.y + 72);
-      if (this.landingMessageTimer > 0 && this.lastLanding) {
-        ctx.font = 'bold 17px "Microsoft YaHei UI", sans-serif';
-        ctx.fillStyle = this.lastLanding.kind === 'perfect'
-          ? '#fff4a8'
-          : this.lastLanding.kind === 'safe'
-            ? '#d9fff7'
-            : '#ffd3c4';
-        const label = this.lastLanding.kind === 'perfect'
-          ? `完美落地 +${this.lastLanding.bonus}`
-          : this.lastLanding.kind === 'safe'
-            ? `安全落地 +${this.lastLanding.bonus}`
-            : this.lastLanding.kind === 'snowbank'
-              ? '雪堆绊倒'
-              : '落地失衡';
-        ctx.fillText(label, area.x + 32, area.y + 98);
-      }
-      ctx.restore();
-    }
-
-    drawSpeedLines(ctx, area) {
-      if (this.state !== GameState.PLAYING ||
-          (this.speed < MAX_SKI_SPEED - 40 && this.speedPulse <= 0)) return;
-      ctx.save();
-      ctx.strokeStyle = `rgba(235, 250, 255, ${0.12 + this.speedPulse * 0.16})`;
-      ctx.lineWidth = this.speedPulse > 0 ? 1.5 : 1;
-      const offset = (this.distance * (0.9 + this.speedPulse * 0.55)) % 220;
-      for (let y = area.y + 120; y < area.y + area.height * 0.64; y += 130) {
-        for (let x = area.x - offset; x < area.x + area.width + 280; x += 280) {
-          ctx.beginPath();
-          ctx.moveTo(x, y);
-          ctx.lineTo(x + 42 + this.speedPulse * 26, y + 9);
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-    }
-
-    drawSkiBoard(ctx) {
-      ctx.save();
-      ctx.translate(1, 32);
-      ctx.rotate(0.06);
-      const width = 72;
-      const height = 8;
-      const x = -width / 2;
-      const y = -height / 2;
-      const radius = height / 2;
-      ctx.fillStyle = '#d94a35';
-      ctx.beginPath();
-      ctx.roundRect(x, y, width, height, radius);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255, 210, 170, 0.82)';
-      ctx.beginPath();
-      ctx.roundRect(x + 8, y + 1, width - 18, 2, 1);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(91, 31, 24, 0.28)';
-      ctx.beginPath();
-      ctx.roundRect(x + 6, y + height - 2, width - 12, 2, 1);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    drawSceneFeatures(ctx, area) {
-      const startIndex = Math.floor((this.distance - SCENE_FEATURE_LENGTH) / SCENE_FEATURE_SPACING) - 1;
-      const endIndex = Math.ceil((this.distance + area.width + SCENE_FEATURE_LENGTH) / SCENE_FEATURE_SPACING) + 1;
-      for (let index = startIndex; index <= endIndex; index += 1) {
-        const featureStart = index * SCENE_FEATURE_SPACING + 980 + (this.seed % 317);
-        const featureEnd = featureStart + SCENE_FEATURE_LENGTH;
-        const x0 = area.x + featureStart - this.distance;
-        const x1 = area.x + featureEnd - this.distance;
-        if (x1 < area.x - 80 || x0 > area.x + area.width + 80) continue;
-        const type = sceneFeatureForIndex(this.seed, index);
-        if (type === 'cave') this.drawCaveFeature(ctx, area, x0, x1, index);
-        else if (type === 'bridge') this.drawBridgeFeature(ctx, area, x0, x1, index);
-        else this.drawRoofFeature(ctx, area, x0, x1, index);
-      }
-    }
-
-    drawCaveFeature(ctx, area, x0, x1, index) {
-      const top = area.y + 8;
-      const base = area.y + area.height * 0.32;
-      const width = x1 - x0;
-      ctx.save();
-      const wall = ctx.createLinearGradient(0, top, 0, base + 60);
-      wall.addColorStop(0, 'rgba(35, 58, 73, 0.44)');
-      wall.addColorStop(1, 'rgba(64, 92, 105, 0.12)');
-      ctx.fillStyle = wall;
-      const visibleLeft = Math.max(area.x, x0);
-      const visibleRight = Math.min(area.x + area.width, x1);
-      if (visibleRight > visibleLeft) {
-        ctx.fillRect(visibleLeft, top, visibleRight - visibleLeft, base - top);
-      }
-      ctx.fillStyle = 'rgba(28, 45, 57, 0.74)';
-      ctx.beginPath();
-      ctx.moveTo(x0, top);
-      for (let x = x0; x <= x1 + 18; x += 42) {
-        const spike = 28 + ((Math.floor((x + index * 31) / 42) % 4) * 11);
-        ctx.lineTo(x, base - spike);
-        ctx.lineTo(x + 21, base - 10);
-      }
-      ctx.lineTo(x1, top);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = 'rgba(201, 235, 246, 0.22)';
-      for (let x = x0 + 54; x < x1; x += 118) {
-        ctx.beginPath();
-        ctx.ellipse(x, base - 32, 26, 5, -0.12, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    drawBridgeFeature(ctx, area, x0, x1) {
-      const y = area.y + area.height * 0.42;
-      ctx.save();
-      ctx.strokeStyle = 'rgba(119, 82, 49, 0.5)';
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(x0, y);
-      ctx.lineTo(x1, y + 18);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(94, 64, 42, 0.38)';
-      ctx.lineWidth = 3;
-      for (let x = x0 + 28; x < x1; x += 78) {
-        ctx.beginPath();
-        ctx.moveTo(x, y - 2);
-        ctx.lineTo(x - 18, area.y + area.height * 0.62);
-        ctx.moveTo(x, y - 2);
-        ctx.lineTo(x + 26, area.y + area.height * 0.62);
-        ctx.stroke();
-      }
-      ctx.fillStyle = 'rgba(242, 250, 255, 0.55)';
-      ctx.fillRect(x0, y - 8, x1 - x0, 4);
-      ctx.restore();
-    }
-
-    drawRoofFeature(ctx, area, x0, x1) {
-      const y = area.y + area.height * 0.28;
-      ctx.save();
-      ctx.fillStyle = 'rgba(128, 78, 45, 0.28)';
-      ctx.beginPath();
-      ctx.moveTo(x0, y);
-      ctx.lineTo(x1, y + 34);
-      ctx.lineTo(x1, y + 62);
-      ctx.lineTo(x0, y + 28);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(91, 54, 34, 0.42)';
-      ctx.lineWidth = 4;
-      for (let x = x0; x < x1; x += 70) {
-        ctx.beginPath();
-        ctx.moveTo(x, y + 4);
-        ctx.lineTo(x + 40, y + 42);
-        ctx.stroke();
-      }
-      ctx.fillStyle = 'rgba(235, 248, 252, 0.46)';
-      ctx.fillRect(x0 + 18, y + 48, Math.max(0, x1 - x0 - 36), 4);
-      ctx.restore();
-    }
-
-    drawFeedback(ctx) {
-      for (const particle of this.feedbackParticles) {
-        const ratio = 1 - particle.age / particle.life;
-        ctx.globalAlpha = Math.max(0, ratio);
-        ctx.fillStyle = particle.color;
-        ctx.beginPath();
-        ctx.arc(particle.x, particle.y, particle.radius * (0.55 + ratio * 0.45), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-      ctx.font = 'bold 18px "Microsoft YaHei UI", sans-serif';
-      ctx.textAlign = 'center';
-      for (const text of this.floatingTexts) {
-        const ratio = 1 - text.age / text.life;
-        ctx.globalAlpha = Math.max(0, ratio);
-        ctx.fillStyle = text.color;
-        ctx.fillText(text.text, text.x, text.y);
-      }
-      ctx.globalAlpha = 1;
-      ctx.textAlign = 'start';
-    }
-
-    drawObstacle(ctx, obstacle, x, ground, slope = 0) {
-      const width = obstacle.width;
-      const height = obstacle.height;
-      const variant = Number(obstacle.variant) || 0;
-      ctx.save();
-      ctx.translate(x + width * 0.5, ground + 1);
-      ctx.rotate(slope);
-      const left = -width * 0.5;
-
-      if (obstacle.kind === 'tree') {
-        ctx.globalAlpha = 0.72;
-        ctx.fillStyle = '#6b4229';
-        ctx.fillRect(-4, -38, 8, 38);
-        ctx.fillStyle = '#287a62';
-        ctx.beginPath();
-        ctx.moveTo(0, -height);
-        ctx.lineTo(left, -27);
-        ctx.lineTo(left + width, -27);
-        ctx.closePath();
-        ctx.fill();
-        if (variant > 2) {
-          ctx.fillStyle = '#1f684f';
-          ctx.beginPath();
-          ctx.moveTo(3, -height * 0.86);
-          ctx.lineTo(left + 7, -47);
-          ctx.lineTo(left + width - 8, -43);
-          ctx.closePath();
-          ctx.fill();
-        }
-        ctx.fillStyle = 'rgba(231, 250, 255, 0.82)';
-        ctx.beginPath();
-        ctx.moveTo(0, -height + 10);
-        ctx.lineTo(left + width * 0.18, -39);
-        ctx.lineTo(left + width * 0.76, -39);
-        ctx.closePath();
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.restore();
-        return;
-      }
-
-      if (obstacle.kind === 'snowbank') {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-        ctx.beginPath();
-        ctx.ellipse(
-          0,
-          -height * 0.35,
-          width * 0.5,
-          height * 0.68,
-          0,
-          Math.PI,
-          0
-        );
-        ctx.fill();
-        if (variant > 2) {
-          ctx.beginPath();
-          ctx.ellipse(
-            left + width * 0.75,
-            -height * 0.42,
-            width * 0.28,
-            height * 0.5,
-            0,
-            Math.PI,
-            0
-          );
-          ctx.fill();
-        }
-        ctx.fillStyle = 'rgba(139, 205, 229, 0.5)';
-        ctx.fillRect(left + 8, -7, width - 16, 3);
-        ctx.restore();
-        return;
-      }
-
-      if (obstacle.kind === 'crevasse') {
-        const y = -height * 0.55;
-        const gradient = ctx.createLinearGradient(0, y, 0, 8);
-        gradient.addColorStop(0, '#7bc6e8');
-        gradient.addColorStop(1, '#183f62');
-        ctx.fillStyle = gradient;
-        ctx.beginPath();
-        ctx.moveTo(left, y + 5);
-        ctx.lineTo(left + width * 0.18, y);
-        ctx.lineTo(left + width * 0.42, y + (variant > 2 ? 13 : 8));
-        ctx.lineTo(left + width * 0.66, y + 2);
-        ctx.lineTo(left + width, y + 7);
-        ctx.lineTo(left + width - 7, 4);
-        ctx.lineTo(left + 4, 0);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(229, 250, 255, 0.8)';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        if (variant > 2) {
-          ctx.strokeStyle = 'rgba(183, 232, 255, 0.62)';
-          ctx.beginPath();
-          ctx.moveTo(left + width * 0.24, y + 5);
-          ctx.lineTo(left + width * 0.38, -2);
-          ctx.moveTo(left + width * 0.7, y + 6);
-          ctx.lineTo(left + width * 0.58, 1);
-          ctx.stroke();
-        }
-        ctx.restore();
-        return;
-      }
-
-      if (variant > 2) {
-        ctx.fillStyle = '#8a6b50';
-        ctx.beginPath();
-        ctx.roundRect(left + 2, -height + 6, width - 4, height - 8, 10);
-        ctx.fill();
-        ctx.strokeStyle = '#5c422f';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(left + 10, -height + 13);
-        ctx.lineTo(left + width - 12, -12);
-        ctx.moveTo(left + width * 0.3, -height + 8);
-        ctx.lineTo(left + width * 0.18, -8);
-        ctx.stroke();
-        ctx.fillStyle = 'rgba(238, 250, 255, 0.65)';
-        ctx.fillRect(left + 8, -height + 4, width - 18, 5);
-      } else {
-        ctx.fillStyle = variant === 1 ? '#5d8193' : '#687985';
-        ctx.beginPath();
-        ctx.roundRect(left, -height, width, height, 12);
-        ctx.fill();
-        ctx.fillStyle = variant === 1 ? '#bfe5f0' : '#aebbc1';
-        ctx.fillRect(left + 9, -height + 8, width - 20, 5);
-        ctx.fillStyle = 'rgba(45, 61, 70, 0.32)';
-        ctx.fillRect(left + 6, -9, width - 12, 5);
-      }
       ctx.restore();
     }
 
@@ -1212,11 +557,7 @@
       for (const obstacle of snapshot.obstacles) {
         if (!obstacle ||
             !Number.isInteger(obstacle.id) ||
-            !['tree', 'rock', 'snowbank', 'crevasse'].includes(obstacle.kind) ||
-            (obstacle.variant !== undefined &&
-              (!Number.isInteger(Number(obstacle.variant)) ||
-                Number(obstacle.variant) < 0 ||
-                Number(obstacle.variant) > 8)) ||
+            (obstacle.kind !== 'tree' && obstacle.kind !== 'rock') ||
             !Number.isFinite(obstacle.worldX) ||
             obstacle.worldX < snapshot.distance - 1000 ||
             obstacle.worldX > snapshot.distance + 100000 ||
@@ -1233,12 +574,14 @@
       this.state = snapshot.gameState;
       this.elapsed = snapshot.elapsed;
       this.distance = snapshot.distance;
+      this.score = Number.isFinite(snapshot.score)
+        ? Number(snapshot.score)
+        : Math.floor(this.distance / 10 + this.elapsed * 3);
       this.speed = snapshot.speed;
       this.nextObstacleX = snapshot.nextObstacleX;
       this.obstacleSerial = snapshot.obstacleSerial;
       this.obstacles = obstacles;
       this.random.setState(snapshot.randomState);
-      this.score = this.worldScore() + this.trickScore;
       this.accumulator = 0;
       if (wasFresh) {
         this.resetPlayer();
@@ -1263,16 +606,8 @@
         speed: this.speed,
         nextObstacleX: this.nextObstacleX,
         deathTimer: this.deathTimer,
-        tumbleTimer: this.tumbleTimer,
         invincibleTimer: this.invincibleTimer,
         deathCount: this.deathCount,
-        combo: this.combo,
-        trickScore: this.trickScore,
-        completedFlips: this.completedFlips,
-        lastLanding: this.lastLanding && { ...this.lastLanding },
-        speedPulse: this.speedPulse,
-        jumpBufferTimer: this.jumpBufferTimer,
-        coyoteTimer: this.coyoteTimer,
         player: { ...this.player },
         obstacles: this.obstacles.map((obstacle) => ({ ...obstacle }))
       };

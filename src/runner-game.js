@@ -13,7 +13,6 @@
 
   const PlayerState = Object.freeze({
     RUN: 'runner-run',
-    DUCK: 'runner-duck',
     JUMP_RISE: 'runner-jump-rise',
     JUMP_FALL: 'runner-jump-fall',
     LAND: 'runner-land',
@@ -21,8 +20,6 @@
   });
   const SPAWN_INVINCIBLE_SECONDS = 3;
   const HIT_RECOVERY_SECONDS = 1.15;
-  const STANDING_PLAYER = Object.freeze({ width: 62, height: 68 });
-  const DUCKING_PLAYER = Object.freeze({ width: 78, height: 44 });
 
   function seededRandom(seed) {
     let value = seed >>> 0;
@@ -50,7 +47,6 @@
   function basePoseForPlayerState(state) {
     const poses = {
       [PlayerState.RUN]: 'move-right',
-      [PlayerState.DUCK]: 'move-down',
       [PlayerState.JUMP_RISE]: 'move-up',
       [PlayerState.JUMP_FALL]: 'move-down',
       [PlayerState.LAND]: 'move-right',
@@ -89,18 +85,7 @@
       this.hitTimer = 0;
       this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
       this.hitCount = 0;
-      this.feedbackParticles = [];
-      this.floatingTexts = [];
-      this.screenShake = 0;
-      this.player = {
-        x: 140,
-        y: 0,
-        vy: 0,
-        width: STANDING_PLAYER.width,
-        height: STANDING_PLAYER.height,
-        grounded: true,
-        ducking: false
-      };
+      this.player = { x: 140, y: 0, vy: 0, width: 62, height: 68, grounded: true };
     }
 
     rules() {
@@ -108,9 +93,7 @@
         version: 2,
         fixedHz: 120,
         gravity: 2200,
-        jumpSpeed: 820,
-        controls: ['jump', 'duck'],
-        obstacleTypes: ['cactus', 'rock', 'ptero']
+        jumpSpeed: 820
       };
     }
 
@@ -127,9 +110,6 @@
       this.player.y = this.groundY() - this.player.height;
       this.player.vy = 0;
       this.player.grounded = true;
-      this.player.ducking = false;
-      this.player.width = STANDING_PLAYER.width;
-      this.player.height = STANDING_PLAYER.height;
       this.playerState = PlayerState.RUN;
     }
 
@@ -143,24 +123,15 @@
         if (this.state === GameState.READY) this.state = GameState.PLAYING;
         return true;
       }
-      if (input.control === 'duck') {
-        if (input.phase !== 'start' && input.phase !== 'stop') return false;
-        if (this.state === GameState.GAME_OVER) return false;
-        if (this.state === GameState.READY) this.state = GameState.PLAYING;
-        this.setDucking(input.phase === 'start');
-        return true;
-      }
       if (input.control !== 'jump' || input.phase !== 'trigger') return false;
       if (this.state === GameState.GAME_OVER) {
         this.restart();
       }
       if (this.state === GameState.READY) this.state = GameState.PLAYING;
       if (!this.player.grounded) return false;
-      this.setDucking(false);
       this.player.grounded = false;
       this.player.vy = -820;
       this.playerState = PlayerState.JUMP_RISE;
-      this.emitDust(this.player.x + this.player.width * 0.45, this.groundY() - 4, 7, '#f2d99a');
       return true;
     }
 
@@ -183,26 +154,7 @@
       this.hitTimer = 0;
       this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
       this.hitCount = 0;
-      this.feedbackParticles = [];
-      this.floatingTexts = [];
-      this.screenShake = 0;
       this.resetPlayer();
-    }
-
-    setDucking(value) {
-      const ducking = Boolean(value) && this.player.grounded && this.hitTimer === 0;
-      if (this.player.ducking === ducking) return;
-      const footY = this.player.y + this.player.height;
-      const centerX = this.player.x + this.player.width / 2;
-      this.player.ducking = ducking;
-      this.player.width = ducking ? DUCKING_PLAYER.width : STANDING_PLAYER.width;
-      this.player.height = ducking ? DUCKING_PLAYER.height : STANDING_PLAYER.height;
-      this.player.x = centerX - this.player.width / 2;
-      this.player.y = footY - this.player.height;
-      if (this.player.grounded) {
-        this.player.y = this.groundY() - this.player.height;
-        this.playerState = ducking ? PlayerState.DUCK : PlayerState.RUN;
-      }
     }
 
     update(dt) {
@@ -219,7 +171,6 @@
       this.elapsed += dt;
       this.score = Math.floor(this.elapsed * 10);
       this.speed = Math.min(720, 300 + this.elapsed * 8);
-      this.updateFeedback(dt);
       if (this.invincibleTimer > 0) {
         this.invincibleTimer = Math.max(0, this.invincibleTimer - dt);
       }
@@ -235,9 +186,6 @@
       } else if (!this.player.grounded) {
         this.player.vy += 2200 * dt;
         this.player.y += this.player.vy * dt;
-        this.player.ducking = false;
-        this.player.width = STANDING_PLAYER.width;
-        this.player.height = STANDING_PLAYER.height;
         this.playerState = this.player.vy < 0
           ? PlayerState.JUMP_RISE
           : PlayerState.JUMP_FALL;
@@ -247,11 +195,7 @@
           this.player.vy = 0;
           this.player.grounded = true;
           this.playerState = PlayerState.LAND;
-          this.emitDust(this.player.x + this.player.width * 0.5, this.groundY() - 3, 12, '#f4dfaa');
-          this.emitFloatingText('落地!', this.player.x + this.player.width * 0.5, this.player.y - 10, '#fff2a8');
         }
-      } else if (this.player.ducking) {
-        this.playerState = PlayerState.DUCK;
       } else if (this.playerState === PlayerState.LAND) {
         this.playerState = PlayerState.RUN;
       }
@@ -277,9 +221,6 @@
       this.playerState = PlayerState.HIT;
       this.player.vy = -180;
       this.player.grounded = false;
-      this.screenShake = 0.28;
-      this.emitImpact(this.player.x + this.player.width * 0.5, this.player.y + this.player.height * 0.55);
-      this.emitFloatingText('碰撞!', this.player.x + this.player.width * 0.5, this.player.y - 12, '#ffd2bd');
       this.onFinish({
         score: this.score,
         elapsed: this.elapsed,
@@ -289,267 +230,40 @@
 
     spawnObstacle() {
       const area = this.viewport();
-      const roll = this.random();
-      const canSpawnAir = this.elapsed > 5.5 && this.speed > 340;
-      const type = canSpawnAir && roll > 0.64
-        ? 'ptero'
-        : roll > 0.32
-          ? 'cactus'
-          : 'rock';
-      const variant = Math.floor(this.random() * 3);
-      const dimensions = this.obstacleDimensions(type, variant);
-      const yOffset = type === 'ptero'
-        ? [50, 60, 92][variant]
-        : 0;
+      const tall = this.random() > 0.58;
+      const width = tall ? 34 : 44;
+      const height = tall ? 70 : 48;
       this.obstacles.push({
         id: ++this.obstacleSerial,
-        type,
-        variant,
         x: area.x + area.width + 30,
-        y: this.groundY() - dimensions.height - yOffset,
-        width: dimensions.width,
-        height: dimensions.height,
-        yOffset
+        y: this.groundY() - height,
+        width,
+        height
       });
       const reactionTime = 0.95 + this.random() * 0.65;
       this.spawnDistance = Math.max(310, this.speed * reactionTime);
-    }
-
-    obstacleDimensions(type, variant = 0) {
-      if (type === 'ptero') return { width: 64, height: variant === 2 ? 34 : 38 };
-      if (type === 'rock') return { width: variant === 1 ? 50 : 42, height: variant === 2 ? 38 : 34 };
-      return {
-        width: variant === 2 ? 58 : variant === 1 ? 44 : 34,
-        height: variant === 0 ? 68 : 58
-      };
-    }
-
-    updateFeedback(dt) {
-      this.screenShake = Math.max(0, this.screenShake - dt);
-      for (const particle of this.feedbackParticles) {
-        particle.age += dt;
-        particle.x += particle.vx * dt;
-        particle.y += particle.vy * dt;
-        particle.vy += (particle.gravity || 0) * dt;
-      }
-      this.feedbackParticles = this.feedbackParticles.filter((particle) => particle.age < particle.life);
-      for (const text of this.floatingTexts) {
-        text.age += dt;
-        text.y -= 34 * dt;
-      }
-      this.floatingTexts = this.floatingTexts.filter((text) => text.age < text.life);
-    }
-
-    emitDust(x, y, count, color) {
-      for (let index = 0; index < count; index += 1) {
-        const spread = (index / Math.max(1, count - 1) - 0.5) * 2;
-        this.feedbackParticles.push({
-          x,
-          y,
-          vx: -this.speed * 0.18 + spread * 95,
-          vy: -30 - Math.abs(spread) * 28,
-          radius: 3 + (index % 3),
-          color,
-          age: 0,
-          life: 0.45 + (index % 4) * 0.04,
-          gravity: 120
-        });
-      }
-    }
-
-    emitImpact(x, y) {
-      const colors = ['#ffd2bd', '#fff2a8', '#d77854'];
-      for (let index = 0; index < 18; index += 1) {
-        const angle = (Math.PI * 2 * index) / 18;
-        const speed = 90 + (index % 5) * 24;
-        this.feedbackParticles.push({
-          x,
-          y,
-          vx: Math.cos(angle) * speed - this.speed * 0.08,
-          vy: Math.sin(angle) * speed,
-          radius: 2 + (index % 4),
-          color: colors[index % colors.length],
-          age: 0,
-          life: 0.42,
-          gravity: 180
-        });
-      }
-    }
-
-    emitFloatingText(text, x, y, color) {
-      this.floatingTexts.push({ text, x, y, color, age: 0, life: 0.9 });
-    }
-
-    drawBackground(ctx, area, ground) {
-      const sky = ctx.createLinearGradient(0, area.y, 0, ground);
-      sky.addColorStop(0, 'rgba(255, 244, 216, 0.28)');
-      sky.addColorStop(0.55, 'rgba(255, 220, 159, 0.18)');
-      sky.addColorStop(1, 'rgba(200, 128, 72, 0.16)');
-      ctx.fillStyle = sky;
-      ctx.fillRect(area.x, area.y, area.width, Math.max(0, ground - area.y));
-
-      this.drawParallaxHills(ctx, area, ground, 0.12, '#6f8f89', 132);
-      this.drawParallaxHills(ctx, area, ground, 0.22, '#917861', 84);
-
-      ctx.fillStyle = 'rgba(255, 248, 224, 0.72)';
-      for (let index = 0; index < 5; index += 1) {
-        const base = area.x + ((index * 260 - this.elapsed * this.speed * 0.08) % (area.width + 320));
-        const x = base < area.x - 180 ? base + area.width + 320 : base;
-        const y = area.y + 58 + (index % 3) * 32;
-        ctx.beginPath();
-        ctx.ellipse(x, y, 42, 12, 0, 0, Math.PI * 2);
-        ctx.ellipse(x + 34, y + 2, 30, 10, 0, 0, Math.PI * 2);
-        ctx.ellipse(x - 30, y + 4, 24, 8, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    drawParallaxHills(ctx, area, ground, factor, color, height) {
-      const width = 260;
-      const offset = (this.elapsed * this.speed * factor) % width;
-      ctx.fillStyle = color;
-      ctx.globalAlpha = factor < 0.2 ? 0.28 : 0.34;
-      ctx.beginPath();
-      ctx.moveTo(area.x, ground);
-      for (let x = area.x - offset - width; x <= area.x + area.width + width; x += width) {
-        ctx.lineTo(x + width * 0.35, ground - height);
-        ctx.lineTo(x + width * 0.72, ground - height * 0.42);
-        ctx.lineTo(x + width, ground);
-      }
-      ctx.lineTo(area.x + area.width, ground);
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-
-    drawObstacle(ctx, obstacle) {
-      if (obstacle.type === 'ptero') {
-        this.drawPtero(ctx, obstacle);
-      } else if (obstacle.type === 'rock') {
-        this.drawRock(ctx, obstacle);
-      } else {
-        this.drawCactus(ctx, obstacle);
-      }
-    }
-
-    drawCactus(ctx, obstacle) {
-      const x = obstacle.x;
-      const y = obstacle.y;
-      const w = obstacle.width;
-      const h = obstacle.height;
-      ctx.fillStyle = '#2f8f5b';
-      ctx.strokeStyle = 'rgba(23, 64, 44, 0.5)';
-      ctx.lineWidth = 2;
-      const trunk = Math.max(16, w * 0.44);
-      const trunkX = x + (w - trunk) / 2;
-      this.roundRect(ctx, trunkX, y, trunk, h, 7);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#3fbf7b';
-      if (w > 38) {
-        this.roundRect(ctx, x + 2, y + h * 0.32, trunk * 0.72, h * 0.34, 6);
-        ctx.fill();
-        this.roundRect(ctx, x + w - trunk * 0.72 - 2, y + h * 0.18, trunk * 0.72, h * 0.38, 6);
-        ctx.fill();
-      }
-      ctx.fillStyle = 'rgba(255,255,255,0.18)';
-      ctx.fillRect(trunkX + trunk * 0.3, y + 8, 3, h - 16);
-    }
-
-    drawRock(ctx, obstacle) {
-      const x = obstacle.x;
-      const y = obstacle.y;
-      const w = obstacle.width;
-      const h = obstacle.height;
-      ctx.fillStyle = '#836b5b';
-      ctx.beginPath();
-      ctx.moveTo(x + 5, y + h);
-      ctx.lineTo(x + w * 0.2, y + h * 0.28);
-      ctx.lineTo(x + w * 0.48, y + 4);
-      ctx.lineTo(x + w * 0.78, y + h * 0.24);
-      ctx.lineTo(x + w - 4, y + h);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#b19075';
-      ctx.beginPath();
-      ctx.moveTo(x + w * 0.28, y + h * 0.34);
-      ctx.lineTo(x + w * 0.48, y + 8);
-      ctx.lineTo(x + w * 0.62, y + h * 0.44);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    drawPtero(ctx, obstacle) {
-      const x = obstacle.x;
-      const y = obstacle.y;
-      const w = obstacle.width;
-      const h = obstacle.height;
-      const flap = Math.sin(this.elapsed * 16 + obstacle.id) > 0 ? -9 : 7;
-      ctx.fillStyle = '#8f4b65';
-      ctx.beginPath();
-      ctx.ellipse(x + w * 0.48, y + h * 0.52, w * 0.22, h * 0.28, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#b65d7c';
-      ctx.beginPath();
-      ctx.moveTo(x + w * 0.42, y + h * 0.46);
-      ctx.lineTo(x + 4, y + h * 0.34 + flap);
-      ctx.lineTo(x + w * 0.34, y + h * 0.74);
-      ctx.closePath();
-      ctx.moveTo(x + w * 0.55, y + h * 0.44);
-      ctx.lineTo(x + w - 5, y + h * 0.28 + flap);
-      ctx.lineTo(x + w * 0.64, y + h * 0.72);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#4c2636';
-      ctx.beginPath();
-      ctx.moveTo(x + w * 0.68, y + h * 0.42);
-      ctx.lineTo(x + w - 2, y + h * 0.48);
-      ctx.lineTo(x + w * 0.7, y + h * 0.56);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    roundRect(ctx, x, y, width, height, radius) {
-      const r = Math.min(radius, width / 2, height / 2);
-      ctx.beginPath();
-      ctx.moveTo(x + r, y);
-      ctx.lineTo(x + width - r, y);
-      ctx.quadraticCurveTo(x + width, y, x + width, y + r);
-      ctx.lineTo(x + width, y + height - r);
-      ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
-      ctx.lineTo(x + r, y + height);
-      ctx.quadraticCurveTo(x, y + height, x, y + height - r);
-      ctx.lineTo(x, y + r);
-      ctx.quadraticCurveTo(x, y, x + r, y);
     }
 
     draw(ctx) {
       const area = this.viewport();
       const ground = this.groundY();
       ctx.save();
-      if (this.screenShake > 0) {
-        const shake = Math.sin(this.elapsed * 90) * this.screenShake * 10;
-        ctx.translate(shake, -shake * 0.35);
-      }
 
-      this.drawBackground(ctx, area, ground);
-      this.drawSpeedLines(ctx, area, ground);
-
-      ctx.fillStyle = 'rgba(46, 38, 29, 0.74)';
+      ctx.fillStyle = 'rgba(25, 17, 10, 0.6)';
       ctx.fillRect(area.x, ground, area.width, 5);
-      ctx.fillStyle = 'rgba(96, 75, 53, 0.35)';
-      ctx.fillRect(area.x, ground + 5, area.width, Math.max(0, area.y + area.height - ground - 5));
-      ctx.fillStyle = 'rgba(255, 222, 143, 0.8)';
+      ctx.fillStyle = 'rgba(255, 222, 143, 0.75)';
       for (let x = area.x - (this.elapsed * this.speed) % 42; x < area.x + area.width; x += 42) {
         ctx.fillRect(x, ground + 12, 22, 3);
       }
 
       for (const obstacle of this.obstacles) {
-        this.drawObstacle(ctx, obstacle);
+        ctx.fillStyle = '#c36b32';
+        ctx.fillRect(obstacle.x, obstacle.y, obstacle.width, obstacle.height);
+        ctx.fillStyle = '#f2a45d';
+        ctx.fillRect(obstacle.x + 5, obstacle.y + 6, Math.max(4, obstacle.width - 10), 7);
       }
-      this.drawFeedback(ctx);
 
-      const bob = this.playerState === PlayerState.RUN || this.playerState === PlayerState.DUCK
+      const bob = this.playerState === PlayerState.RUN
         ? -Math.abs(Math.sin(this.elapsed * 12)) * 3
         : 0;
       ctx.save();
@@ -596,48 +310,9 @@
           ? '撞到障碍 · 正在复活…'
           : this.invincibleTimer > 0
             ? `复活无敌 ${this.invincibleTimer.toFixed(1)} 秒`
-          : '空格跳跃 · 下方向键下蹲 · Esc 退出';
+          : '点击或按空格跳跃 · Esc 退出';
       ctx.fillText(message, area.x + 32, area.y + 70);
       ctx.restore();
-    }
-
-    drawSpeedLines(ctx, area, ground) {
-      if (this.state !== GameState.PLAYING || this.speed < 650) return;
-      ctx.save();
-      ctx.strokeStyle = 'rgba(255, 241, 203, 0.12)';
-      ctx.lineWidth = 1;
-      const offset = (this.elapsed * this.speed * 0.8) % 320;
-      for (let y = area.y + 130; y < ground - 60; y += 140) {
-        for (let x = area.x - offset; x < area.x + area.width + 320; x += 320) {
-          ctx.beginPath();
-          ctx.moveTo(x, y);
-          ctx.lineTo(x + 42, y - 5);
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-    }
-
-    drawFeedback(ctx) {
-      for (const particle of this.feedbackParticles) {
-        const ratio = 1 - particle.age / particle.life;
-        ctx.globalAlpha = Math.max(0, ratio);
-        ctx.fillStyle = particle.color;
-        ctx.beginPath();
-        ctx.arc(particle.x, particle.y, particle.radius * (0.6 + ratio * 0.4), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-      ctx.font = 'bold 18px "Microsoft YaHei UI", sans-serif';
-      ctx.textAlign = 'center';
-      for (const text of this.floatingTexts) {
-        const ratio = 1 - text.age / text.life;
-        ctx.globalAlpha = Math.max(0, ratio);
-        ctx.fillStyle = text.color;
-        ctx.fillText(text.text, text.x, text.y);
-      }
-      ctx.globalAlpha = 1;
-      ctx.textAlign = 'start';
     }
 
     publicPose() {
@@ -681,12 +356,9 @@
         randomState: this.random.getState(),
         obstacles: this.obstacles.map((obstacle) => ({
           id: obstacle.id,
-          type: obstacle.type || 'cactus',
-          variant: Number(obstacle.variant) || 0,
           u: (obstacle.x - area.x) / Math.max(1, area.width),
           width: obstacle.width,
-          height: obstacle.height,
-          yOffset: Number(obstacle.yOffset) || 0
+          height: obstacle.height
         }))
       };
     }
@@ -719,27 +391,13 @@
             obstacle.width > 200 ||
             !Number.isFinite(obstacle.height) ||
             obstacle.height <= 0 ||
-            obstacle.height > 240 ||
-            (obstacle.type !== undefined &&
-              !['cactus', 'rock', 'ptero'].includes(obstacle.type)) ||
-            (obstacle.variant !== undefined &&
-              (!Number.isInteger(Number(obstacle.variant)) ||
-                Number(obstacle.variant) < 0 ||
-                Number(obstacle.variant) > 8)) ||
-            (obstacle.yOffset !== undefined &&
-              (!Number.isFinite(Number(obstacle.yOffset)) ||
-                Number(obstacle.yOffset) < 0 ||
-                Number(obstacle.yOffset) > 220))) return false;
-        const yOffset = Number(obstacle.yOffset) || 0;
+            obstacle.height > 240) return false;
         obstacles.push({
           id: obstacle.id,
-          type: obstacle.type || 'cactus',
-          variant: Number(obstacle.variant) || 0,
           x: area.x + obstacle.u * area.width,
-          y: this.groundY() - obstacle.height - yOffset,
+          y: this.groundY() - obstacle.height,
           width: obstacle.width,
-          height: obstacle.height,
-          yOffset
+          height: obstacle.height
         });
       }
       const wasFresh = this.sceneTick === 0 && this.state === GameState.READY;
