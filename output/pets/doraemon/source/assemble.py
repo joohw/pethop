@@ -109,6 +109,7 @@ def main() -> None:
         y = row * CELL_HEIGHT
         draw.line((0, y, preview.width, y), fill="#888888", width=1)
     preview.save(QA / "contact-sheet.png")
+    preview.resize((768, 936), Image.Resampling.LANCZOS).save(QA / "contact-sheet-small.png")
 
     for name, cells in normalized.items():
         frames = []
