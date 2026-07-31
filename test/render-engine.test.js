@@ -69,6 +69,45 @@ test('animation runtime resolves stable fallbacks and playback frames', () => {
   assert.equal(frameFromAnimation(new Map(), 'idle', 0, 1, 'fallback'), 'fallback');
 });
 
+test('canvas renderer draws the development boundary inside the selected display', () => {
+  const rectangles = [];
+  const context = {
+    save() {},
+    restore() {},
+    setLineDash() {},
+    strokeRect: (...args) => rectangles.push(args)
+  };
+  const renderer = new PetCanvasRenderer({ context });
+
+  assert.equal(renderer.drawDevelopmentDisplayBoundary({
+    x: 100,
+    y: 20,
+    width: 800,
+    height: 600
+  }, true), true);
+  assert.equal(context.strokeStyle, '#ff0000');
+  assert.equal(context.lineWidth, 4);
+  assert.deepEqual(rectangles, [[104, 24, 792, 592]]);
+
+  rectangles.length = 0;
+  renderer.drawDevelopmentDisplayBoundary({
+    x: 0,
+    y: -25,
+    width: 800,
+    height: 625
+  }, true, { width: 800, height: 600 });
+  assert.deepEqual(rectangles, [[4, 4, 792, 592]]);
+
+  rectangles.length = 0;
+  assert.equal(renderer.drawDevelopmentDisplayBoundary({
+    x: 0,
+    y: 0,
+    width: 800,
+    height: 600
+  }, false), false);
+  assert.deepEqual(rectangles, []);
+});
+
 test('remote presentation switches the same cached pose from desktop to scene space', () => {
   const poses = new Map();
   const poseBuffer = {

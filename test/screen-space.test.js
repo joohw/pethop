@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
+  alignDesktopBoundsToViewport,
   mapNetworkSpace,
   mergeColliders,
   movementBounds,
@@ -8,6 +9,37 @@ const {
   relativeToPoint,
   travelBounds
 } = require('../src/screen-space');
+
+test('desktop coordinates account for a macOS menu-bar viewport offset', () => {
+  const desktop = {
+    x: 0,
+    y: 0,
+    width: 1512,
+    height: 982,
+    primary: { x: 0, y: 0, width: 1512, height: 982 },
+    displays: [{
+      id: 1,
+      x: 0,
+      y: 0,
+      width: 1512,
+      height: 982,
+      workArea: { x: 0, y: 25, width: 1512, height: 932 }
+    }]
+  };
+
+  const aligned = alignDesktopBoundsToViewport(desktop, {
+    x: 0,
+    y: 25,
+    width: 1512,
+    height: 957
+  });
+
+  assert.deepEqual(aligned.primary, { x: 0, y: -25, width: 1512, height: 982 });
+  assert.equal(aligned.displays[0].y, -25);
+  assert.equal(aligned.displays[0].y + aligned.displays[0].height, 957);
+  assert.equal(aligned.displays[0].workArea.y, 0);
+  assert.equal(aligned.height, 957);
+});
 
 test('desktop movement uses the physical display and may overlap the macOS Dock', () => {
   const display = {

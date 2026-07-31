@@ -12,6 +12,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const crypto = require('node:crypto');
+const { alignDesktopBoundsToViewport } = require('./screen-space');
 const { PetNetworkManager } = require('./network-manager');
 const { checkDesktopUpdate, downloadAndLaunchDesktopUpdate } = require('./desktop-update');
 const { gameLabel, isNetworkGame } = require('./game-catalog');
@@ -98,6 +99,7 @@ function virtualDesktopBounds() {
     y: top,
     width: right - left,
     height: bottom - top,
+    developmentMode: !app.isPackaged,
     selectedDisplayId: selectedDisplay.id,
     primary: {
       x: primary.x - left,
@@ -791,7 +793,8 @@ function sendDesktopBounds() {
   if (!overlay || overlay.isDestroyed()) return;
   const bounds = virtualDesktopBounds();
   overlay.setBounds({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
-  overlay.webContents.send('desktop-bounds', bounds);
+  const viewportBounds = alignDesktopBoundsToViewport(bounds, overlay.getContentBounds());
+  overlay.webContents.send('desktop-bounds', viewportBounds);
 }
 
 function createOverlay() {
@@ -835,7 +838,7 @@ function createOverlay() {
     overlay.showInactive();
   });
   overlay.webContents.on('did-finish-load', () => {
-    overlay.webContents.send('desktop-bounds', bounds);
+    sendDesktopBounds();
     sendPetProfile();
     if (smokeTest) {
       setTimeout(async () => {

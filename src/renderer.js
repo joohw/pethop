@@ -1778,13 +1778,25 @@
     window.__petDebug.petCollisionCount = petCollisionEngine.collisionCount;
   }
 
+  function drawDevelopmentDisplayBoundary() {
+    const visible = petCanvasRenderer.drawDevelopmentDisplayBoundary(
+      selectedDisplay(),
+      desktop.developmentMode === true,
+      { width: window.innerWidth, height: window.innerHeight }
+    );
+    window.__petDebug.developmentDisplayBoundaryVisible = visible;
+  }
+
   const renderEngine = new window.PetRenderEngine.DesktopPetEngine({
     context: ctx,
     runtime: gameRuntime,
     getBounds: () => desktop,
     updateGlobal: updateRemotePresentations,
     beforeDraw: prepareSceneDraw,
-    afterFrame: updateDebugFrame
+    afterFrame: () => {
+      drawDevelopmentDisplayBoundary();
+      updateDebugFrame();
+    }
   });
   renderEngine.registerBranch({
     id: 'desktop',

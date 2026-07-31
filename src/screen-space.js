@@ -7,6 +7,28 @@
 
   const clamp01 = (value) => Math.max(0, Math.min(1, Number(value) || 0));
 
+  function alignDesktopBoundsToViewport(desktop, viewport) {
+    const offsetX = desktop.x - viewport.x;
+    const offsetY = desktop.y - viewport.y;
+    const shiftRect = (rect) => ({
+      ...rect,
+      x: rect.x + offsetX,
+      y: rect.y + offsetY
+    });
+    return {
+      ...desktop,
+      x: viewport.x,
+      y: viewport.y,
+      width: viewport.width,
+      height: viewport.height,
+      primary: shiftRect(desktop.primary),
+      displays: desktop.displays.map((display) => ({
+        ...shiftRect(display),
+        workArea: shiftRect(display.workArea)
+      }))
+    };
+  }
+
   function movementBounds(display) {
     return display;
   }
@@ -78,6 +100,7 @@
   }
 
   return {
+    alignDesktopBoundsToViewport,
     mapNetworkSpace,
     mergeColliders,
     movementBounds,
