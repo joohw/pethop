@@ -3,11 +3,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const AdmZip = require('adm-zip');
 
-const MAX_ARCHIVE_BYTES = 5 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 10 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES = 64;
-const MAX_UNCOMPRESSED_BYTES = 5 * 1024 * 1024;
+const MAX_UNCOMPRESSED_BYTES = 10 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 128 * 1024;
-const MAX_ATLAS_BYTES = 900000;
+const MAX_ATLAS_BYTES = 2 * 1024 * 1024;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
 function normalizeEntryName(value) {
@@ -41,7 +41,7 @@ function createPetPackage(manifest, imageData, imageExtension) {
     throw new Error('宠物素材仅支持 PNG、JPEG 或 WebP');
   }
   if (imageData.length > MAX_ATLAS_BYTES) {
-    throw new Error('宠物 atlas 不能超过 900 KB');
+    throw new Error('宠物 atlas 不能超过 2 MiB');
   }
 
   const installedManifest = JSON.parse(JSON.stringify(manifest));
@@ -65,7 +65,7 @@ function createPetPackage(manifest, imageData, imageExtension) {
 function readPetArchive(archivePath) {
   const archiveStat = fs.statSync(archivePath);
   if (!archiveStat.isFile() || archiveStat.size > MAX_ARCHIVE_BYTES) {
-    throw new Error('宠物 ZIP 不能超过 5 MB');
+    throw new Error('宠物 ZIP 不能超过 10 MiB');
   }
 
   let entries;
@@ -86,7 +86,7 @@ function readPetArchive(archivePath) {
     const size = entrySize(entry);
     uncompressedBytes += size;
     if (uncompressedBytes > MAX_UNCOMPRESSED_BYTES) {
-      throw new Error('宠物 ZIP 解压后不能超过 5 MB');
+      throw new Error('宠物 ZIP 解压后不能超过 10 MiB');
     }
     if (files.has(name)) throw new Error(`宠物 ZIP 包含重复文件：${name}`);
     files.set(name, entry);
@@ -126,11 +126,11 @@ function readPetArchive(archivePath) {
     throw new Error('宠物素材仅支持 PNG、JPEG 或 WebP');
   }
   if (entrySize(imageEntry) > MAX_ATLAS_BYTES) {
-    throw new Error('宠物 atlas 不能超过 900 KB');
+    throw new Error('宠物 atlas 不能超过 2 MiB');
   }
   const imageData = imageEntry.getData();
   if (imageData.length > MAX_ATLAS_BYTES) {
-    throw new Error('宠物 atlas 不能超过 900 KB');
+    throw new Error('宠物 atlas 不能超过 2 MiB');
   }
 
   return createPetPackage(manifest, imageData, imageExtension);
@@ -208,6 +208,7 @@ module.exports = {
   MAX_ARCHIVE_BYTES,
   MAX_ARCHIVE_ENTRIES,
   MAX_UNCOMPRESSED_BYTES,
+  MAX_ATLAS_BYTES,
   installPetArchive,
   installPetManifest,
   readPetArchive,

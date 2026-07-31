@@ -5,6 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 const AdmZip = require('adm-zip');
 const {
+  MAX_ATLAS_BYTES,
   installPetArchive,
   installPetManifest,
   readPetArchive
@@ -123,11 +124,22 @@ test('ZIP import rejects an atlas larger than the runtime limit', (t) => {
   const archivePath = path.join(root, 'pet.zip');
   const zip = new AdmZip();
   zip.addFile('test-pet.pet.json', Buffer.from(JSON.stringify(manifest())));
-  zip.addFile('spritesheet.webp', Buffer.alloc(900001));
+  zip.addFile('spritesheet.webp', Buffer.alloc(MAX_ATLAS_BYTES + 1));
   zip.writeZip(archivePath);
 
   assert.throws(
     () => readPetArchive(archivePath),
-    /atlas 不能超过 900 KB/
+    /atlas 不能超过 2 MiB/
   );
+});
+
+test('ZIP import accepts an atlas above the previous 900 KB limit', (t) => {
+  const root = tempDirectory(t);
+  const archivePath = path.join(root, 'pet.zip');
+  const zip = new AdmZip();
+  zip.addFile('test-pet.pet.json', Buffer.from(JSON.stringify(manifest())));
+  zip.addFile('spritesheet.webp', Buffer.alloc(1200000));
+  zip.writeZip(archivePath);
+
+  assert.equal(readPetArchive(archivePath).imageData.length, 1200000);
 });

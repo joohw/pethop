@@ -15,15 +15,23 @@ const crypto = require('node:crypto');
 const { PetNetworkManager } = require('./network-manager');
 const { checkDesktopUpdate, downloadAndLaunchDesktopUpdate } = require('./desktop-update');
 const { gameLabel, isNetworkGame } = require('./game-catalog');
-const { installPetArchive, installPetManifest } = require('./pet-package-archive');
-const { loadInstalledPets, registerInstalledPet } = require('./pet-library');
+const {
+  MAX_ATLAS_BYTES,
+  installPetArchive,
+  installPetManifest
+} = require('./pet-package-archive');
+const {
+  loadInstalledPets,
+  registerInstalledPet,
+  removeInstalledPet
+} = require('./pet-library');
 
 const isWindows = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
 const BUILT_IN_PETS = Object.freeze([
   {
     id: 'orange-owl',
-    name: '橙色猫头鹰',
+    name: '橘团',
     manifestPath: path.join(
       __dirname,
       '..',
@@ -35,7 +43,7 @@ const BUILT_IN_PETS = Object.freeze([
   },
   {
     id: 'aurora-owl',
-    name: '极光雪鸮',
+    name: '卡皮巴拉',
     manifestPath: path.join(
       __dirname,
       '..',
@@ -57,8 +65,10 @@ if (isMac) app.setActivationPolicy('accessory');
 
 let overlay;
 let tray;
-let networkPanel;
+let managementWindow;
 let networkManager;
+let networkEnabled = true;
+let networkToggleOperation = Promise.resolve();
 let petProfile;
 let petProfileSelection = { kind: 'built-in', id: 'orange-owl' };
 let selectedDisplayId = null;
@@ -136,7 +146,20 @@ function saveDisplayPreference() {
 }
 
 function networkStatus(status = networkManager?.status()) {
-  return status || null;
+  return status ? { ...status, enabled: networkEnabled } : null;
+}
+
+function desktopUpdateStatus() {
+  return {
+    available: Boolean(availableDesktopUpdate),
+    latestVersion: availableDesktopUpdate?.latestVersion || null,
+    installing: desktopUpdateInstallInProgress
+  };
+}
+
+function sendDesktopUpdateStatus() {
+  if (!managementWindow || managementWindow.isDestroyed()) return;
+  managementWindow.webContents.send('update:status', desktopUpdateStatus());
 }
 
 function selectDisplay(displayId) {
@@ -184,6 +207,29 @@ function networkIdentityPath() {
   return path.join(app.getPath('userData'), 'network-identity.json');
 }
 
+function networkSettingsPath() {
+  return path.join(app.getPath('userData'), 'network-settings.json');
+}
+
+function loadNetworkEnabled() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(networkSettingsPath(), 'utf8'));
+    return saved.enabled !== false;
+  } catch {
+    return true;
+  }
+}
+
+function saveNetworkEnabled() {
+  const settingsPath = networkSettingsPath();
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(
+    settingsPath,
+    JSON.stringify({ enabled: networkEnabled }, null, 2),
+    'utf8'
+  );
+}
+
 function saveNetworkIdentity(identity) {
   const identityPath = networkIdentityPath();
   fs.mkdirSync(path.dirname(identityPath), { recursive: true });
@@ -209,7 +255,7 @@ function imageAsset(filePath) {
   const mimeType = mimeTypes[extension];
   if (!mimeType) throw new Error('宠物素材仅支持 PNG、JPEG 或 WebP');
   const data = fs.readFileSync(filePath);
-  if (data.length > 900000) throw new Error('宠物 atlas 不能超过 900 KB');
+  if (data.length > MAX_ATLAS_BYTES) throw new Error('宠物 atlas 不能超过 2 MiB');
   return {
     hash: crypto.createHash('sha256').update(data).digest('hex'),
     mimeType,
@@ -344,6 +390,86 @@ function installedPetProfiles() {
   );
 }
 
+function petManagementEntry(profile, kind, selected, removable = false) {
+  const previewAnimation = profile.pet.animations[profile.pet.defaultAnimation];
+  const animationPreviews = Object.entries(profile.pet.animations).map(([name, definition]) => {
+    let resolved = definition;
+    let flipX = false;
+    const visited = new Set([name]);
+    while (resolved.source) {
+      flipX = flipX !== Boolean(resolved.flipX);
+      if (visited.has(resolved.source)) {
+        resolved = previewAnimation;
+        flipX = false;
+        break;
+      }
+      visited.add(resolved.source);
+      resolved = profile.pet.animations[resolved.source];
+    }
+    return {
+      name,
+      row: resolved.row,
+      frames: resolved.frames.slice(),
+      fps: resolved.fps,
+      flipX
+    };
+  });
+  return {
+    key: `${kind}:${profile.id}`,
+    id: profile.id,
+    name: profile.name,
+    kind,
+    selected,
+    removable,
+    formatVersion: profile.formatVersion,
+    defaultAnimation: profile.pet.defaultAnimation,
+    animations: Object.keys(profile.pet.animations),
+    hash: profile.pet.hash,
+    previewDataUrl: profile.pet.dataUrl,
+    previewAnimation: {
+      row: previewAnimation.row,
+      frames: previewAnimation.frames.slice(),
+      fps: previewAnimation.fps,
+      flipX: false
+    },
+    animationPreviews,
+    sprite: {
+      cellWidth: profile.pet.sprite.cellWidth,
+      cellHeight: profile.pet.sprite.cellHeight,
+      columns: profile.pet.sprite.columns,
+      rows: 9
+    }
+  };
+}
+
+function petManagementEntries() {
+  const entries = BUILT_IN_PETS.map((pet) => {
+    const profile = builtInPetProfile(pet.id);
+    return petManagementEntry(
+      profile,
+      'built-in',
+      petProfileSelection.kind === 'built-in' && petProfileSelection.id === pet.id
+    );
+  });
+  for (const installed of installedPetProfiles()) {
+    entries.push(petManagementEntry(
+      installed.profile,
+      'installed',
+      petProfileSelection.kind === 'installed' && petProfileSelection.id === installed.id,
+      true
+    ));
+  }
+  if (petProfileSelection.kind === 'external' && petProfile) {
+    entries.push(petManagementEntry(petProfile, 'external', true));
+  }
+  return entries;
+}
+
+function sendPetLibraryChanged() {
+  if (!managementWindow || managementWindow.isDestroyed()) return;
+  managementWindow.webContents.send('pets:changed', petManagementEntries());
+}
+
 function loadPetProfile() {
   try {
     const saved = JSON.parse(fs.readFileSync(petPreferencePath(), 'utf8'));
@@ -430,22 +556,19 @@ function activatePetProfile(profile, preference, selection) {
   networkManager?.setAsset(profileNetworkAsset());
   sendPetProfile();
   refreshTrayMenu();
+  sendPetLibraryChanged();
 }
 
-function switchBuiltInPet(id) {
-  try {
+function activateManagedPet(kind, id) {
+  if (kind === 'built-in') {
     activatePetProfile(
       builtInPetProfile(id),
       { builtInId: id },
       { kind: 'built-in', id }
     );
-  } catch (error) {
-    dialog.showErrorBox('无法切换宠物', error.message);
+    return;
   }
-}
-
-function switchInstalledPet(id) {
-  try {
+  if (kind === 'installed') {
     const installed = installedPetProfiles().find((pet) => pet.id === id);
     if (!installed) throw new Error(`已导入宠物不存在：${id}`);
     activatePetProfile(
@@ -453,6 +576,22 @@ function switchInstalledPet(id) {
       { installedPetId: installed.id },
       { kind: 'installed', id: installed.id, path: installed.manifestPath }
     );
+    return;
+  }
+  throw new Error('该宠物来源不能被手动启用');
+}
+
+function switchBuiltInPet(id) {
+  try {
+    activateManagedPet('built-in', id);
+  } catch (error) {
+    dialog.showErrorBox('无法切换宠物', error.message);
+  }
+}
+
+function switchInstalledPet(id) {
+  try {
+    activateManagedPet('installed', id);
   } catch (error) {
     dialog.showErrorBox('无法切换宠物', error.message);
   }
@@ -470,6 +609,7 @@ async function importPetProfile() {
   try {
     const imported = importPetProfileFromPath(result.filePaths[0]);
     refreshTrayMenu();
+    sendPetLibraryChanged();
     await dialog.showMessageBox({
       type: 'info',
       title: '宠物包已导入',
@@ -521,8 +661,8 @@ function petImportMenuItem() {
 function sendNetworkStatus(status = networkManager?.status()) {
   const value = networkStatus(status);
   if (!value) return;
-  if (networkPanel && !networkPanel.isDestroyed()) {
-    networkPanel.webContents.send('network:status', value);
+  if (managementWindow && !managementWindow.isDestroyed()) {
+    managementWindow.webContents.send('network:status', value);
   }
 }
 
@@ -587,47 +727,64 @@ function createNetworkManager() {
   });
 }
 
-function createNetworkPanel(focusDisplayName = false) {
-  if (networkPanel && !networkPanel.isDestroyed()) {
-    networkPanel.show();
-    networkPanel.focus();
-    if (focusDisplayName) {
-      networkPanel.webContents.send('network:focus-display-name');
-    }
+function managementRoute(value) {
+  const route = String(value || '').trim();
+  if (route === '/pet' ||
+      route === '/pets' ||
+      route.startsWith('/pets/') ||
+      route === '/settings') return route;
+  return '/network';
+}
+
+function showManagementWindow(route = '/network', { focusDisplayName = false } = {}) {
+  const targetRoute = managementRoute(route);
+  const navigation = { route: targetRoute, focusDisplayName };
+  if (managementWindow && !managementWindow.isDestroyed()) {
+    managementWindow.show();
+    managementWindow.focus();
+    managementWindow.webContents.send('management:navigate', navigation);
     return;
   }
-  networkPanel = new BrowserWindow({
-    width: 620,
-    height: 650,
-    minWidth: 520,
-    minHeight: 560,
-    title: '',
-    icon: path.join(__dirname, '..', 'assets', 'pet.png'),
-    backgroundColor: '#17110c',
+  managementWindow = new BrowserWindow({
+    width: 940,
+    height: 760,
+    minWidth: 680,
+    minHeight: 600,
+    title: `pethop v${app.getVersion()}`,
+    icon: path.join(__dirname, '..', 'assets', 'app-icon.png'),
+    backgroundColor: '#120e0b',
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
     titleBarOverlay: {
       color: '#00000000',
-      symbolColor: '#ffe2ba',
-      height: 44
+      symbolColor: '#e8cdb0',
+      height: 36
     },
     webPreferences: {
-      preload: path.join(__dirname, 'network-preload.js'),
+      preload: path.join(__dirname, 'management-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
     }
   });
-  networkPanel.loadFile(path.join(__dirname, 'network-panel.html'));
-  networkPanel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  networkPanel.webContents.on('will-navigate', (event) => event.preventDefault());
-  networkPanel.webContents.on('did-finish-load', () => {
+  const devUrl = String(process.env.PETHOP_UI_DEV_URL || '').trim();
+  if (devUrl) {
+    managementWindow.loadURL(`${devUrl.replace(/\/$/, '')}/#${targetRoute}`);
+  } else {
+    managementWindow.loadFile(
+      path.join(__dirname, '..', 'ui-dist', 'index.html'),
+      { hash: targetRoute }
+    );
+  }
+  managementWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  managementWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  managementWindow.webContents.on('did-finish-load', () => {
     sendNetworkStatus();
-    if (focusDisplayName) {
-      networkPanel.webContents.send('network:focus-display-name');
-    }
+    sendPetLibraryChanged();
+    sendDesktopUpdateStatus();
+    managementWindow.webContents.send('management:navigate', navigation);
   });
-  networkPanel.on('closed', () => { networkPanel = null; });
+  managementWindow.on('closed', () => { managementWindow = null; });
 }
 
 function sendDesktopBounds() {
@@ -756,7 +913,7 @@ function createOverlay() {
             throw new Error('Importing a pet unexpectedly changed the active pet');
           }
           const installedAuroraItem = petSwitchMenuItems()
-            .find((item) => item.label === '已导入 · 极光雪鸮');
+            .find((item) => item.label === '已导入 · 卡皮巴拉');
           if (!installedAuroraItem || installedAuroraItem.type !== 'radio' ||
               typeof installedAuroraItem.click !== 'function') {
             throw new Error('Imported pet is missing from the switch menu');
@@ -770,24 +927,24 @@ function createOverlay() {
           }
           installedAuroraItem.click();
           const selectedInstalledAurora = petSwitchMenuItems()
-            .find((item) => item.label === '已导入 · 极光雪鸮');
+            .find((item) => item.label === '已导入 · 卡皮巴拉');
           if (petProfile.id !== 'aurora-owl' ||
               petProfileSelection.kind !== 'installed' ||
               !selectedInstalledAurora?.checked) {
             throw new Error('Tray pet switch did not activate the imported pet');
           }
-          const auroraItem = petSwitchMenuItems().find((item) => item.label === '极光雪鸮');
+          const auroraItem = petSwitchMenuItems().find((item) => item.label === '卡皮巴拉');
           if (!auroraItem || auroraItem.type !== 'radio' || typeof auroraItem.click !== 'function') {
-            throw new Error('Tray pet switch menu is missing Aurora Owl');
+            throw new Error('Tray pet switch menu is missing Capybara');
           }
           auroraItem.click();
-          const selectedAurora = petSwitchMenuItems().find((item) => item.label === '极光雪鸮');
+          const selectedAurora = petSwitchMenuItems().find((item) => item.label === '卡皮巴拉');
           if (petProfile.id !== 'aurora-owl' || !selectedAurora?.checked) {
-            throw new Error('Tray pet switch did not activate Aurora Owl');
+            throw new Error('Tray pet switch did not activate Capybara');
           }
-          const orangeItem = petSwitchMenuItems().find((item) => item.label === '橙色猫头鹰');
+          const orangeItem = petSwitchMenuItems().find((item) => item.label === '橘团');
           orangeItem?.click();
-          const selectedOrange = petSwitchMenuItems().find((item) => item.label === '橙色猫头鹰');
+          const selectedOrange = petSwitchMenuItems().find((item) => item.label === '橘团');
           if (petProfile.id !== 'orange-owl' || !selectedOrange?.checked) {
             throw new Error('Tray pet switch did not restore the default pet');
           }
@@ -836,6 +993,72 @@ function createOverlay() {
           desktopUpdateInstallInProgress = false;
           availableDesktopUpdate = null;
           state.desktopUpdateTrayPassed = true;
+          availableDesktopUpdate = {
+            latestTag: 'v9.9.9',
+            latestVersion: '9.9.9',
+            currentVersion: app.getVersion()
+          };
+          showManagementWindow('/network');
+          if (managementWindow.webContents.isLoadingMainFrame()) {
+            await new Promise((resolve) => {
+              managementWindow.webContents.once('did-finish-load', resolve);
+            });
+          }
+          const managementState = await managementWindow.webContents.executeJavaScript(`(async () => {
+            const networkReady =
+              window.location.hash === '#/network' &&
+              Boolean(document.querySelector('a[href="#/network"]')) &&
+              Boolean(document.querySelector('a[href="#/pet"]')) &&
+              Boolean(document.querySelector('a[href="#/pets"]')) &&
+              Boolean(document.querySelector('.page-header input[role="switch"]')) &&
+              document.body.innerText.includes('宠联网');
+            window.location.hash = '/pet';
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const petProfileReady =
+              window.location.hash === '#/pet' &&
+              document.body.innerText.includes('显示名称') &&
+              document.body.innerText.includes('成长与睡眠行为');
+            window.location.hash = '/pets';
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const petsReady =
+              window.location.hash === '#/pets' &&
+              document.querySelector('.page-header .button')?.textContent.includes('导入宠物包') &&
+              !document.body.innerText.includes('管理你的桌面伙伴') &&
+              document.body.innerText.includes('橘团');
+            window.location.hash = '/pets/built-in%3Aorange-owl';
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            const detailReady =
+              window.location.hash === '#/pets/built-in%3Aorange-owl' &&
+              document.body.innerText.includes('动作一览') &&
+              document.body.innerText.includes('和你互动') &&
+              !document.body.innerText.includes('包信息') &&
+              !document.body.innerText.includes('内容哈希') &&
+              document.querySelectorAll('.animation-card').length === 9;
+            return {
+              networkReady,
+              petProfileReady,
+              petsReady,
+              detailReady,
+              updateReady:
+                document.querySelector('.sidebar-update')?.textContent.includes('更新 v9.9.9'),
+              apiReady:
+                typeof window.pethopAdmin?.listPets === 'function' &&
+                typeof window.pethopAdmin?.setNetworkEnabled === 'function' &&
+                typeof window.pethopAdmin?.getDesktopUpdateStatus === 'function' &&
+                typeof window.pethopAdmin?.installDesktopUpdate === 'function'
+            };
+          })()`);
+          if (!managementState.networkReady ||
+              !managementState.petProfileReady ||
+              !managementState.petsReady ||
+              !managementState.detailReady ||
+              !managementState.updateReady ||
+              !managementState.apiReady) {
+            throw new Error(
+              `Management UI routes or preload API did not initialize: ${JSON.stringify(managementState)}`
+            );
+          }
+          state.managementUiPassed = true;
           console.log(`SMOKE_OK ${JSON.stringify(state)}`);
           isQuitting = true;
           app.quit();
@@ -876,6 +1099,7 @@ async function installAvailableDesktopUpdate() {
 
     desktopUpdateInstallInProgress = true;
     refreshTrayMenu();
+    sendDesktopUpdateStatus();
     try {
       await downloadAndLaunchDesktopUpdate(update.latestTag);
       isQuitting = true;
@@ -891,6 +1115,7 @@ async function installAvailableDesktopUpdate() {
     } finally {
       desktopUpdateInstallInProgress = false;
       refreshTrayMenu();
+      sendDesktopUpdateStatus();
     }
   } finally {
     desktopUpdateDialogOpen = false;
@@ -907,6 +1132,7 @@ async function discoverDesktopUpdate({ offer = false } = {}) {
   }
   availableDesktopUpdate = update.ok && !update.upToDate ? update : null;
   refreshTrayMenu();
+  sendDesktopUpdateStatus();
   if (offer && availableDesktopUpdate) await installAvailableDesktopUpdate();
 }
 
@@ -920,7 +1146,7 @@ function maybeOfferDesktopUpdate() {
 }
 
 function createTray() {
-  const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'pet.png')).resize({
+  const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'app-icon.png')).resize({
     width: 20,
     height: 20,
     quality: 'best'
@@ -995,8 +1221,13 @@ function refreshTrayMenu() {
         }
       ]
     },
-    { label: '桌宠网络…', click: () => createNetworkPanel() },
-    { label: '修改显示名称…', click: () => createNetworkPanel(true) },
+    { label: '宠联网', click: () => showManagementWindow('/network') },
+    { label: '宠物属性…', click: () => showManagementWindow('/pet') },
+    { label: '宠物包管理…', click: () => showManagementWindow('/pets') },
+    {
+      label: '修改显示名称…',
+      click: () => showManagementWindow('/pet', { focusDisplayName: true })
+    },
     { type: 'separator' },
     ...(availableDesktopUpdate ? [desktopUpdateMenuItem()] : []),
     { label: `版本 v${app.getVersion()}`, enabled: false },
@@ -1036,7 +1267,8 @@ ipcMain.on('show-pet-menu', () => {
     },
     petImportMenuItem(),
     { type: 'separator' },
-    { label: '宠联网', click: createNetworkPanel }
+    { label: '宠联网', click: () => showManagementWindow('/network') },
+    { label: '宠物包管理', click: () => showManagementWindow('/pets') }
   ]);
   menu.popup({ window: overlay });
 });
@@ -1100,7 +1332,109 @@ ipcMain.on('network:send-game-event', (_event, gameEvent) => {
   networkManager?.sendGameEvent(gameEvent);
 });
 
+ipcMain.handle('app:get-version', () => app.getVersion());
+ipcMain.handle('update:get-status', () => desktopUpdateStatus());
+ipcMain.handle('update:install', async () => {
+  if (!availableDesktopUpdate) {
+    return { ok: false, error: '当前没有可用更新' };
+  }
+  await installAvailableDesktopUpdate();
+  return { ok: true };
+});
+ipcMain.handle('pets:list', () => petManagementEntries());
+ipcMain.handle('pets:import', async () => {
+  const options = {
+    title: '导入宠物包',
+    properties: ['openFile'],
+    filters: [
+      { name: 'pethop 宠物包', extensions: ['zip', 'pet.json', 'json'] }
+    ]
+  };
+  const result = managementWindow && !managementWindow.isDestroyed()
+    ? await dialog.showOpenDialog(managementWindow, options)
+    : await dialog.showOpenDialog(options);
+  if (result.canceled || !result.filePaths[0]) {
+    return { ok: true, canceled: true, pets: petManagementEntries() };
+  }
+  try {
+    const imported = importPetProfileFromPath(result.filePaths[0]);
+    refreshTrayMenu();
+    const pets = petManagementEntries();
+    sendPetLibraryChanged();
+    return {
+      ok: true,
+      pets,
+      pet: pets.find((pet) =>
+        pet.kind === 'installed' && pet.id === imported.profile.id
+      )
+    };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+ipcMain.handle('pets:activate', (_event, payload) => {
+  try {
+    const kind = payload?.kind;
+    const id = payload?.id;
+    if ((kind !== 'built-in' && kind !== 'installed') ||
+        typeof id !== 'string' ||
+        !id ||
+        id.length > 100) {
+      throw new Error('宠物选择无效');
+    }
+    activateManagedPet(kind, id);
+    return { ok: true, pets: petManagementEntries() };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+ipcMain.handle('pets:remove', (_event, id) => {
+  try {
+    if (typeof id !== 'string' || !id || id.length > 100) {
+      throw new Error('宠物标识无效');
+    }
+    const installed = installedPetProfiles().find((pet) => pet.id === id);
+    if (!installed) throw new Error(`已安装宠物不存在：${id}`);
+    if (petProfileSelection.kind === 'installed' && petProfileSelection.id === id) {
+      activateManagedPet('built-in', 'orange-owl');
+    }
+    if (!removeInstalledPet(petLibraryPath(), installedPetDirectory(), id)) {
+      throw new Error(`无法删除宠物：${id}`);
+    }
+    refreshTrayMenu();
+    const pets = petManagementEntries();
+    sendPetLibraryChanged();
+    return { ok: true, pets };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
 ipcMain.handle('network:get-status', () => networkStatus());
+ipcMain.handle('network:set-enabled', async (_event, enabled) => {
+  if (typeof enabled !== 'boolean') {
+    return { ok: false, error: '网络开关状态无效' };
+  }
+  const operation = networkToggleOperation.catch(() => {}).then(async () => {
+    if (!networkManager) throw new Error('网络服务尚未初始化');
+    if (enabled) {
+      await networkManager.startAutomaticNetworking();
+    } else {
+      await networkManager.stopAutomaticNetworking();
+    }
+    networkEnabled = enabled;
+    saveNetworkEnabled();
+    sendNetworkStatus();
+    return { ok: true, status: networkStatus() };
+  });
+  networkToggleOperation = operation.catch(() => {});
+  try {
+    return await operation;
+  } catch (error) {
+    sendNetworkStatus();
+    return { ok: false, error: error.message, status: networkStatus() };
+  }
+});
 ipcMain.handle('network:set-display-name', (_event, value) => {
   try {
     if (!networkManager) throw new Error('网络服务尚未启动');
@@ -1122,10 +1456,22 @@ ipcMain.handle('identity:get-display-name', () =>
 );
 ipcMain.handle('network:connect-peer', (_event, userId) => {
   try {
+    if (!networkEnabled) throw new Error('请先开启网络服务');
     if (typeof userId !== 'string' || userId.length > 100) {
       throw new Error('设备标识无效');
     }
     return { ok: true, url: networkManager.connectDiscoveredPeer(userId) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+ipcMain.handle('network:connect-url', (_event, value) => {
+  try {
+    if (!networkEnabled) throw new Error('请先开启网络服务');
+    if (typeof value !== 'string' || value.length > 2048) {
+      throw new Error('远程服务器地址无效');
+    }
+    return { ok: true, url: networkManager.connectRemoteServer(value) };
   } catch (error) {
     return { ok: false, error: error.message };
   }
@@ -1146,12 +1492,13 @@ ipcMain.handle('network:disconnect-peer', (_event, userId) => {
 
 app.whenReady().then(async () => {
   loadDisplayPreference();
+  networkEnabled = loadNetworkEnabled();
   petProfile = loadPetProfile();
   createNetworkManager();
   createOverlay();
   if (!smokeTest) createTray();
   maybeOfferDesktopUpdate();
-  if (!smokeTest) {
+  if (!smokeTest && networkEnabled) {
     try {
       await networkManager.startAutomaticNetworking();
     } catch (error) {

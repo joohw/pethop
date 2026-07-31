@@ -5,8 +5,25 @@ const {
   PetRelayServer,
   PROTOCOL_VERSION,
   NETWORK_PORT,
-  DISCOVERY_TYPE
+  DISCOVERY_TYPE,
+  normalizeUrl,
+  isDisplayableLanAddress
 } = require('../src/network-manager');
+
+test('remote server addresses accept WebSocket URLs only', () => {
+  assert.equal(normalizeUrl('192.168.1.20'), 'ws://192.168.1.20:17654');
+  assert.equal(normalizeUrl('pets.local:19000'), 'ws://pets.local:19000');
+  assert.equal(normalizeUrl('ws://pets.local'), 'ws://pets.local:17654');
+  assert.equal(normalizeUrl('wss://pets.example.com/relay'), 'wss://pets.example.com/relay');
+  assert.throws(() => normalizeUrl('https://pets.example.com'), /仅支持/);
+});
+
+test('LAN address display excludes the benchmarking network', () => {
+  assert.equal(isDisplayableLanAddress('198.18.0.1'), false);
+  assert.equal(isDisplayableLanAddress('198.19.255.254'), false);
+  assert.equal(isDisplayableLanAddress('192.168.43.63'), true);
+  assert.equal(isDisplayableLanAddress('172.22.176.1'), true);
+});
 
 test('relay server keeps pet assets separate from high-frequency state', () => {
   const relay = new PetRelayServer();
@@ -420,6 +437,101 @@ test('connecting to another discovered server closes the previous remote server'
     url: nextUrl,
     metadata: { peerUserId: 'device-z', gameServer: true }
   }]);
+});
+
+test('pet id updates identity and current published state', () => {
+  const network = manager();
+  network.localSnapshot = { seq: 1, petId: 'pet-device-a' };
+  network.localPose = { seq: 2, petId: 'pet-device-a' };
+  network.activeGameSessions.set('runner', { sessionId: 'old-session' });
+  network.activeSceneStates.set('runner', { sessionId: 'old-session' });
+
+  assert.equal(network.setPetId('  night-owl.2  '), 'night-owl.2');
+  assert.equal(network.identity.petId, 'night-owl.2');
+  assert.equal(network.localSnapshot.petId, 'night-owl.2');
+  assert.equal(network.localPose.petId, 'night-owl.2');
+  assert.equal(network.activeGameSessions.size, 0);
+  assert.equal(network.activeSceneStates.size, 0);
+  assert.throws(() => network.setPetId('带空格 的 ID'), /Pet ID/);
+});
+
+test('connecting to a remote server address replaces the previous remote server', () => {
+  const network = manager('device-a');
+  const previousUrl = 'ws://192.168.1.20:17654';
+  const nextUrl = 'wss://pets.example.com/relay';
+  const closed = [];
+  network.outbound.set(previousUrl, {
+    readyState: 1,
+    meta: { url: previousUrl, peerUserId: null, localRelay: false },
+    close: (code, reason) => closed.push({ code, reason })
+  });
+  const connections = [];
+  network.connect = (url, metadata) => {
+    connections.push({ url, metadata });
+    return url;
+  };
+
+  assert.equal(network.connectRemoteServer(nextUrl), nextUrl);
+  assert.deepEqual(closed, [{ code: 1000, reason: 'server-switch' }]);
+  assert.equal(network.outbound.has(previousUrl), false);
+  assert.deepEqual(connections, [{
+    url: nextUrl,
+    metadata: { gameServer: true, manual: true }
+  }]);
+});
+
+test('stopping automatic networking closes services and removes remote pets', async () => {
+  const network = manager('device-a');
+  const closed = [];
+  const removed = [];
+  network.discoverySocket = {};
+  network.serverPort = NETWORK_PORT;
+  network.localRelayUrl = 'ws://127.0.0.1:17654';
+  network.gameServerUrl = 'ws://192.168.1.27:17654';
+  network.discoveredPeers.set('device-z', { userId: 'device-z' });
+  network.outbound.set(network.gameServerUrl, {
+    readyState: 1,
+    meta: { localRelay: false },
+    close: (code, reason) => closed.push({ code, reason })
+  });
+  network.remoteRoutes.set('pet-device-z', { kind: 'outbound' });
+  network.on('remote-pet-removed', (petId) => removed.push(petId));
+  let discoveryStopped = false;
+  let serverStopped = false;
+  network.stopDiscovery = async () => { discoveryStopped = true; };
+  network.stopServer = async () => { serverStopped = true; };
+
+  await network.stopAutomaticNetworking();
+
+  assert.equal(discoveryStopped, true);
+  assert.equal(serverStopped, true);
+  assert.deepEqual(closed, [{ code: 1000, reason: 'network-disabled' }]);
+  assert.deepEqual(removed, ['pet-device-z']);
+  assert.equal(network.discoveredPeers.size, 0);
+  assert.equal(network.outbound.size, 0);
+  assert.equal(network.remoteRoutes.size, 0);
+  assert.equal(network.localRelayUrl, null);
+  assert.equal(network.gameServerUrl, null);
+});
+
+test('automatic networking rolls back a partial start failure', async () => {
+  const network = manager('device-a');
+  let serverStarted = false;
+  let rolledBackWith = null;
+  network.startServer = async () => { serverStarted = true; };
+  network.startDiscovery = async () => {
+    throw new Error('discovery unavailable');
+  };
+  network.stopAutomaticNetworking = async (reason) => {
+    rolledBackWith = reason;
+  };
+
+  await assert.rejects(
+    network.startAutomaticNetworking(),
+    /discovery unavailable/
+  );
+  assert.equal(serverStarted, true);
+  assert.equal(rolledBackWith, 'network-start-failed');
 });
 
 test('disconnecting a peer closes its outbound and inbound connections', () => {

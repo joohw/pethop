@@ -44,19 +44,40 @@ function isOpen(socket) {
 function normalizeUrl(value) {
   const raw = String(value || '').trim();
   if (!raw) throw new Error('请输入 WebSocket 地址');
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(raw) && !/^wss?:\/\//i.test(raw)) {
+    throw new Error('仅支持 ws:// 或 wss:// 地址');
+  }
   const withProtocol = /^wss?:\/\//i.test(raw) ? raw : `ws://${raw}`;
   const url = new URL(withProtocol);
   if (url.protocol !== 'ws:' && url.protocol !== 'wss:') {
     throw new Error('仅支持 ws:// 或 wss:// 地址');
   }
+  const authority = withProtocol.slice(withProtocol.indexOf('://') + 3).split(/[/?#]/)[0];
+  const hasExplicitPort = authority.startsWith('[')
+    ? /^\[[^\]]+\]:\d+$/.test(authority)
+    : /:\d+$/.test(authority);
+  if (url.protocol === 'ws:' && !hasExplicitPort) {
+    url.port = String(NETWORK_PORT);
+  }
   return url.toString().replace(/\/$/, '');
+}
+
+function isDisplayableLanAddress(address) {
+  const parts = String(address).split('.').map(Number);
+  if (parts.length !== 4 ||
+      parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return false;
+  }
+  return !(parts[0] === 198 && (parts[1] === 18 || parts[1] === 19));
 }
 
 function localAddresses(port) {
   const addresses = new Set([`ws://127.0.0.1:${port}`]);
   for (const entries of Object.values(os.networkInterfaces())) {
     for (const entry of entries || []) {
-      if (entry.family === 'IPv4' && !entry.internal) {
+      if (entry.family === 'IPv4' &&
+          !entry.internal &&
+          isDisplayableLanAddress(entry.address)) {
         addresses.add(`ws://${entry.address}:${port}`);
       }
     }
@@ -701,8 +722,33 @@ class PetNetworkManager extends EventEmitter {
   }
 
   async startAutomaticNetworking() {
-    await this.startServer(NETWORK_PORT);
-    await this.startDiscovery();
+    try {
+      await this.startServer(NETWORK_PORT);
+      await this.startDiscovery();
+    } catch (error) {
+      await this.stopAutomaticNetworking('network-start-failed');
+      throw error;
+    }
+  }
+
+  async stopAutomaticNetworking(reason = 'network-disabled') {
+    await this.stopDiscovery();
+    this.discoveredPeers.clear();
+    for (const socket of this.outbound.values()) {
+      if (socket.readyState !== WebSocket.CLOSING &&
+          socket.readyState !== WebSocket.CLOSED) {
+        socket.close(1000, reason);
+      }
+    }
+    this.outbound.clear();
+    this.localRelayUrl = null;
+    this.gameServerUrl = null;
+    for (const petId of this.remoteRoutes.keys()) {
+      this.emit('remote-pet-removed', petId);
+    }
+    this.remoteRoutes.clear();
+    await this.stopServer();
+    this.emitStatus();
   }
 
   async startDiscovery({
@@ -853,6 +899,20 @@ class PetNetworkManager extends EventEmitter {
     });
   }
 
+  connectRemoteServer(value) {
+    const url = normalizeUrl(value);
+    for (const [existingUrl, socket] of this.outbound) {
+      if (socket.meta?.localRelay || existingUrl === url) continue;
+      if (socket.readyState !== WebSocket.CLOSING &&
+          socket.readyState !== WebSocket.CLOSED) {
+        socket.close(1000, 'server-switch');
+      }
+      this.outbound.delete(existingUrl);
+    }
+    this.gameServerUrl = null;
+    return this.connect(url, { gameServer: true, manual: true });
+  }
+
   disconnectDiscoveredPeer(userId) {
     const outboundCount = this.closeOutboundPeer(userId, 'user-disconnect');
     const inboundCount = this.relayServer.disconnectUser(userId, 'user-disconnect');
@@ -921,7 +981,8 @@ class PetNetworkManager extends EventEmitter {
     socket.meta = {
       url,
       peerUserId: metadata.peerUserId || null,
-      localRelay: Boolean(metadata.localRelay)
+      localRelay: Boolean(metadata.localRelay),
+      manual: Boolean(metadata.manual)
     };
     this.outbound.set(url, socket);
     socket.on('open', () => {
@@ -954,10 +1015,13 @@ class PetNetworkManager extends EventEmitter {
     });
     socket.on('message', (data) => this.handleOutboundMessage(socket, data));
     socket.on('close', () => {
-      this.outbound.delete(url);
-      if (this.gameServerUrl === url) this.gameServerUrl = null;
+      const isCurrentSocket = this.outbound.get(url) === socket;
+      if (isCurrentSocket) {
+        this.outbound.delete(url);
+        if (this.gameServerUrl === url) this.gameServerUrl = null;
+      }
       for (const [petId, route] of this.remoteRoutes) {
-        if (route.kind === 'outbound' && route.url === url) {
+        if (route.kind === 'outbound' && route.socket === socket) {
           this.remoteRoutes.delete(petId);
           this.emit('remote-pet-removed', petId);
         }
@@ -1096,6 +1160,22 @@ class PetNetworkManager extends EventEmitter {
     this.announceDiscovery();
     this.emitStatus();
     return displayName;
+  }
+
+  setPetId(value) {
+    if (typeof value !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value.trim())) {
+      throw new Error('Pet ID must use 1 to 64 letters, numbers, dots, underscores, or hyphens');
+    }
+    const petId = value.trim();
+    if (this.identity.petId === petId) return petId;
+    this.identity.petId = petId;
+    if (this.localSnapshot) this.localSnapshot.petId = petId;
+    if (this.localPose) this.localPose.petId = petId;
+    this.activeGameSessions.clear();
+    this.activeSceneStates.clear();
+    this.emitStatus();
+    return petId;
   }
 
   withLocalIdentity(snapshot) {
@@ -1273,7 +1353,8 @@ class PetNetworkManager extends EventEmitter {
           url,
           state: ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'][socket.readyState] || 'UNKNOWN',
           error: socket.lastError || null,
-          peerUserId: socket.meta?.peerUserId || null
+          peerUserId: socket.meta?.peerUserId || null,
+          manual: Boolean(socket.meta?.manual)
         })),
       discovery: {
         running: Boolean(this.discoverySocket && this.discoveryPort),
@@ -1296,10 +1377,7 @@ class PetNetworkManager extends EventEmitter {
   }
 
   async shutdown() {
-    await this.stopDiscovery();
-    for (const socket of this.outbound.values()) socket.close(1001, 'app-quit');
-    this.outbound.clear();
-    await this.stopServer();
+    await this.stopAutomaticNetworking('app-quit');
   }
 }
 
@@ -1312,5 +1390,6 @@ module.exports = {
   DISCOVERY_TYPE,
   ALLOWED_GAME_EVENTS,
   BASE_POSES,
-  normalizeUrl
+  normalizeUrl,
+  isDisplayableLanAddress
 };

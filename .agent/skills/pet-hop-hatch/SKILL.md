@@ -1,6 +1,6 @@
 ---
 name: pet-hop-hatch
-description: Create, convert, inspect, and validate pethop formatVersion 3 animated pet packages and their 8x9 sprite atlases. Use when building a pethop pet, preparing a frame grid, authoring a .pet.json manifest, mapping animation rows, checking required animations, or adapting Codex-style 192x208 sprite cells to pethop.
+description: Create, convert, inspect, package, and validate pethop formatVersion 3 animated pet ZIPs and their 8x9 sprite atlases. Use when building a pethop pet, preparing a frame grid, authoring a .pet.json manifest, mapping animation rows, exporting a ready-to-import ZIP, checking package limits, or adapting Codex-style 192x208 sprite cells to pethop.
 ---
 
 # pethop Hatch
@@ -19,13 +19,27 @@ Create pethop pets from approved character art or an existing compatible sprite 
 3. Fill cells without changing the `192x208` cell size, eight-column order, row meanings, character scale, or ground anchor.
 4. Export one transparent PNG or WebP atlas. Do not leave labels, guides, shadows, scenery, or checkerboards in the exported atlas.
 5. Create `<pet-id>.pet.json` using `assets/example.pet.json` as the starting point.
-6. Validate before handoff:
+6. Validate the development manifest and atlas:
 
    ```sh
    node scripts/validate-pet-package.js /absolute/path/to/<pet-id>.pet.json
    ```
 
 7. Visually inspect every loop at rendered pet size. Reject clipping, baseline jumps, size popping, identity drift, wrong movement direction, inert loops, and accidental transparent holes.
+8. Export the deterministic installation ZIP:
+
+   ```sh
+   python scripts/pet-package-zip.py pack /absolute/path/to/<pet-id>.pet.json \
+     --output /absolute/path/to/<pet-id>-pethop-v3.zip
+   ```
+
+9. Validate the exported ZIP, then hand off the ZIP as the standard deliverable:
+
+   ```sh
+   python scripts/pet-package-zip.py validate /absolute/path/to/<pet-id>-pethop-v3.zip
+   ```
+
+Keep the manifest, atlas, strips, and generation scripts as development sources. Put only the normalized manifest and referenced atlas in the generated ZIP; do not ship source art or executable scripts in a pet package.
 
 ## Fixed animation vocabulary
 
@@ -51,3 +65,5 @@ Require `idle` and `move-right`. Other animations may use `source` and `flipX`, 
 - Keep physics and state transitions out of the package manifest.
 - Keep scripts and absolute desktop coordinates out of pet packages.
 - Never infer runtime state transitions from animation completion.
+- Treat the ZIP as the installable distribution artifact and the manifest plus atlas as editable source artifacts.
+- Enforce one `.pet.json`, relative POSIX paths, a 2 MiB atlas limit, a 10 MiB archive and extracted-size limit, and at most 64 ZIP entries.

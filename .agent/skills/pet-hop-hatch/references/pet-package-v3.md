@@ -84,3 +84,16 @@ The package describes visuals, not physics. pethop maps physical states such as 
 Animation changes reset animation time. Physical-state changes that resolve to the same animation preserve animation time.
 
 For positioning and display mapping, calculate bounds from the union of every referenced concrete frame. Do not derive the movable area or stable collider from only one frame.
+
+## ZIP distribution contract
+
+Use ZIP as the standard installable deliverable. Keep the unpacked manifest, atlas, source strips, and generation scripts outside the ZIP as development sources.
+
+- Include exactly one `*.pet.json` manifest.
+- Reference the atlas through a relative POSIX `sprite.image` path.
+- Support only PNG, JPEG, or WebP atlases, with a maximum atlas size of 2 MiB.
+- Limit the ZIP itself and its total uncompressed file data to 10 MiB.
+- Limit the archive to 64 entries.
+- Reject absolute paths, drive-prefixed paths, backslashes, duplicate entries, root traversal, encryption, and symbolic links.
+
+The bundled packer emits a deterministic two-file archive containing `<pet-id>.pet.json` and `spritesheet.<ext>`. It normalizes `sprite.image` in the archived manifest without changing the development manifest.

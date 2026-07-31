@@ -27,7 +27,7 @@ pethop v3 是破坏式的新宠物包格式，只支持固定网格的多帧 atl
 
 物理状态和一级动画相互独立。飞行、落地、拖拽、抓墙和弹弓瞄准选择上述一级动画，再叠加旋转、缩放、位移、翻转和透明度 Transform。场景不得增加一级动画或携带图片资源。
 
-规范、示例、网格模板和校验工具位于 [pet-hop-hatch](../.agent/skills/pet-hop-hatch/SKILL.md) skill。
+规范、示例、网格模板、校验工具和确定性 ZIP 打包工具位于 [pet-hop-hatch](../.agent/skills/pet-hop-hatch/SKILL.md) skill。skill 以 manifest 和 atlas 作为开发源文件，以通过校验的 `<pet-id>-pethop-v3.zip` 作为标准交付物。
 
 ## ZIP 分发与导入
 
@@ -35,8 +35,8 @@ pethop v3 是破坏式的新宠物包格式，只支持固定网格的多帧 atl
 
 - 必须且只能包含一个 `*.pet.json`。
 - `sprite.image` 使用相对于 manifest 的包内路径；允许 manifest 位于子目录。
-- 只支持 PNG、JPEG 或 WebP atlas，大小不能超过 900 KB。
-- ZIP 本身和全部文件解压后的总大小都不能超过 5 MB，文件数不能超过 64。
+- 只支持 PNG、JPEG 或 WebP atlas，大小不能超过 2 MiB。
+- ZIP 本身和全部文件解压后的总大小都不能超过 10 MiB，文件数不能超过 64。
 - 不允许绝对路径、盘符、反斜杠或越过 ZIP 根目录的路径。
 
 应用导入 ZIP 时只读取并安装 manifest 及其引用的 atlas，忽略其他文件且不执行任何脚本。直接导入 `.pet.json` 时也会复制 manifest 和 atlas，而不依赖原始文件位置。导入只更新本地宠物库，不切换当前宠物；用户随后从“切换宠物”菜单显式启用。安装内容写入应用用户数据目录下的内容哈希目录，因此原 JSON、atlas 或 ZIP 可以在导入后移动或删除。

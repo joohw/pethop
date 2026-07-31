@@ -42,6 +42,7 @@ test('default pet is a pethop v3 animated atlas', () => {
   const exampleManifest = JSON.parse(fs.readFileSync(exampleManifestPath, 'utf8'));
   assert.equal(manifest.formatVersion, 3);
   assert.equal(manifest.id, 'orange-owl');
+  assert.equal(manifest.name, '橘团');
   assert.deepEqual(manifest.sprite, {
     image: './spritesheet.webp',
     cellWidth: 192,
@@ -82,11 +83,11 @@ test('default pet is a pethop v3 animated atlas', () => {
   );
 });
 
-test('Aurora Owl is a complete selectable pethop v3 pet', () => {
+test('Capybara is a complete selectable pethop v3 pet', () => {
   const manifest = JSON.parse(fs.readFileSync(auroraManifestPath, 'utf8'));
   assert.equal(manifest.formatVersion, 3);
   assert.equal(manifest.id, 'aurora-owl');
-  assert.equal(manifest.name, '极光雪鸮');
+  assert.equal(manifest.name, '卡皮巴拉');
   assert.deepEqual(
     Object.keys(manifest.animations),
     ['idle', 'move-right', 'move-left', 'move-up', 'move-down', 'hit', 'dizzy', 'sleep', 'interact']
@@ -95,5 +96,5 @@ test('Aurora Owl is a complete selectable pethop v3 pet', () => {
     readWebpSize(path.join(auroraRoot, manifest.sprite.image)),
     { width: 1536, height: 1872 }
   );
-  assert.ok(fs.statSync(path.join(auroraRoot, manifest.sprite.image)).size < 900000);
+  assert.ok(fs.statSync(path.join(auroraRoot, manifest.sprite.image)).size <= 2 * 1024 * 1024);
 });

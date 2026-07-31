@@ -64,7 +64,7 @@ export default function Home() {
       <header className="site-header">
         <a className="brand" href="#top" aria-label="pethop 首页">
           <span className="brand-mark">
-            <img src="/owl.png" alt="" width={34} height={34} />
+            <img src="/app-icon.png" alt="" width={42} height={42} />
           </span>
           <span>pethop</span>
           <span className="version">LATEST</span>
@@ -324,7 +324,7 @@ export default function Home() {
       <footer>
         <a className="brand footer-brand" href="#top">
           <span className="brand-mark">
-            <img src="/owl.png" alt="" width={30} height={30} />
+            <img src="/app-icon.png" alt="" width={36} height={36} />
           </span>
           <span>pethop</span>
         </a>

@@ -1,7 +1,7 @@
 {
   "formatVersion": 3,
   "id": "orange-owl-example",
-  "name": "橙色猫头鹰示例",
+  "name": "橘团示例",
   "sprite": {
     "image": "../assets/pets/default/spritesheet.webp",
     "cellWidth": 192,

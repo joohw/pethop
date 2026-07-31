@@ -5,7 +5,7 @@
 ## 范围和信任模型
 
 - 每个应用自动监听固定 WebSocket 端口 `17654`，同时在 UDP `17655` 上发现同一局域网内的 PetHop。
-- 用户界面不提供自定义端口或手动地址输入；设备发现后由用户显式点击连接。
+- 用户可显式点击自动发现的设备，也可输入服务器 IP 或完整的 `ws://` / `wss://` 地址直接连接；省略协议和端口时默认使用 `ws://` 与 `17654`，应用本机监听端口仍固定为 `17654`。
 - `PetRelayServer` 是无宠物身份的轻量中继，按 `petId` 分开保存素材、最后快照和场景姿态并向其他连接广播。
 - 服务机器上的宠物通过回环 WebSocket 作为普通客户端接入中继，不存在“服务端宠物”专用发布或素材回退路径。
 - 宠物所有者是状态和物理权威端。
@@ -90,7 +90,7 @@ sequenceDiagram
     "profile": {
       "formatVersion": 3,
       "id": "orange-owl",
-      "name": "橙色猫头鹰",
+      "name": "橘团",
       "sprite": {
         "cellWidth": 192,
         "cellHeight": 208,
@@ -115,6 +115,8 @@ sequenceDiagram
 协议 4 把 Runner 与滑雪的共享世界进度迁移到中继服务器，并要求场景检查点带服务器权威标记。协议 3 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。宠物 atlas profile 仍使用 pethop v3 格式，这与网络协议版本相互独立。
 
 `displayName` 会去除首尾空白并截断至 40 个字符。素材无效时不会拒绝握手，而是把素材记为 `null`。用户修改显示名称后，后续 `pet.snapshot` 或 `pet.pose` 可携带新名称；中继会更新该已认证连接的显示名称，并继续强制 `ownerId/petId` 与 `hello` 身份一致，因此无需新增消息类型或升级协议。
+
+本机宠物 ID 由应用创建并持久化，管理界面不提供修改入口。该 ID 不会随宠物包切换而变化。
 
 素材有效条件：
 
@@ -432,8 +434,10 @@ WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
 | `network:pet-interaction` | main → renderer | 应用互动 |
 | `network:send-game-event` | renderer → main | 发送游戏事件信封 |
 | `network:game-event` | main → renderer | 交付远程游戏事件 |
-| `network:connect-peer` | network panel → main | 连接发现的设备，并替换此前选择的远端服务器 |
-| `network:disconnect-peer` | network panel → main | 退出指定设备，关闭对应入站和出站连接 |
+| `network:set-enabled` | management renderer → main | 开启或关闭网络监听、发现及全部现有连接 |
+| `network:connect-url` | management renderer → main | 校验并直接连接用户输入的 `ws://` / `wss://` 服务器地址 |
+| `network:connect-peer` | management renderer → main | 连接发现的设备，并替换此前选择的远端服务器 |
+| `network:disconnect-peer` | management renderer → main | 退出指定设备，关闭对应入站和出站连接 |
 
 这些是进程内部实现，不属于跨设备兼容协议。
 

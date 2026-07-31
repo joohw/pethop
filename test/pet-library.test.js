@@ -5,7 +5,8 @@ const path = require('node:path');
 const test = require('node:test');
 const {
   loadInstalledPets,
-  registerInstalledPet
+  registerInstalledPet,
+  removeInstalledPet
 } = require('../src/pet-library');
 
 function tempDirectory(t) {
@@ -66,4 +67,29 @@ test('installed pet library rejects entries outside local pet storage', (t) => {
     }),
     /登记信息无效/
   );
+});
+
+test('installed pet library removes only the selected managed package', (t) => {
+  const root = tempDirectory(t);
+  const installRoot = path.join(root, 'pets');
+  const libraryPath = path.join(root, 'pet-library.json');
+  const first = createManifest(installRoot, 'first-pet', 'first-pet', 'First');
+  const second = createManifest(installRoot, 'second-pet', 'second-pet', 'Second');
+  registerInstalledPet(libraryPath, installRoot, {
+    id: 'first-pet',
+    manifestPath: first
+  });
+  registerInstalledPet(libraryPath, installRoot, {
+    id: 'second-pet',
+    manifestPath: second
+  });
+
+  assert.equal(removeInstalledPet(libraryPath, installRoot, 'first-pet'), true);
+  assert.equal(fs.existsSync(path.dirname(first)), false);
+  assert.equal(fs.existsSync(path.dirname(second)), true);
+  assert.deepEqual(
+    loadInstalledPets(libraryPath, installRoot, validateManifest).map((pet) => pet.id),
+    ['second-pet']
+  );
+  assert.equal(removeInstalledPet(libraryPath, installRoot, 'missing'), false);
 });

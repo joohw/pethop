@@ -45,6 +45,33 @@ function registerInstalledPet(libraryPath, installRoot, installed) {
   );
 }
 
+function removeInstalledPet(libraryPath, installRoot, id) {
+  if (typeof id !== 'string' || !id.trim()) {
+    throw new Error('要删除的宠物标识无效');
+  }
+  const entries = readEntries(libraryPath);
+  const entry = entries.slice().reverse().find((candidate) =>
+    candidate?.id === id &&
+    typeof candidate.manifestPath === 'string' &&
+    pathIsInside(installRoot, candidate.manifestPath)
+  );
+  if (!entry) return false;
+
+  const installDirectory = path.dirname(entry.manifestPath);
+  if (!pathIsInside(installRoot, installDirectory)) {
+    throw new Error('拒绝删除本地宠物目录之外的文件');
+  }
+  const pets = entries.filter((candidate) => candidate?.id !== id);
+  fs.mkdirSync(path.dirname(libraryPath), { recursive: true });
+  fs.writeFileSync(
+    libraryPath,
+    JSON.stringify({ version: LIBRARY_VERSION, pets }, null, 2),
+    'utf8'
+  );
+  fs.rmSync(installDirectory, { recursive: true, force: true });
+  return true;
+}
+
 function loadInstalledPets(libraryPath, installRoot, validateManifest) {
   if (typeof validateManifest !== 'function') {
     throw new TypeError('validateManifest must be a function');
@@ -76,5 +103,6 @@ module.exports = {
   LIBRARY_VERSION,
   loadInstalledPets,
   pathIsInside,
-  registerInstalledPet
+  registerInstalledPet,
+  removeInstalledPet
 };

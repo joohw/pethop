@@ -29,9 +29,16 @@ export async function generateMetadata(): Promise<Metadata> {
     description:
       "让宠物在桌面生活、陪你玩，也顺着一张邀请去朋友那里串门。支持自定义角色、桌面物理与轻量小游戏。",
     icons: {
-      icon: "/owl.png",
-      shortcut: "/owl.png",
-      apple: "/owl.png",
+      icon: [
+        { url: "/favicon.ico", sizes: "16x16 32x32 48x48" },
+        { url: "/app-icon.png", type: "image/png", sizes: "1024x1024" },
+      ],
+      shortcut: "/favicon.ico",
+      apple: {
+        url: "/apple-touch-icon.png",
+        type: "image/png",
+        sizes: "180x180",
+      },
     },
     openGraph: {
       title: "pethop｜你的宠物，也想去朋友那里",

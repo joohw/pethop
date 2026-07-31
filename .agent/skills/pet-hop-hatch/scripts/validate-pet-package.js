@@ -4,6 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const manifestPath = path.resolve(process.argv[2] || '');
+const MAX_MANIFEST_BYTES = 128 * 1024;
+const MAX_ATLAS_BYTES = 2 * 1024 * 1024;
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 if (!process.argv[2]) {
   console.error('Usage: validate-pet-package.js /absolute/path/to/pet.pet.json');
   process.exit(2);
@@ -25,6 +28,9 @@ const errors = [];
 let manifest;
 
 try {
+  if (fs.statSync(manifestPath).size > MAX_MANIFEST_BYTES) {
+    throw new Error('manifest must not exceed 128 KB');
+  }
   manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 } catch (error) {
   console.error(`Invalid manifest: ${error.message}`);
@@ -89,7 +95,13 @@ for (const [name, animation] of Object.entries(animations)) {
 }
 
 const spritePath = path.resolve(path.dirname(manifestPath), manifest.sprite?.image || '');
-if (!fs.existsSync(spritePath)) errors.push(`sprite image does not exist: ${spritePath}`);
+if (!IMAGE_EXTENSIONS.has(path.extname(spritePath).toLowerCase())) {
+  errors.push('sprite image must be PNG, JPEG, or WebP');
+} else if (!fs.existsSync(spritePath)) {
+  errors.push(`sprite image does not exist: ${spritePath}`);
+} else if (fs.statSync(spritePath).size > MAX_ATLAS_BYTES) {
+  errors.push('sprite atlas must not exceed 2 MiB');
+}
 
 if (errors.length) {
   for (const error of errors) console.error(`- ${error}`);
