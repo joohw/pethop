@@ -64,6 +64,9 @@ let petProfileSelection = { kind: 'built-in', id: 'orange-owl' };
 let selectedDisplayId = null;
 const remoteDisplayAssignments = new Map();
 let isQuitting = false;
+let availableDesktopUpdate = null;
+let desktopUpdateDialogOpen = false;
+let desktopUpdateInstallInProgress = false;
 const smokeTest = process.argv.includes('--smoke-test');
 if (smokeTest) {
   app.setPath('userData', path.join(app.getPath('temp'), 'pethop-smoke'));
@@ -799,6 +802,40 @@ function createOverlay() {
           state.petImportInstallOnly = true;
           state.petInstalledSwitchPassed = true;
           state.petImportSeparated = true;
+          const hidePetItem = desktopPetVisibilityMenuItem();
+          if (hidePetItem.label !== '隐藏桌宠' || typeof hidePetItem.click !== 'function') {
+            throw new Error('Tray pet visibility action does not offer hiding');
+          }
+          hidePetItem.click();
+          const showPetItem = desktopPetVisibilityMenuItem();
+          if (overlay.isVisible() || showPetItem.label !== '显示桌宠') {
+            throw new Error('Tray pet visibility action did not hide the pet');
+          }
+          showPetItem.click();
+          if (!overlay.isVisible() || desktopPetVisibilityMenuItem().label !== '隐藏桌宠') {
+            throw new Error('Tray pet visibility action did not restore the pet');
+          }
+          state.petVisibilityTogglePassed = true;
+          if (desktopUpdateMenuItem() !== null) {
+            throw new Error('Tray update action is visible without an available update');
+          }
+          availableDesktopUpdate = {
+            latestTag: 'v9.9.9',
+            latestVersion: '9.9.9',
+            currentVersion: app.getVersion()
+          };
+          const updateItem = desktopUpdateMenuItem();
+          if (updateItem?.label !== '更新到 v9.9.9…' || typeof updateItem.click !== 'function') {
+            throw new Error('Tray update action is missing for an available update');
+          }
+          desktopUpdateInstallInProgress = true;
+          const downloadingItem = desktopUpdateMenuItem();
+          if (downloadingItem?.label !== '正在下载更新 v9.9.9…' || downloadingItem.enabled !== false) {
+            throw new Error('Tray update action does not show download progress');
+          }
+          desktopUpdateInstallInProgress = false;
+          availableDesktopUpdate = null;
+          state.desktopUpdateTrayPassed = true;
           console.log(`SMOKE_OK ${JSON.stringify(state)}`);
           isQuitting = true;
           app.quit();
@@ -817,20 +854,15 @@ function createOverlay() {
       overlay.hide();
     }
   });
+  overlay.on('show', refreshTrayMenu);
+  overlay.on('hide', refreshTrayMenu);
 }
 
-function maybeOfferDesktopUpdate() {
-  if (smokeTest || !app.isPackaged || process.mas) return;
-  setTimeout(async () => {
-    let update;
-    try {
-      update = await checkDesktopUpdate(app.getVersion());
-    } catch (error) {
-      console.error(`UPDATE_CHECK_FAILED ${error.message}`);
-      return;
-    }
-    if (!update.ok || update.upToDate) return;
-
+async function installAvailableDesktopUpdate() {
+  const update = availableDesktopUpdate;
+  if (!update || desktopUpdateDialogOpen || desktopUpdateInstallInProgress) return;
+  desktopUpdateDialogOpen = true;
+  try {
     const choice = await dialog.showMessageBox(overlay, {
       type: 'info',
       buttons: ['下载并安装', '稍后'],
@@ -842,6 +874,8 @@ function maybeOfferDesktopUpdate() {
     });
     if (choice.response !== 0) return;
 
+    desktopUpdateInstallInProgress = true;
+    refreshTrayMenu();
     try {
       await downloadAndLaunchDesktopUpdate(update.latestTag);
       isQuitting = true;
@@ -854,7 +888,34 @@ function maybeOfferDesktopUpdate() {
         message: '无法安全安装更新。',
         detail: error.message,
       });
+    } finally {
+      desktopUpdateInstallInProgress = false;
+      refreshTrayMenu();
     }
+  } finally {
+    desktopUpdateDialogOpen = false;
+  }
+}
+
+async function discoverDesktopUpdate({ offer = false } = {}) {
+  let update;
+  try {
+    update = await checkDesktopUpdate(app.getVersion());
+  } catch (error) {
+    console.error(`UPDATE_CHECK_FAILED ${error.message}`);
+    return;
+  }
+  availableDesktopUpdate = update.ok && !update.upToDate ? update : null;
+  refreshTrayMenu();
+  if (offer && availableDesktopUpdate) await installAvailableDesktopUpdate();
+}
+
+function maybeOfferDesktopUpdate() {
+  if (smokeTest || !app.isPackaged || process.mas) return;
+  setTimeout(() => {
+    void discoverDesktopUpdate({ offer: true }).catch((error) => {
+      console.error(`UPDATE_OFFER_FAILED ${error.message}`);
+    });
   }, 5_000);
 }
 
@@ -872,17 +933,43 @@ function createTray() {
   );
 }
 
+function desktopPetVisibilityMenuItem() {
+  const isVisible = Boolean(overlay && !overlay.isDestroyed() && overlay.isVisible());
+  return {
+    label: isVisible ? '隐藏桌宠' : '显示桌宠',
+    click: () => {
+      if (!overlay || overlay.isDestroyed()) return;
+      if (overlay.isVisible()) {
+        overlay.hide();
+        return;
+      }
+      overlay.showInactive();
+      sendDesktopBounds();
+    }
+  };
+}
+
+function desktopUpdateMenuItem() {
+  if (!availableDesktopUpdate) return null;
+  const version = availableDesktopUpdate.latestVersion;
+  return {
+    label: desktopUpdateInstallInProgress
+      ? `正在下载更新 v${version}…`
+      : `更新到 v${version}…`,
+    enabled: !desktopUpdateInstallInProgress,
+    click: () => {
+      void installAvailableDesktopUpdate().catch((error) => {
+        console.error(`UPDATE_OFFER_FAILED ${error.message}`);
+      });
+    }
+  };
+}
+
 function refreshTrayMenu() {
   if (!tray || tray.isDestroyed()) return;
   const displays = screen.getAllDisplays();
   const template = [
-    {
-      label: '显示桌宠',
-      click: () => {
-        overlay.showInactive();
-        sendDesktopBounds();
-      }
-    },
+    desktopPetVisibilityMenuItem(),
     {
       label: `切换宠物（当前：${petProfile?.name || '默认宠物'}）`,
       submenu: petSwitchMenuItems()
@@ -911,6 +998,7 @@ function refreshTrayMenu() {
     { label: '桌宠网络…', click: () => createNetworkPanel() },
     { label: '修改显示名称…', click: () => createNetworkPanel(true) },
     { type: 'separator' },
+    ...(availableDesktopUpdate ? [desktopUpdateMenuItem()] : []),
     { label: `版本 v${app.getVersion()}`, enabled: false },
     { type: 'separator' },
     { label: '退出', click: () => { isQuitting = true; app.quit(); } }
