@@ -14,6 +14,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { PetNetworkManager } = require('./network-manager');
 const { checkDesktopUpdate, downloadAndLaunchDesktopUpdate } = require('./desktop-update');
+const { gameLabel, isNetworkGame } = require('./game-catalog');
 
 const isWindows = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
@@ -846,17 +847,47 @@ ipcMain.on('show-pet-menu', () => {
   menu.popup({ window: overlay });
 });
 
-ipcMain.on('show-remote-pet-menu', (_event, targetPetId) => {
-  if (typeof targetPetId !== 'string' || targetPetId.length > 100) return;
+ipcMain.on('show-remote-pet-menu', (_event, target) => {
+  if (!target || typeof target !== 'object') return;
+  const { targetPetId, gameId, sessionId } = target;
+  if (typeof targetPetId !== 'string' ||
+      !targetPetId ||
+      targetPetId.length > 100) return;
+  const joinableGame = isNetworkGame(gameId) &&
+    typeof sessionId === 'string' &&
+    sessionId.length > 0 &&
+    sessionId.length <= 100;
   const interact = (action) => {
     if (overlay && !overlay.isDestroyed()) {
       overlay.webContents.send('remote-interaction-command', { targetPetId, action });
     }
   };
-  Menu.buildFromTemplate([
+  const template = [
+    ...(joinableGame
+      ? [
+          {
+            label: `正在玩：${gameLabel(gameId)}`,
+            enabled: false
+          },
+          {
+            label: `🎮 一起玩 ${gameLabel(gameId)}`,
+            click: () => {
+              if (overlay && !overlay.isDestroyed()) {
+                overlay.webContents.send('remote-game-command', {
+                  targetPetId,
+                  gameId,
+                  sessionId
+                });
+              }
+            }
+          },
+          { type: 'separator' }
+        ]
+      : []),
     { label: '🔨 锤一下', click: () => interact('punch') },
     { label: '❤️ 送爱心', click: () => interact('heart') }
-  ]).popup({ window: overlay });
+  ];
+  Menu.buildFromTemplate(template).popup({ window: overlay });
 });
 
 ipcMain.on('network:pet-snapshot', (_event, snapshot) => {
@@ -901,6 +932,19 @@ ipcMain.handle('network:connect-peer', (_event, userId) => {
       throw new Error('设备标识无效');
     }
     return { ok: true, url: networkManager.connectDiscoveredPeer(userId) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+ipcMain.handle('network:disconnect-peer', (_event, userId) => {
+  try {
+    if (typeof userId !== 'string' || userId.length > 100) {
+      throw new Error('设备标识无效');
+    }
+    if (!networkManager.disconnectDiscoveredPeer(userId)) {
+      throw new Error('该设备当前未连接');
+    }
+    return { ok: true };
   } catch (error) {
     return { ok: false, error: error.message };
   }

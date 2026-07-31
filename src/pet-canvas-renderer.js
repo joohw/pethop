@@ -15,7 +15,8 @@
       frameFromAnimation,
       basePoseForState,
       getActiveScene,
-      isSameSceneSession
+      isSameSceneSession,
+      sceneLabelForId = () => null
     }) {
       this.context = context;
       this.petSize = petSize;
@@ -26,6 +27,7 @@
       this.basePoseForState = basePoseForState;
       this.getActiveScene = getActiveScene;
       this.isSameSceneSession = isSameSceneSession;
+      this.sceneLabelForId = sceneLabelForId;
     }
 
     drawBadge(label, x, y, colors = {}) {
@@ -152,7 +154,11 @@
         }
         if (remote.state === this.states.PLAYING &&
             !this.isSameSceneSession(this.getActiveScene(), remote)) {
-          this.drawBadge(this.stateLabels[this.states.PLAYING], remote.x, nameY - 26, {
+          const gameLabel = this.sceneLabelForId(remote.sceneId);
+          const playingLabel = gameLabel
+            ? `正在玩：${gameLabel}`
+            : this.stateLabels[this.states.PLAYING];
+          this.drawBadge(playingLabel, remote.x, nameY - 26, {
             background: 'rgba(48, 65, 92, 0.88)',
             foreground: '#dceaff'
           });

@@ -10,6 +10,7 @@
   let localAnimations = new Map();
   const localPoseColliders = new Map();
   const { buildAnimationSet } = window.PetAnimation;
+  const { NETWORK_GAME_IDS, gameLabel } = window.PetGameCatalog;
 
   function frameFromAnimation(animations, name, elapsed = 0, direction = 1) {
     return window.PetAnimation.frameFromAnimation(
@@ -150,7 +151,7 @@
   let slingshotLaunched = false;
   let gameWorldSpace = null;
 
-  const NETWORK_SYNCED_GAME_IDS = new Set(['runner', 'ski-adventure']);
+  const NETWORK_SYNCED_GAME_IDS = new Set(NETWORK_GAME_IDS);
   const advertisedGameSessions = new Map();
   const advertisedSceneStates = new Map();
   const interactionParticles = [];
@@ -351,7 +352,8 @@
     frameFromAnimation,
     basePoseForState,
     getActiveScene: () => gameRuntime.active,
-    isSameSceneSession: window.PetGameRuntime.isSameSceneSession
+    isSameSceneSession: window.PetGameRuntime.isSameSceneSession,
+    sceneLabelForId: gameLabel
   });
 
   function isSpecialSceneActive() {
@@ -387,7 +389,10 @@
     const advertisedSession = NETWORK_SYNCED_GAME_IDS.has(gameId)
       ? advertisedGameSessions.get(gameId)
       : null;
-    if (advertisedSession && !options.sessionId) {
+    const requestedSessionId = options.joinSessionId || null;
+    if (advertisedSession &&
+        !options.sessionId &&
+        (!requestedSessionId || advertisedSession.sessionId === requestedSessionId)) {
       if (gameRuntime.active?.gameId === advertisedSession.gameId &&
           gameRuntime.active?.sessionId === advertisedSession.sessionId) {
         syncRemoteScenePresentations();
@@ -404,6 +409,22 @@
     gameRuntime.start(gameId, options);
     syncRemoteScenePresentations();
     setInteractive(true);
+  }
+
+  function joinRemoteGame({ targetPetId, gameId, sessionId } = {}) {
+    if (!NETWORK_SYNCED_GAME_IDS.has(gameId) ||
+        typeof targetPetId !== 'string' ||
+        typeof sessionId !== 'string') return;
+    const remote = remotePets.get(targetPetId);
+    const advertisedSession = advertisedGameSessions.get(gameId);
+    if (!remote ||
+        remote.sceneId !== gameId ||
+        remote.sessionId !== sessionId ||
+        advertisedSession?.sessionId !== sessionId) {
+      showHint('这个游戏会话已经结束或暂时无法加入');
+      return;
+    }
+    startGameMode(gameId, { joinSessionId: sessionId });
   }
 
   function stopGameMode(reason = 'user-exit') {
@@ -1109,7 +1130,13 @@
     if (!hitTest(event.clientX, event.clientY)) return;
     event.preventDefault();
     const remote = remotePetAt(event.clientX, event.clientY);
-    if (remote) window.desktopPet.showRemoteMenu(remote.petId);
+    if (remote) {
+      window.desktopPet.showRemoteMenu({
+        targetPetId: remote.petId,
+        gameId: remote.sceneId,
+        sessionId: remote.sessionId
+      });
+    }
     else window.desktopPet.showMenu();
   });
 
@@ -1885,6 +1912,7 @@
   window.desktopPet.onRemoteInteractionCommand(({ targetPetId, action }) => {
     window.desktopPet.sendInteraction(targetPetId, action);
   });
+  window.desktopPet.onRemoteGameCommand(joinRemoteGame);
 
   window.addEventListener('resize', resize);
   resize();

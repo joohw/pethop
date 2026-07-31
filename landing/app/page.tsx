@@ -67,6 +67,7 @@ export default function Home() {
             <img src="/owl.png" alt="" width={34} height={34} />
           </span>
           <span>pethop</span>
+          <span className="version">LATEST</span>
         </a>
         <nav aria-label="主要导航">
           <a href="#personality">个性脾气</a>

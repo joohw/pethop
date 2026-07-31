@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('desktopPet', {
   setInteractive: (value) => ipcRenderer.send('pointer-mode', Boolean(value)),
   showMenu: () => ipcRenderer.send('show-pet-menu'),
-  showRemoteMenu: (petId) => ipcRenderer.send('show-remote-pet-menu', petId),
+  showRemoteMenu: (target) => ipcRenderer.send('show-remote-pet-menu', target),
   publishSnapshot: (snapshot) => ipcRenderer.send('network:pet-snapshot', snapshot),
   publishPose: (pose) => ipcRenderer.send('network:pet-pose', pose),
   sendInteraction: (targetPetId, action) => {
@@ -32,5 +32,8 @@ contextBridge.exposeInMainWorld('desktopPet', {
   },
   onRemoteInteractionCommand: (callback) => {
     ipcRenderer.on('remote-interaction-command', (_event, value) => callback(value));
+  },
+  onRemoteGameCommand: (callback) => {
+    ipcRenderer.on('remote-game-command', (_event, value) => callback(value));
   }
 });

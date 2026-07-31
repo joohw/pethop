@@ -33,7 +33,7 @@
 - `discoveryVersion` 和 `protocolVersion` 必须与本机一致。
 - 忽略本机 `userId`、非法端口和格式不完整的消息。
 - WebSocket 地址使用 UDP 数据包来源 IP 与消息中的固定监听端口组合，不接受消息提供任意主机名。
-- 发现消息只更新“附近设备”列表，不会自动建立 WebSocket。用户点击设备的“连接”按钮后，主进程根据已发现记录中的来源 IP 建立连接。
+- 发现消息只更新“附近设备”列表，不会自动建立 WebSocket。用户点击设备的“连接”按钮后，主进程根据已发现记录中的来源 IP 建立连接；选择另一台远端服务器前会关闭原远端出站连接，点击“退出”会关闭该设备对应的入站和出站连接。
 - 设备超过 10 秒没有再次广播时从“附近设备”列表移除；已经建立的 WebSocket 连接由其自身生命周期管理。
 - UDP 发现信息未经认证，因此仅适用于可信局域网。防火墙或路由器禁用广播/组播时，设备可能无法互相发现。
 
@@ -404,7 +404,7 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 
 `ServerSceneCoordinator` 使用固定 120 Hz 游戏步进，并由中继每 50 ms 推进和发布一次检查点。服务器事件的 `actorPetId`/`actorOwnerId` 使用 `server:<serverId>`，`payload.authority` 必须为 `"server"`。中继拒绝所有客户端提交的 `scope: "scene"` 检查点；最新服务器检查点会在新连接握手和 `session.join` 时重放。客户端只恢复共享世界，不覆盖本机宠物物理、碰撞动画或进入后 3 秒无敌状态。整个 `payload` 仍受 16 KB 上限约束。
 
-客户端只把游戏事件发送到当前选定的游戏服务器，不再向所有 P2P 出站连接复制。通过局域网设备连接时，连接目标的中继成为游戏服务器；若双方同时互连，则按稳定的设备 `userId` 选择一方，避免形成两个场景权威源。没有远端游戏服务器时使用本机回环中继。
+客户端只把游戏事件发送到当前选定的游戏服务器，不再向所有 P2P 出站连接复制。通过局域网设备连接时，连接目标的中继成为游戏服务器；若双方同时互连，则按稳定的设备 `userId` 选择一方，并主动关闭落选的冗余出站 WebSocket，避免同时停留在两个中继或形成两个场景权威源。没有远端游戏服务器时使用本机回环中继。
 
 当 `kind` 为 `input` 时，运行时要求 `payload` 符合通用场景输入：
 
@@ -430,6 +430,8 @@ WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
 | `network:pet-interaction` | main → renderer | 应用互动 |
 | `network:send-game-event` | renderer → main | 发送游戏事件信封 |
 | `network:game-event` | main → renderer | 交付远程游戏事件 |
+| `network:connect-peer` | network panel → main | 连接发现的设备，并替换此前选择的远端服务器 |
+| `network:disconnect-peer` | network panel → main | 退出指定设备，关闭对应入站和出站连接 |
 
 这些是进程内部实现，不属于跨设备兼容协议。
 

@@ -203,3 +203,61 @@ test('remote scene pets use the active scene render dimensions', () => {
   assert.equal(drawCalls.length, 1);
   assert.deepEqual(drawCalls[0].slice(1), [-31, -34, 62, 68]);
 });
+
+test('remote playing badge names the advertised game', () => {
+  const labels = [];
+  const noop = () => {};
+  const context = {
+    save: noop,
+    restore: noop,
+    translate: noop,
+    rotate: noop,
+    scale: noop,
+    beginPath: noop,
+    roundRect: noop,
+    fill: noop,
+    fillText: (label) => labels.push(label),
+    measureText: () => ({ width: 80 }),
+    drawImage: noop
+  };
+  const renderer = new PetCanvasRenderer({
+    context,
+    petSize: 88,
+    states: {
+      WALK_LEFT: 'walk-left',
+      WALK_RIGHT: 'walk-right',
+      PUNCHED_LEFT: 'punched-left',
+      PUNCHED_RIGHT: 'punched-right',
+      HEART: 'heart',
+      PLAYING: 'playing'
+    },
+    stateLabels: { playing: '游玩中' },
+    airborneStates: new Set(),
+    frameFromAnimation: () => ({ width: 88, height: 88 }),
+    basePoseForState: () => 'idle',
+    getActiveScene: () => ({ gameId: 'default', sessionId: 'desktop-default' }),
+    isSameSceneSession: () => false,
+    sceneLabelForId: (sceneId) => sceneId === 'runner' ? '跳跃模式' : null
+  });
+
+  renderer.drawRemotePets(new Map([['pet-b', {
+    petId: 'pet-b',
+    displayName: 'Beta',
+    x: 100,
+    y: 120,
+    state: 'playing',
+    sceneId: 'runner',
+    sessionId: 'shared',
+    direction: 1,
+    hit: 0,
+    opacity: 1,
+    publicRotation: null,
+    basePose: 'idle',
+    presentationMode: 'desktop',
+    animations: new Map(),
+    animationElapsedOffset: 0,
+    animationStartedAt: performance.now()
+  }]]), performance.now());
+
+  assert.deepEqual(labels, ['Beta', '正在玩：跳跃模式']);
+});

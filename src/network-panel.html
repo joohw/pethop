@@ -32,24 +32,13 @@
       <section>
         <div class="section-title">
           <div>
-            <h2>网络服务</h2>
-            <p>PetHop 会自动开启服务器并发现同一局域网中的其他电脑，无需设置端口或输入地址。</p>
-          </div>
-        </div>
-        <div class="service-state">
-          <span class="pulse" aria-hidden="true"></span>
-          <div>
-            <strong id="discovery-state">正在搜索附近的 PetHop</strong>
-            <span id="service-detail">自动监听与局域网发现正在启动</span>
-          </div>
-        </div>
-        <p id="server-error" class="error"></p>
-      </section>
-
-      <section>
-        <div class="section-title">
-          <div>
-            <h2>附近的电脑</h2>
+            <div class="nearby-heading">
+              <h2>附近的电脑</h2>
+              <div class="nearby-summary" aria-label="附近设备与远程宠物数量">
+                <span><strong id="nearby-count">0</strong> 附近设备</span>
+                <span><strong id="remote-pet-count">0</strong> 远程宠物</span>
+              </div>
+            </div>
             <p>发现设备后点击连接。请确保两台电脑位于同一局域网，并允许 PetHop 访问本地网络。</p>
           </div>
         </div>
@@ -58,17 +47,6 @@
         </div>
         <div id="nearby-devices" class="device-list"></div>
         <p id="connect-error" class="error"></p>
-      </section>
-
-      <section class="stats">
-        <div>
-          <strong id="nearby-count">0</strong>
-          <span>附近设备</span>
-        </div>
-        <div>
-          <strong id="remote-pet-count">0</strong>
-          <span>远程宠物</span>
-        </div>
       </section>
 
     </main>

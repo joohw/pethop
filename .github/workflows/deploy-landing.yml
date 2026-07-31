@@ -64,16 +64,28 @@ jobs:
           username: ${{ secrets.SSH_USERNAME }}
           password: ${{ secrets.SSH_PASSWORD }}
           envs: DOCKER_REGISTRY,DOCKER_USERNAME,DOCKER_PASSWORD,IMAGE_TAG,LANDING_HOST_PORT
-          script_stop: true
+          command_timeout: 20m
           script: |
             set -eu
             IMAGE="${DOCKER_REGISTRY}/pethop-landing:${IMAGE_TAG:-latest}"
             printf '%s' "$DOCKER_PASSWORD" | docker login "$DOCKER_REGISTRY" -u "$DOCKER_USERNAME" --password-stdin
-            docker pull "$IMAGE"
+            pull_succeeded=0
+            for attempt in 1 2 3; do
+              if timeout 6m docker pull "$IMAGE"; then
+                pull_succeeded=1
+                break
+              fi
+              echo "docker pull attempt ${attempt}/3 failed" >&2
+              sleep $((attempt * 5))
+            done
+            if [ "$pull_succeeded" -ne 1 ]; then
+              echo "unable to pull landing image after 3 attempts" >&2
+              exit 1
+            fi
             docker rm -f angry-owl-pet-landing pethop-landing >/dev/null 2>&1 || true
             docker run -d --name pethop-landing --restart unless-stopped \
               -p "${LANDING_HOST_PORT}:3000" "$IMAGE"
-            docker image prune -af >/dev/null 2>&1 || true
+            docker image prune -af --filter "until=168h" >/dev/null 2>&1 || true
             for attempt in $(seq 1 15); do
               if curl -fsS "http://127.0.0.1:${LANDING_HOST_PORT}/" >/dev/null; then
                 exit 0
@@ -81,4 +93,5 @@ jobs:
               sleep 2
             done
             echo "landing health check did not become ready" >&2
+            docker logs --tail 100 pethop-landing >&2 || true
             exit 1

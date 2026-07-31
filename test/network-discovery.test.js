@@ -86,6 +86,25 @@ test('relay server keeps pet assets separate from high-frequency state', () => {
   assert.equal(messages[3].pet.asset.hash, 'asset-b');
 });
 
+test('relay server can disconnect every authenticated socket for one user', () => {
+  const relay = new PetRelayServer();
+  const closed = [];
+  const socketFor = (userId, petId) => ({
+    readyState: 1,
+    meta: { authenticated: true, userId, petId },
+    close: (code, reason) => closed.push({ userId, code, reason })
+  });
+  relay.clients.add(socketFor('owner-a', 'pet-a'));
+  relay.clients.add(socketFor('owner-a', 'pet-a-copy'));
+  relay.clients.add(socketFor('owner-b', 'pet-b'));
+
+  assert.equal(relay.disconnectUser('owner-a'), 2);
+  assert.deepEqual(closed, [
+    { userId: 'owner-a', code: 1000, reason: 'user-disconnect' },
+    { userId: 'owner-a', code: 1000, reason: 'user-disconnect' }
+  ]);
+});
+
 test('relay keeps the first server-owned session for each game id', () => {
   const relay = new PetRelayServer();
   const broadcasts = [];
@@ -331,6 +350,58 @@ test('valid LAN discovery records a peer and waits for an explicit connection', 
   }]);
 });
 
+test('connecting to another discovered server closes the previous remote server', () => {
+  const network = manager('device-a');
+  const previousUrl = 'ws://192.168.1.20:17654';
+  const nextUrl = 'ws://192.168.1.27:17654';
+  const closed = [];
+  network.gameServerUrl = previousUrl;
+  network.outbound.set(previousUrl, {
+    readyState: 1,
+    meta: { url: previousUrl, peerUserId: 'device-y' },
+    close: (code, reason) => closed.push({ code, reason })
+  });
+  network.discoveredPeers.set('device-z', {
+    userId: 'device-z',
+    url: nextUrl
+  });
+  const connections = [];
+  network.connect = (url, metadata) => {
+    connections.push({ url, metadata });
+    return url;
+  };
+
+  assert.equal(network.connectDiscoveredPeer('device-z'), nextUrl);
+  assert.equal(network.gameServerUrl, null);
+  assert.deepEqual(closed, [{ code: 1000, reason: 'server-switch' }]);
+  assert.deepEqual(connections, [{
+    url: nextUrl,
+    metadata: { peerUserId: 'device-z', gameServer: true }
+  }]);
+});
+
+test('disconnecting a peer closes its outbound and inbound connections', () => {
+  const network = manager('device-a');
+  const remoteUrl = 'ws://192.168.1.27:17654';
+  const closed = [];
+  network.gameServerUrl = remoteUrl;
+  network.outbound.set(remoteUrl, {
+    readyState: 1,
+    meta: { url: remoteUrl, peerUserId: 'device-z' },
+    close: (code, reason) => closed.push({ code, reason })
+  });
+  const inbound = [];
+  network.relayServer.disconnectUser = (userId, reason) => {
+    inbound.push({ userId, reason });
+    return 1;
+  };
+
+  assert.equal(network.disconnectDiscoveredPeer('device-z'), true);
+  assert.equal(network.gameServerUrl, null);
+  assert.deepEqual(closed, [{ code: 1000, reason: 'user-disconnect' }]);
+  assert.deepEqual(inbound, [{ userId: 'device-z', reason: 'user-disconnect' }]);
+});
+
 test('discovery ignores self and incompatible protocols without connecting', () => {
   const network = manager('device-z');
   network.connect = () => assert.fail('discovery must not connect without a user action');
@@ -384,10 +455,12 @@ test('game events use only the selected server socket', () => {
 test('mutual discovered connections deterministically keep one game server', () => {
   const lower = manager('device-a');
   const remoteUrl = 'ws://192.168.1.27:17654';
+  const lowerClosed = [];
   lower.gameServerUrl = remoteUrl;
   lower.outbound.set(remoteUrl, {
     readyState: 1,
-    meta: { peerUserId: 'device-z' }
+    meta: { peerUserId: 'device-z' },
+    close: (code, reason) => lowerClosed.push({ code, reason })
   });
   lower.relayServer.clients.add({
     readyState: 1,
@@ -400,6 +473,10 @@ test('mutual discovered connections deterministically keep one game server', () 
 
   lower.reconcileGameServer();
   assert.equal(lower.gameServerUrl, null);
+  assert.deepEqual(lowerClosed, [{
+    code: 1000,
+    reason: 'duplicate-peer-connection'
+  }]);
 
   const higher = manager('device-z');
   higher.gameServerUrl = remoteUrl;

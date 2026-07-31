@@ -130,7 +130,10 @@ async function main() {
         if (pet.petId === beta.identity.petId) done(pet);
       });
     });
-    alpha.connect(`ws://127.0.0.1:${beta.serverPort}`);
+    alpha.connect(`ws://127.0.0.1:${beta.serverPort}`, {
+      peerUserId: beta.identity.userId,
+      gameServer: true
+    });
     const initialBeta = await betaSeenByAlpha;
     assert.equal(initialBeta.asset.hash, asset.hash);
     assert.equal(initialBeta.asset.profile.name, 'Test Pet');
@@ -326,6 +329,15 @@ async function main() {
     await serverEndSeen;
     assert.equal(poseOnlyHost.relayServer.activeGameSessions.size, 0);
     assert.equal(poseOnlyHost.relayServer.activeSceneStates.size, 0);
+
+    const betaRemovedFromAlpha = waitFor((done) => {
+      alpha.on('remote-pet-removed', (petId) => {
+        if (petId === beta.identity.petId) done(petId);
+      });
+    });
+    assert.equal(alpha.disconnectDiscoveredPeer(beta.identity.userId), true);
+    await betaRemovedFromAlpha;
+    await waitUntil(() => beta.status().inboundCount === 0);
 
     process.stdout.write('network smoke test passed\n');
   } finally {

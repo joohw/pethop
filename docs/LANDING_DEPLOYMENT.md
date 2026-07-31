@@ -51,6 +51,11 @@ The workflow builds a `linux/amd64` image named:
 ${DOCKER_REGISTRY}/pethop-landing:<tag>
 ```
 
+The runtime image contains vinext's standalone output instead of the full
+development dependency tree. On the VPS, image pulls have a bounded retry
+policy, and unused images are retained for seven days so common layers can be
+reused by the next deployment.
+
 It then restarts one isolated container on the VPS:
 
 ```text
@@ -59,6 +64,11 @@ ${LANDING_HOST_PORT}:3000
 ```
 
 This keeps it separate from ClovAPI and other services while exposing the selected high port directly. Nginx and the intended public hostname can be configured later if desired.
+
+Landing download buttons use stable same-origin routes. Those routes read the
+published R2 `desktop/latest.txt` marker and redirect to the matching immutable
+Windows or macOS artifact, so a desktop release does not require editing the
+landing page.
 
 ## Safe deployment sequence
 

@@ -2,10 +2,6 @@
   'use strict';
 
   const stateBadge = document.getElementById('overall-state');
-  const discoveryState = document.getElementById('discovery-state');
-  const serviceDetail = document.getElementById('service-detail');
-  const pulse = document.querySelector('.pulse');
-  const serverError = document.getElementById('server-error');
   const nearbyDevices = document.getElementById('nearby-devices');
   const nearbyEmpty = document.getElementById('nearby-empty');
   const nearbyCount = document.getElementById('nearby-count');
@@ -15,6 +11,7 @@
   const displayNameInput = document.getElementById('display-name');
   const displayNameResult = document.getElementById('display-name-result');
   const pendingConnections = new Set();
+  const pendingDisconnections = new Set();
 
   function render(status) {
     const discovery = status.discovery || { running: false, peers: [] };
@@ -27,15 +24,15 @@
     for (const userId of pendingConnections) {
       if (!activePeerIds.has(userId)) pendingConnections.delete(userId);
     }
+    const connectedPeerIds = new Set(
+      discovery.peers.filter((peer) => peer.connected).map((peer) => peer.userId)
+    );
+    for (const userId of pendingDisconnections) {
+      if (!connectedPeerIds.has(userId)) pendingDisconnections.delete(userId);
+    }
     const ready = status.server.running && discovery.running;
     stateBadge.textContent = ready ? '网络服务已开启' : '正在启动';
     stateBadge.classList.toggle('online', ready);
-    pulse.classList.toggle('online', ready);
-    discoveryState.textContent = ready ? '正在搜索附近的 PetHop' : '网络服务正在启动';
-    serviceDetail.textContent = ready
-      ? '服务器已自动开启，发现设备后可手动连接'
-      : '请稍候，无需进行任何设置';
-    serverError.textContent = status.server.error || discovery.error || '';
     nearbyCount.textContent = discovery.peers.length;
     remotePetCount.textContent = status.remotePetCount;
     if (document.activeElement !== displayNameInput) {
@@ -55,10 +52,25 @@
       address.textContent = peer.address;
       details.append(name, address);
       if (peer.connected) {
-        const state = document.createElement('span');
-        state.className = 'device-state online';
-        state.textContent = '已连接';
-        row.append(details, state);
+        const button = document.createElement('button');
+        const pending = pendingDisconnections.has(peer.userId);
+        button.type = 'button';
+        button.className = 'disconnect-button';
+        button.disabled = pending;
+        button.textContent = pending ? '退出中' : '退出';
+        button.addEventListener('click', async () => {
+          connectError.textContent = '';
+          pendingDisconnections.add(peer.userId);
+          button.disabled = true;
+          button.textContent = '退出中';
+          const result = await window.petNetworkPanel.disconnectPeer(peer.userId);
+          if (!result.ok) {
+            pendingDisconnections.delete(peer.userId);
+            connectError.textContent = result.error;
+            render(status);
+          }
+        });
+        row.append(details, button);
       } else {
         const button = document.createElement('button');
         const pending = pendingConnections.has(peer.userId);

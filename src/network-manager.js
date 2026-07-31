@@ -619,6 +619,18 @@ class PetRelayServer {
     );
   }
 
+  disconnectUser(userId, reason = 'user-disconnect') {
+    let disconnected = 0;
+    for (const socket of this.clients) {
+      if (!isOpen(socket) ||
+          !socket.meta.authenticated ||
+          socket.meta.userId !== userId) continue;
+      socket.close(1000, reason);
+      disconnected += 1;
+    }
+    return disconnected;
+  }
+
   countClientsExcept(userId) {
     return [...this.clients].filter((socket) =>
       isOpen(socket) &&
@@ -810,12 +822,20 @@ class PetNetworkManager extends EventEmitter {
   connectDiscoveredPeer(userId) {
     const peer = this.discoveredPeers.get(userId);
     if (!peer) throw new Error('该设备已离开局域网，请等待重新发现');
+    this.closeOutboundPeersExcept(peer.userId, 'server-switch');
     const alreadyInbound = this.relayServer.hasUser(peer.userId);
     if (alreadyInbound) return peer.url;
     return this.connect(peer.url, {
       peerUserId: peer.userId,
       gameServer: true
     });
+  }
+
+  disconnectDiscoveredPeer(userId) {
+    const outboundCount = this.closeOutboundPeer(userId, 'user-disconnect');
+    const inboundCount = this.relayServer.disconnectUser(userId, 'user-disconnect');
+    this.emitStatus();
+    return outboundCount + inboundCount > 0;
   }
 
   removeStalePeers(now = Date.now()) {
@@ -934,6 +954,37 @@ class PetNetworkManager extends EventEmitter {
     const url = normalizeUrl(value);
     const socket = this.outbound.get(url);
     if (socket) socket.close(1000, 'user-disconnect');
+  }
+
+  closeOutboundPeer(userId, reason) {
+    let disconnected = 0;
+    for (const [url, socket] of this.outbound) {
+      if (socket.meta?.localRelay || socket.meta?.peerUserId !== userId) continue;
+      if (this.gameServerUrl === url) this.gameServerUrl = null;
+      if (socket.readyState !== WebSocket.CLOSING &&
+          socket.readyState !== WebSocket.CLOSED) {
+        socket.close(1000, reason);
+      }
+      disconnected += 1;
+    }
+    return disconnected;
+  }
+
+  closeOutboundPeersExcept(userId, reason) {
+    let disconnected = 0;
+    const peerIds = new Set(
+      [...this.outbound.values()]
+        .filter((socket) =>
+          !socket.meta?.localRelay &&
+          socket.meta?.peerUserId &&
+          socket.meta.peerUserId !== userId
+        )
+        .map((socket) => socket.meta.peerUserId)
+    );
+    for (const peerId of peerIds) {
+      disconnected += this.closeOutboundPeer(peerId, reason);
+    }
+    return disconnected;
   }
 
   handleOutboundMessage(socket, raw) {
@@ -1126,7 +1177,7 @@ class PetNetworkManager extends EventEmitter {
     const peerUserId = socket?.meta?.peerUserId;
     if (!peerUserId || !this.relayServer.hasUser(peerUserId)) return;
     if (this.identity.userId.localeCompare(peerUserId) < 0) {
-      this.gameServerUrl = null;
+      this.closeOutboundPeer(peerUserId, 'duplicate-peer-connection');
     }
   }
 

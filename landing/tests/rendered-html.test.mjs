@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-async function render() {
+async function render(pathname = "/") {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
 
   return worker.fetch(
-    new Request("http://localhost/", {
+    new Request(`http://localhost${pathname}`, {
       headers: { accept: "text/html" },
     }),
     {
@@ -48,4 +48,35 @@ test("renders product social metadata", async () => {
   assert.match(html, /property="og:title" content="pethop｜你的宠物，也想去朋友那里"/i);
   assert.match(html, /property="og:image" content="http:\/\/localhost:3000\/og\.png"/i);
   assert.match(html, /name="twitter:card" content="summary_large_image"/i);
+});
+
+test("redirects stable download links to the latest immutable release", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedUrls = [];
+  globalThis.fetch = async (input) => {
+    requestedUrls.push(String(input));
+    return new Response("v2.0.9\n", { status: 200 });
+  };
+
+  try {
+    const windowsResponse = await render("/download/windows");
+    assert.equal(windowsResponse.status, 307);
+    assert.equal(
+      windowsResponse.headers.get("location"),
+      "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/v2.0.9/pethop-2.0.9-setup.exe",
+    );
+
+    const macResponse = await render("/download/macos");
+    assert.equal(macResponse.status, 307);
+    assert.equal(
+      macResponse.headers.get("location"),
+      "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/v2.0.9/pethop-2.0.9-universal.dmg",
+    );
+    assert.deepEqual(requestedUrls, [
+      "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/latest.txt",
+      "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/latest.txt",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
