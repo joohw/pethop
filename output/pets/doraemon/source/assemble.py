@@ -97,7 +97,7 @@ def main() -> None:
         for column, cell in enumerate(cells):
             atlas.alpha_composite(cell, (column * CELL_WIDTH, row * CELL_HEIGHT))
 
-    atlas.save(ROOT / "spritesheet.webp", "WEBP", lossless=True, method=6)
+    atlas.save(ROOT / "spritesheet.webp", "WEBP", quality=88, method=6)
 
     preview = checkerboard(atlas.size)
     preview.paste(atlas, mask=atlas.getchannel("A"))

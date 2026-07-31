@@ -15,6 +15,8 @@ const crypto = require('node:crypto');
 const { PetNetworkManager } = require('./network-manager');
 const { checkDesktopUpdate, downloadAndLaunchDesktopUpdate } = require('./desktop-update');
 const { gameLabel, isNetworkGame } = require('./game-catalog');
+const { installPetArchive, installPetManifest } = require('./pet-package-archive');
+const { loadInstalledPets, registerInstalledPet } = require('./pet-library');
 
 const isWindows = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
@@ -323,6 +325,22 @@ function petPreferencePath() {
   return path.join(app.getPath('userData'), 'pet-preference.json');
 }
 
+function installedPetDirectory() {
+  return path.join(app.getPath('userData'), 'pets');
+}
+
+function petLibraryPath() {
+  return path.join(app.getPath('userData'), 'pet-library.json');
+}
+
+function installedPetProfiles() {
+  return loadInstalledPets(
+    petLibraryPath(),
+    installedPetDirectory(),
+    loadPetProfileFromPath
+  );
+}
+
 function loadPetProfile() {
   try {
     const saved = JSON.parse(fs.readFileSync(petPreferencePath(), 'utf8'));
@@ -331,9 +349,19 @@ function loadPetProfile() {
       petProfileSelection = { kind: 'built-in', id: saved.builtInId };
       return profile;
     }
+    if (typeof saved.installedPetId === 'string') {
+      const installed = installedPetProfiles().find((pet) => pet.id === saved.installedPetId);
+      if (!installed) throw new Error(`已导入宠物不存在：${saved.installedPetId}`);
+      petProfileSelection = {
+        kind: 'installed',
+        id: installed.id,
+        path: installed.manifestPath
+      };
+      return installed.profile;
+    }
     if (typeof saved.path === 'string') {
       const profile = loadPetProfileFromPath(saved.path);
-      petProfileSelection = { kind: 'custom', path: saved.path };
+      petProfileSelection = { kind: 'external', path: saved.path };
       return profile;
     }
   } catch (error) {
@@ -349,6 +377,26 @@ function loadPetProfileFromPath(filePath) {
   }
   const manifest = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   return normalizePetProfile(manifest, filePath);
+}
+
+function importPetProfileFromPath(filePath) {
+  const imported = path.extname(filePath).toLowerCase() === '.zip'
+    ? installPetArchive(
+      filePath,
+      installedPetDirectory(),
+      loadPetProfileFromPath
+    )
+    : installPetManifest(
+      filePath,
+      installedPetDirectory(),
+      loadPetProfileFromPath
+    );
+  registerInstalledPet(
+    petLibraryPath(),
+    installedPetDirectory(),
+    { id: imported.profile.id, manifestPath: imported.manifestPath }
+  );
+  return imported;
 }
 
 function profileNetworkAsset(profile = petProfile) {
@@ -393,22 +441,39 @@ function switchBuiltInPet(id) {
   }
 }
 
+function switchInstalledPet(id) {
+  try {
+    const installed = installedPetProfiles().find((pet) => pet.id === id);
+    if (!installed) throw new Error(`已导入宠物不存在：${id}`);
+    activatePetProfile(
+      installed.profile,
+      { installedPetId: installed.id },
+      { kind: 'installed', id: installed.id, path: installed.manifestPath }
+    );
+  } catch (error) {
+    dialog.showErrorBox('无法切换宠物', error.message);
+  }
+}
+
 async function importPetProfile() {
   const result = await dialog.showOpenDialog({
     title: '导入宠物包',
     properties: ['openFile'],
     filters: [
-      { name: 'pethop 宠物包', extensions: ['pet.json', 'json'] }
+      { name: 'pethop 宠物包', extensions: ['zip', 'pet.json', 'json'] }
     ]
   });
   if (result.canceled || !result.filePaths[0]) return;
   try {
-    const filePath = result.filePaths[0];
-    activatePetProfile(
-      loadPetProfileFromPath(filePath),
-      { path: filePath },
-      { kind: 'custom', path: filePath }
-    );
+    const imported = importPetProfileFromPath(result.filePaths[0]);
+    refreshTrayMenu();
+    await dialog.showMessageBox({
+      type: 'info',
+      title: '宠物包已导入',
+      message: `已导入“${imported.profile.name}”`,
+      detail: '当前宠物保持不变。可从“切换宠物”菜单启用它。',
+      buttons: ['知道了']
+    });
   } catch (error) {
     dialog.showErrorBox('无法导入宠物', error.message);
   }
@@ -421,11 +486,22 @@ function petSwitchMenuItems() {
     checked: petProfileSelection.kind === 'built-in' && petProfileSelection.id === pet.id,
     click: () => switchBuiltInPet(pet.id)
   }));
-  if (petProfileSelection.kind === 'custom') {
+  const installed = installedPetProfiles();
+  if (installed.length > 0) {
     items.push(
-      { type: 'separator' },
+      ...installed.map((pet) => ({
+        label: `已导入 · ${pet.profile.name}`,
+        type: 'radio',
+        checked: petProfileSelection.kind === 'installed' &&
+          petProfileSelection.id === pet.id,
+        click: () => switchInstalledPet(pet.id)
+      }))
+    );
+  }
+  if (petProfileSelection.kind === 'external') {
+    items.push(
       {
-        label: `自定义：${petProfile?.name || path.basename(petProfileSelection.path)}`,
+        label: `外部：${petProfile?.name || path.basename(petProfileSelection.path)}`,
         type: 'radio',
         checked: true,
         enabled: false
@@ -669,6 +745,34 @@ function createOverlay() {
               state.skillPromptPresent) {
             throw new Error('Renderer did not initialize the desktop pet');
           }
+          const petBeforeImport = petProfile.id;
+          const importedAurora = importPetProfileFromPath(
+            BUILT_IN_PETS.find((pet) => pet.id === 'aurora-owl').manifestPath
+          );
+          if (petProfile.id !== petBeforeImport || importedAurora.profile.id !== 'aurora-owl') {
+            throw new Error('Importing a pet unexpectedly changed the active pet');
+          }
+          const installedAuroraItem = petSwitchMenuItems()
+            .find((item) => item.label === '已导入 · 极光雪鸮');
+          if (!installedAuroraItem || installedAuroraItem.type !== 'radio' ||
+              typeof installedAuroraItem.click !== 'function') {
+            throw new Error('Imported pet is missing from the switch menu');
+          }
+          const petRadioGroup = petSwitchMenuItems();
+          const firstRadio = petRadioGroup.findIndex((item) => item.type === 'radio');
+          const lastRadio = petRadioGroup.findLastIndex((item) => item.type === 'radio');
+          if (petRadioGroup.slice(firstRadio, lastRadio + 1)
+            .some((item) => item.type === 'separator')) {
+            throw new Error('Tray pet radio group is split by a separator');
+          }
+          installedAuroraItem.click();
+          const selectedInstalledAurora = petSwitchMenuItems()
+            .find((item) => item.label === '已导入 · 极光雪鸮');
+          if (petProfile.id !== 'aurora-owl' ||
+              petProfileSelection.kind !== 'installed' ||
+              !selectedInstalledAurora?.checked) {
+            throw new Error('Tray pet switch did not activate the imported pet');
+          }
           const auroraItem = petSwitchMenuItems().find((item) => item.label === '极光雪鸮');
           if (!auroraItem || auroraItem.type !== 'radio' || typeof auroraItem.click !== 'function') {
             throw new Error('Tray pet switch menu is missing Aurora Owl');
@@ -684,7 +788,7 @@ function createOverlay() {
           if (petProfile.id !== 'orange-owl' || !selectedOrange?.checked) {
             throw new Error('Tray pet switch did not restore the default pet');
           }
-          if (petSwitchMenuItems().some((item) => item.label?.includes('导入'))) {
+          if (petSwitchMenuItems().some((item) => item.label === '导入宠物包…')) {
             throw new Error('Tray pet import action is mixed into the switch submenu');
           }
           const importItem = petImportMenuItem();
@@ -692,6 +796,8 @@ function createOverlay() {
             throw new Error('Tray pet import action is missing');
           }
           state.petSwitchPassed = true;
+          state.petImportInstallOnly = true;
+          state.petInstalledSwitchPassed = true;
           state.petImportSeparated = true;
           console.log(`SMOKE_OK ${JSON.stringify(state)}`);
           isQuitting = true;
