@@ -21,6 +21,31 @@ ROWS = {
 
 
 def extract_frames(strip: Image.Image, count: int) -> list[Image.Image]:
+    alpha = strip.getchannel("A")
+    occupied = []
+    for x in range(strip.width):
+        occupied.append(alpha.crop((x, 0, x + 1, strip.height)).getbbox() is not None)
+
+    bands = []
+    start = None
+    for x, present in enumerate(occupied + [False]):
+        if present and start is None:
+            start = x
+        elif not present and start is not None:
+            if x - start > 20:
+                bands.append((start, x))
+            start = None
+
+    if len(bands) == count:
+        frames = []
+        for left, right in bands:
+            slot = strip.crop((left, 0, right, strip.height))
+            bbox = slot.getchannel("A").getbbox()
+            if bbox is None:
+                raise ValueError("empty detected frame")
+            frames.append(slot.crop(bbox))
+        return frames
+
     frames = []
     for index in range(count):
         left = round(index * strip.width / count)
