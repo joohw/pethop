@@ -304,8 +304,50 @@ test('discovery announcement exposes the fixed server port', () => {
     userId: 'device-a',
     petId: 'pet-device-a',
     displayName: 'device-a',
-    port: NETWORK_PORT
+    port: NETWORK_PORT,
+    requestReply: true
   });
+});
+
+test('discovery request receives one unicast response without reply looping', () => {
+  const network = manager('device-a');
+  network.serverPort = NETWORK_PORT;
+  const sent = [];
+  network.discoverySocket = {
+    send: (payload, port, address, callback) => {
+      sent.push({
+        message: JSON.parse(payload.toString('utf8')),
+        port,
+        address
+      });
+      callback();
+    }
+  };
+  const request = {
+    type: DISCOVERY_TYPE,
+    discoveryVersion: 1,
+    protocolVersion: PROTOCOL_VERSION,
+    userId: 'device-z',
+    petId: 'pet-device-z',
+    displayName: 'Windows Pet',
+    port: NETWORK_PORT,
+    requestReply: true
+  };
+
+  assert.equal(network.handleDiscoveryMessage(
+    Buffer.from(JSON.stringify(request)),
+    { address: '192.168.43.63', port: 17655 }
+  ), true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].address, '192.168.43.63');
+  assert.equal(sent[0].port, 17655);
+  assert.equal(sent[0].message.requestReply, false);
+
+  assert.equal(network.handleDiscoveryMessage(
+    Buffer.from(JSON.stringify({ ...request, requestReply: false })),
+    { address: '192.168.43.63', port: 17655 }
+  ), true);
+  assert.equal(sent.length, 1);
 });
 
 test('display name updates identity and current published state', () => {

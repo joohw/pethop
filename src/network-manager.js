@@ -763,7 +763,7 @@ class PetNetworkManager extends EventEmitter {
     });
   }
 
-  discoveryAnnouncement() {
+  discoveryAnnouncement({ requestReply = true } = {}) {
     return {
       type: DISCOVERY_TYPE,
       discoveryVersion: DISCOVERY_VERSION,
@@ -771,7 +771,8 @@ class PetNetworkManager extends EventEmitter {
       userId: this.identity.userId,
       petId: this.identity.petId,
       displayName: this.identity.displayName,
-      port: this.serverPort || NETWORK_PORT
+      port: this.serverPort || NETWORK_PORT,
+      requestReply
     };
   }
 
@@ -779,8 +780,28 @@ class PetNetworkManager extends EventEmitter {
     if (!this.discoverySocket || !this.discoveryPort || !this.serverPort) return;
     const payload = Buffer.from(JSON.stringify(this.discoveryAnnouncement()));
     for (const target of this.discoveryTargets || []) {
-      this.discoverySocket.send(payload, target.port, target.address, () => {});
+      this.sendDiscoveryPayload(payload, target.port, target.address);
     }
+  }
+
+  sendDiscoveryPayload(payload, port, address) {
+    if (!this.discoverySocket) return false;
+    this.discoverySocket.send(payload, port, address, (error) => {
+      if (!error) return;
+      this.discoveryError = error.message;
+      this.emitStatus();
+    });
+    return true;
+  }
+
+  replyToDiscovery(rinfo) {
+    const port = Number(rinfo?.port);
+    if (!rinfo || typeof rinfo.address !== 'string' ||
+        !Number.isInteger(port) || port < 1 || port > 65535) return false;
+    const payload = Buffer.from(JSON.stringify(
+      this.discoveryAnnouncement({ requestReply: false })
+    ));
+    return this.sendDiscoveryPayload(payload, port, rinfo.address);
   }
 
   handleDiscoveryMessage(raw, rinfo) {
@@ -816,6 +837,7 @@ class PetNetworkManager extends EventEmitter {
         previous.displayName !== this.discoveredPeers.get(message.userId).displayName) {
       this.emitStatus();
     }
+    if (message.requestReply !== false) this.replyToDiscovery(rinfo);
     return true;
   }
 
