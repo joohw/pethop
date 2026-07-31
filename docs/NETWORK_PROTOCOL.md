@@ -378,7 +378,7 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 
 每个 `PetRelayServer` 按 `gameId` 缓存一个活动会话，因此同一服务器可同时运行一个 Runner 和一个滑雪进度，但不能运行两个 Runner 进度。服务器先收到的 `session.start` 生效；冲突发送方会收到已有 `session.start` 和最新检查点。仍在桌面场景的客户端只缓存会话，不会被远程事件自动拉入游戏；用户主动进入同一种游戏时才发送 `session.join`。
 
-`session.end` 表示发送者退出参与者集合，不表示房主关闭场景。场景没有房主：创建者退出后，只要还有参与者，服务器仍继续推进；最后一个参与者退出或断线时，服务器才广播权威 `session.end` 并清除缓存。弹弓始终独立。
+`session.end` 表示发送者退出参与者集合，不表示房主关闭场景。场景没有房主：创建者退出后，只要还有参与者，服务器仍继续推进；最后一个参与者退出或断线时，服务器才广播权威 `session.end` 并清除缓存。弹弓属于 `default` 桌面状态机，不创建游戏会话。
 
 服务器使用已有的 `state` 事件发布可恢复场景检查点：
 

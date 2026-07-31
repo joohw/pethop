@@ -21,7 +21,7 @@ GameModeRuntime
 └── 确定性随机障碍
 ```
 
-普通桌宠由常驻的 `default` 场景承载，场景内部使用 `PetStateMachine` 控制拖拽、碰撞、落地和漫游。弹弓属于独立的 `slingshot` 场景。进入其他场景后，运行时把 `update/draw/input` 交给它；退出后重新进入 `default`。不要把 `runner-*` 添加进桌宠的 `State`。
+普通桌宠由常驻的 `default` 场景承载，场景内部使用 `PetStateMachine` 控制拖拽、弹弓、碰撞、落地和漫游。弹弓是用户显式启动的桌面功能，不注册游戏场景或会话。进入 Runner、滑雪等其他场景后，运行时把 `update/draw/input` 交给它；退出后重新进入 `default`。不要把 `runner-*` 添加进桌宠的 `State`。
 
 `default` 在宠物步行或飞行接触左右屏幕边缘时进入 `wall-cling-left/right`。两种状态共用 `wall-cling` 基础图片，以 `direction` 镜像；短暂停留后，地面宠物转身离开，空中宠物则向屏幕内侧脱离并继续下落。
 
@@ -33,7 +33,6 @@ GameModeRuntime
 const registry = new GameRegistry();
 
 registry.register('default', (options) => new DefaultDesktopScene(options));
-registry.register('slingshot', (options) => new SlingshotScene(options));
 registry.register('runner', (options) => new RunnerGame(options));
 registry.register('ski-adventure', (options) => new SkiAdventureGame(options));
 registry.register('catch-ball', (options) => new CatchBallGame(options));
@@ -55,9 +54,9 @@ registry.register('catch-ball', (options) => new CatchBallGame(options));
 
 运行时负责模式切换、会话 ID、本地事件序号、远端参与者序号和 `petId` 输入路由；具体游戏负责规则、模拟与绘制。场景必须实现 `handleInput`，运行时不接受字符串动作，也不会回退调用旧的 `input(action)`。
 
-`default` 是特殊的常驻桌面场景：启动时不广播游戏会话，普通快照仍持续发布；Runner、滑雪等特殊场景替换它，结束后再恢复它。已连接节点收到 Runner 或滑雪的 `session.start` 后只记录可加入会话，不切换本机场景；远端的场景 `pet.pose` 会把桌面副本标记为“游玩中”，但保持进入游戏前的桌面坐标，并通过共享游戏目录显示具体游戏名称。用户可从远端宠物右键菜单选择“一起玩”；renderer 会再次核对该宠物的 `gameId + sessionId` 与缓存的 `session.start` 一致，然后使用相同的 `gameId`、`sessionId` 和 `seed` 加入、应用已缓存的场景姿态并回复 `session.join`。如果两端几乎同时主动进入同一种游戏而产生了两个会话，节点按 `sessionId` 稳定排序并收敛到同一个会话；这只会迁移已经主动进入该游戏的客户端，不会把仍在桌面场景的客户端自动拉入。弹弓始终是个人场景。
+`default` 是特殊的常驻桌面场景：启动时不广播游戏会话，普通快照仍持续发布；弹弓也只改变桌面状态机，不产生 `session.start`。Runner、滑雪等特殊场景替换它，结束后再恢复它。已连接节点收到 Runner 或滑雪的 `session.start` 后只记录可加入会话，不切换本机场景；远端的场景 `pet.pose` 会把桌面副本标记为“游玩中”，但保持进入游戏前的桌面坐标，并通过共享游戏目录显示具体游戏名称。用户可从远端宠物右键菜单选择“一起玩”；renderer 会再次核对该宠物的 `gameId + sessionId` 与缓存的 `session.start` 一致，然后使用相同的 `gameId`、`sessionId` 和 `seed` 加入、应用已缓存的场景姿态并回复 `session.join`。如果两端几乎同时主动进入同一种游戏而产生了两个会话，节点按 `sessionId` 稳定排序并收敛到同一个会话；这只会迁移已经主动进入该游戏的客户端，不会把仍在桌面场景的客户端自动拉入。
 
-运行时传给场景一个 `requestExit(reason)` 回调。场景可以在规则完成后主动退出；例如 `slingshot` 在宠物发射并落地后调用它，运行时结束当前会话，宿主恢复 `default`。Esc 和菜单退出仍可由宿主调用 `stop()`。
+运行时传给游戏场景一个 `requestExit(reason)` 回调，Runner、滑雪等场景可在规则完成后主动退出。弹弓不经过该生命周期；它在速度衰减到停止阈值时直接由 `default` 状态机恢复桌面行为。
 
 ## 通用场景输入
 
@@ -206,7 +205,7 @@ basePose 对应一级动画
 → idle
 ```
 
-一级动画白名单是 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。飞行、落地、瞄准和抓墙不是素材状态；它们选择一级动画并通过 Transform 表达。弹弓、雪板、山峰和障碍仍是场景资源，不进入宠物 atlas。
+一级动画白名单是 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。飞行、落地、瞄准和抓墙不是素材状态；它们选择一级动画并通过 Transform 表达。弹弓是 `default` 的派生视觉，雪板、山峰和障碍是游戏场景资源；这些都不进入宠物 atlas。
 
 ## 多人扩展阶段
 
@@ -269,7 +268,7 @@ GameSessionFinished
 - 所有模拟使用有上限的固定步进累计器，避免窗口卡顿后无限追帧。
 - 随机数必须来自会话种子，不在游戏规则中直接调用 `Math.random()`。
 - 渲染与模拟分离；画面帧率变化不能改变规则结果。
-- Runner 和滑雪收到远程 `session.start` 时只记录会话；本机主动进入同一种游戏时才共享会话与种子，弹弓始终保持本机显式启动。
+- Runner 和滑雪收到远程 `session.start` 时只记录会话；本机主动进入同一种游戏时才共享会话与种子。弹弓始终由本机显式启动，但保持在 `default`。
 - 新事件载荷必须有大小、类型和频率限制。
 
 ## 测试

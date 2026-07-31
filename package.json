@@ -1,6 +1,6 @@
 {
   "name": "pethop",
-  "version": "2.0.45",
+  "version": "2.0.47",
   "description": "pethop, a cross-platform animated desktop pet for Windows and macOS.",
   "main": "src/main.js",
   "author": "Codex",
@@ -11,7 +11,7 @@
     "dev:ui": "vite --config ui/vite.config.mjs",
     "build:ui": "vite build --config ui/vite.config.mjs",
     "check:ui": "svelte-check --tsconfig ./ui/tsconfig.json",
-    "check": "node --check src/main.js && node --check src/pet-package-archive.js && node --check src/pet-library.js && node --check src/desktop-update.js && node --check src/preload.js && node --check src/management-preload.js && node --check src/renderer.js && node --check src/game-catalog.js && node --check src/pet-animation.js && node --check src/pet-canvas-renderer.js && node --check src/render-engine.js && node --check src/remote-pet-system.js && node --check src/screen-space.js && node --check src/game-runtime.js && node --check src/default-scene.js && node --check src/slingshot-scene.js && node --check src/runner-game.js && node --check src/ski-adventure-game.js && node --check src/server-scene-coordinator.js && node --check src/network-manager.js && node --check scripts/mock-client.js && node --check scripts/dev.mjs && npm run check:ui",
+    "check": "node --check src/main.js && node --check src/pet-package-archive.js && node --check src/pet-library.js && node --check src/desktop-update.js && node --check src/preload.js && node --check src/management-preload.js && node --check src/renderer.js && node --check src/game-catalog.js && node --check src/pet-animation.js && node --check src/pet-canvas-renderer.js && node --check src/render-engine.js && node --check src/remote-pet-system.js && node --check src/screen-space.js && node --check src/game-runtime.js && node --check src/default-scene.js && node --check src/runner-game.js && node --check src/ski-adventure-game.js && node --check src/server-scene-coordinator.js && node --check src/network-manager.js && node --check scripts/mock-client.js && node --check scripts/dev.mjs && npm run check:ui",
     "test": "node --test test/*.test.js",
     "mock-client": "node scripts/mock-client.js",
     "test:network": "node scripts/network-smoke.js",

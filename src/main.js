@@ -845,7 +845,7 @@ function createOverlay() {
             sceneId: window.__petDebug.sceneId,
             launchObjectVisible: window.__petDebug.launchObjectVisible
           })`);
-          overlay.webContents.send('pet-command', 'scene:slingshot:start');
+          overlay.webContents.send('pet-command', 'default:slingshot:start');
           const state = await overlay.webContents.executeJavaScript(`(async () => {
             await new Promise((resolve) => setTimeout(resolve, 50));
             const canvas = document.getElementById('world');
@@ -883,6 +883,11 @@ function createOverlay() {
               initialState: ${JSON.stringify(initialState)},
               launchVisibleBefore,
               stateActionTriggered: window.__petDebug.state !== 'sling-ready',
+              remainedInDefaultScene: window.__petDebug.sceneId === 'default',
+              ballisticFlight:
+                window.__petDebug.slingshotFlightModel === 'ballistic' &&
+                window.__petDebug.trajectoryGuideVisible === false &&
+                window.__petDebug.ballisticSelfTestPassed,
               skillPromptPresent: Boolean(document.getElementById('skill')) ||
                 document.body.innerText.includes('本次技能'),
               debug: window.__petDebug || null,
@@ -902,9 +907,20 @@ function createOverlay() {
               state.initialState.launchObjectVisible ||
               !state.launchVisibleBefore ||
               !state.stateActionTriggered ||
+              !state.remainedInDefaultScene ||
+              !state.ballisticFlight ||
               state.skillPromptPresent) {
             throw new Error('Renderer did not initialize the desktop pet');
           }
+          const directSlingshotItem = slingshotMenuItem();
+          const games = gameMenuItems();
+          if (directSlingshotItem.label !== '弹弓' ||
+              typeof directSlingshotItem.click !== 'function' ||
+              games.length !== 2 ||
+              games.some((item) => item.label.includes('弹弓'))) {
+            throw new Error('Slingshot is not separated from the game submenu');
+          }
+          state.slingshotMenuPlacementPassed = true;
           const petBeforeImport = petProfile.id;
           const importedAurora = importPetProfileFromPath(
             BUILT_IN_PETS.find((pet) => pet.id === 'aurora-owl').manifestPath
@@ -1155,7 +1171,7 @@ function createTray() {
   tray.setToolTip(`pethop v${app.getVersion()}`);
   refreshTrayMenu();
   tray.on('double-click', () =>
-    overlay.webContents.send('pet-command', 'scene:slingshot:start')
+    overlay.webContents.send('pet-command', 'default:slingshot:start')
   );
 }
 
@@ -1191,6 +1207,26 @@ function desktopUpdateMenuItem() {
   };
 }
 
+function slingshotMenuItem() {
+  return {
+    label: '弹弓',
+    click: () => overlay.webContents.send('pet-command', 'default:slingshot:start')
+  };
+}
+
+function gameMenuItems() {
+  return [
+    {
+      label: '开始跳跃模式',
+      click: () => overlay.webContents.send('pet-command', 'game:runner:start')
+    },
+    {
+      label: '开始滑雪大冒险',
+      click: () => overlay.webContents.send('pet-command', 'game:ski-adventure:start')
+    }
+  ];
+}
+
 function refreshTrayMenu() {
   if (!tray || tray.isDestroyed()) return;
   const displays = screen.getAllDisplays();
@@ -1206,20 +1242,7 @@ function refreshTrayMenu() {
       : []),
     {
       label: '小游戏',
-      submenu: [
-        {
-          label: '开始弹弓',
-          click: () => overlay.webContents.send('pet-command', 'scene:slingshot:start')
-        },
-        {
-          label: '开始跳跃模式',
-          click: () => overlay.webContents.send('pet-command', 'game:runner:start')
-        },
-        {
-          label: '开始滑雪大冒险',
-          click: () => overlay.webContents.send('pet-command', 'game:ski-adventure:start')
-        }
-      ]
+      submenu: gameMenuItems()
     },
     { label: '宠联网', click: () => showManagementWindow('/network') },
     { label: '宠物属性…', click: () => showManagementWindow('/pet') },
@@ -1244,22 +1267,10 @@ ipcMain.on('pointer-mode', (_event, interactive) => {
 
 ipcMain.on('show-pet-menu', () => {
   const menu = Menu.buildFromTemplate([
+    slingshotMenuItem(),
     {
       label: '小游戏',
-      submenu: [
-        {
-          label: '开始弹弓',
-          click: () => overlay.webContents.send('pet-command', 'scene:slingshot:start')
-        },
-        {
-          label: '开始跳跃模式',
-          click: () => overlay.webContents.send('pet-command', 'game:runner:start')
-        },
-        {
-          label: '开始滑雪大冒险',
-          click: () => overlay.webContents.send('pet-command', 'game:ski-adventure:start')
-        }
-      ]
+      submenu: gameMenuItems()
     },
     {
       label: `切换宠物（当前：${petProfile?.name || '默认宠物'}）`,

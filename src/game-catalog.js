@@ -15,11 +15,6 @@
       id: 'ski-adventure',
       label: '滑雪大冒险',
       networked: true
-    }),
-    slingshot: Object.freeze({
-      id: 'slingshot',
-      label: '弹弓',
-      networked: false
     })
   });
 

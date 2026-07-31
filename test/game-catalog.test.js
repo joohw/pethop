@@ -13,5 +13,6 @@ test('game catalog exposes joinable games and their player-facing labels', () =>
   assert.equal(gameLabel('ski-adventure'), '滑雪大冒险');
   assert.equal(isNetworkGame('runner'), true);
   assert.equal(isNetworkGame('slingshot'), false);
+  assert.equal(gameLabel('slingshot'), null);
   assert.equal(gameLabel('unknown'), null);
 });

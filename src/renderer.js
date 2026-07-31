@@ -31,6 +31,7 @@
   const PET_COLLIDER_PADDING = 2;
   const MAX_PULL = 150;
   const GRAVITY = 920;
+  const SLING_STOP_SPEED = 55;
 
   const State = Object.freeze({
     SLING_READY: 'sling-ready',
@@ -112,13 +113,6 @@
     State.DRAG_DOWN
   ]);
 
-  const skills = [
-    { id: 'rocket' },
-    { id: 'bounce' },
-    { id: 'float' },
-    { id: 'chaos' }
-  ];
-
   let desktop = {
     x: 0,
     y: 0,
@@ -148,6 +142,7 @@
   let receivedDesktopBounds = false;
   let lastNetworkPublish = 0;
   const NETWORK_PUBLISH_INTERVAL_MS = 50;
+  let slingshotActive = false;
   let slingshotLaunched = false;
   let gameWorldSpace = null;
 
@@ -194,7 +189,6 @@
     vx: 0,
     vy: 0,
     rotation: 0,
-    skill: null,
     flightAge: 0,
     squish: 0,
     direction: 1,
@@ -287,20 +281,6 @@
     draw: drawDefaultDesktop,
     publicPose: defaultDesktopPublicPose
   }));
-  gameRegistry.register('slingshot', (options) =>
-    new window.PetSlingshotScene.SlingshotScene({
-      ...options,
-      enter: enterSlingshotScene,
-      update: updateDefaultDesktop,
-      draw: drawSlingshotScene,
-      publicPose: defaultDesktopPublicPose,
-      shouldExit: () => slingshotLaunched &&
-        !airborneStates.has(fsm.state) &&
-        !aimingStates.has(fsm.state) &&
-        fsm.state !== State.SLING_READY &&
-        fsm.state !== State.SLING_MOVING
-    })
-  );
   gameRegistry.register('runner', (options) => new window.PetRunnerGame.RunnerGame({
     ...options,
     viewport: () => selectedDisplay(),
@@ -361,11 +341,12 @@
   }
 
   function isKeyboardGameActive() {
-    return isSpecialSceneActive() && gameRuntime.active.gameId !== 'slingshot';
+    return isSpecialSceneActive();
   }
 
   function restoreDefaultScene(reason = 'scene-exit') {
     pointerMode = null;
+    slingshotActive = false;
     slingshotLaunched = false;
     gameWorldSpace = null;
     fsm.transition(State.IDLE, reason);
@@ -927,7 +908,6 @@
       } else if (event.action === 'punch') {
         const actor = remotePets.get(event.actorPetId);
         const punchedLeft = actor && actor.x > pet.x;
-        pet.skill = null;
         pet.flightAge = 0;
         pet.vx = punchedLeft ? -520 : 520;
         pet.vy = -430;
@@ -959,7 +939,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  function resetPet(showHelp = true) {
+  function resetSlingshot(showHelp = true) {
     clampPetToSelectedDisplay();
     launchAnchorPoint.x = pet.x;
     launchAnchorPoint.y = pet.y;
@@ -971,28 +951,47 @@
     pet.vx = 0;
     pet.vy = 0;
     pet.rotation = 0;
-    pet.skill = null;
     pet.flightAge = 0;
     settleTime = 0;
     fsm.transition(State.SLING_READY, 'reset');
     if (showHelp) {
-      showHint('弹弓场景：向后拖动宠物瞄准 · 松开发射 · Esc 退出场景', 5200);
+      showHint('弹弓：向后拖动宠物瞄准 · 松开发射 · Esc 取消', 5200);
     }
   }
 
-  function enterSlingshotScene() {
+  function startDefaultSlingshot() {
+    if (isSpecialSceneActive()) stopGameMode('slingshot-start');
+    slingshotActive = true;
     slingshotLaunched = false;
-    resetPet(true);
+    resetSlingshot(true);
   }
 
-  function selectSkill() {
-    pet.skill = skills[Math.floor(Math.random() * skills.length)];
+  function cancelSlingshot(reason = 'slingshot-cancel') {
+    if (!slingshotActive) return;
+    pointerMode = null;
+    slingshotActive = false;
+    slingshotLaunched = false;
+    pet.vx = 0;
+    pet.vy = 0;
     pet.flightAge = 0;
+    pet.rotation = 0;
+    settleTime = 0;
+    fsm.transition(State.IDLE, reason);
+  }
+
+  function finishSlingshotFlight() {
+    pet.vx = 0;
+    pet.vy = 0;
+    pet.flightAge = 0;
+    pet.rotation = 0;
+    settleTime = 0;
+    slingshotActive = false;
+    slingshotLaunched = false;
+    fsm.transition(State.LANDING, 'slingshot-speed-zero');
   }
 
   function launch(vx, vy) {
-    if (gameRuntime.active?.gameId === 'slingshot') slingshotLaunched = true;
-    selectSkill();
+    if (slingshotActive) slingshotLaunched = true;
     pet.vx = vx;
     pet.vy = vy;
     pet.flightAge = 0;
@@ -1084,12 +1083,12 @@
       const dx = anchor.x - pet.x;
       const dy = anchor.y - pet.y;
       if (Math.hypot(dx, dy) > 12) launch(dx * 7.2, dy * 7.2);
-      else resetPet(false);
+      else resetSlingshot(false);
     } else if (pointerMode === 'pet') {
       const anchor = launchAnchor();
-      if (gameRuntime.active?.gameId === 'slingshot' &&
+      if (slingshotActive &&
           Math.hypot(pet.x - anchor.x, pet.y - anchor.y) < 98) {
-        resetPet(false);
+        resetSlingshot(false);
       } else {
         fsm.transition(State.LANDING, 'free-drag-release');
       }
@@ -1141,6 +1140,11 @@
   });
 
   window.addEventListener('keydown', (event) => {
+    if (event.code === 'Escape' && slingshotActive) {
+      event.preventDefault();
+      cancelSlingshot();
+      return;
+    }
     if (!isKeyboardGameActive()) return;
     if (event.code === 'Space' || event.code === 'ArrowUp') {
       event.preventDefault();
@@ -1176,6 +1180,7 @@
 
   function noteImpact(speed) {
     pet.squish = Math.min(1, Math.max(pet.squish, speed / 900));
+    if (slingshotActive && slingshotLaunched) return;
     if (speed > 700) fsm.transition(State.DIZZY, 'heavy-collision');
     else if (speed > 150) fsm.transition(State.IMPACT, 'collision');
   }
@@ -1191,7 +1196,7 @@
   }
 
   function collideDesktop() {
-    const restitution = pet.skill?.id === 'bounce' ? 0.93 : 0.68;
+    const restitution = 0.68;
     const display = selectedDisplay();
     const movement = window.PetScreenSpace.movementBounds(display);
     const left = movement.x;
@@ -1340,31 +1345,48 @@
     petCollider.radiusY,
     noteImpact
   );
+
+  function shouldStopSlingshotAfterBounce(contacts, vx, vy) {
+    const touchedBoundary = contacts.left || contacts.right || contacts.top || contacts.bottom;
+    return touchedBoundary && Math.hypot(vx, vy) <= SLING_STOP_SPEED;
+  }
+
+  const ballisticSelfTestPassed =
+    shouldStopSlingshotAfterBounce(
+      { left: false, right: false, top: false, bottom: true },
+      33,
+      44
+    ) &&
+    !shouldStopSlingshotAfterBounce(
+      { left: false, right: false, top: false, bottom: false },
+      0,
+      0
+    ) &&
+    !shouldStopSlingshotAfterBounce(
+      { left: true, right: false, top: false, bottom: false },
+      56,
+      0
+    );
+
   function updateAirborne(dt) {
     pet.prevX = pet.x;
     pet.prevY = pet.y;
     pet.flightAge += dt;
-    let gravity = GRAVITY;
-    if (pet.skill?.id === 'float') gravity *= 0.28;
-    if (pet.skill?.id === 'rocket' && pet.flightAge < 1.45) {
-      const speed = Math.max(1, Math.hypot(pet.vx, pet.vy));
-      pet.vx += (pet.vx / speed) * 520 * dt;
-      pet.vy += (pet.vy / speed) * 520 * dt;
+    pet.vy += GRAVITY * dt;
+    if (!(slingshotActive && slingshotLaunched)) {
+      pet.vx *= Math.pow(0.997, dt * 60);
     }
-    if (pet.skill?.id === 'chaos') {
-      const turn = Math.sin(pet.flightAge * 13) * 2.2 * dt;
-      const cos = Math.cos(turn);
-      const sin = Math.sin(turn);
-      const vx = pet.vx * cos - pet.vy * sin;
-      pet.vy = pet.vx * sin + pet.vy * cos;
-      pet.vx = vx;
-    }
-    pet.vy += gravity * dt;
-    pet.vx *= Math.pow(0.997, dt * 60);
     pet.x += pet.vx * dt;
     pet.y += pet.vy * dt;
     const desktopContacts = collideDesktop();
-    if (gameRuntime.active?.gameId === 'default' &&
+    const slingshotFlight = slingshotActive && slingshotLaunched;
+    if (slingshotFlight &&
+        shouldStopSlingshotAfterBounce(desktopContacts, pet.vx, pet.vy)) {
+      finishSlingshotFlight();
+      return;
+    }
+    if (!slingshotFlight &&
+        gameRuntime.active?.gameId === 'default' &&
         (desktopContacts.left || desktopContacts.right)) {
       pet.wallClingAirborne = true;
       fsm.transition(
@@ -1388,11 +1410,13 @@
       if (fsm.state !== expected) fsm.transition(expected, 'air-direction-change');
     }
 
-    const speed = Math.hypot(pet.vx, pet.vy);
-    if (speed < 70) settleTime += dt;
-    else settleTime = 0;
-    if (settleTime > 1.15 || pet.flightAge > 18) {
-      fsm.transition(State.LANDING, 'flight-settled');
+    if (!slingshotFlight) {
+      const speed = Math.hypot(pet.vx, pet.vy);
+      if (speed < 70) settleTime += dt;
+      else settleTime = 0;
+      if (settleTime > 1.15 || pet.flightAge > 18) {
+        fsm.transition(State.LANDING, 'flight-settled');
+      }
     }
   }
 
@@ -1493,9 +1517,7 @@
 
   function defaultDesktopPublicPose() {
     return {
-      scenePose: gameRuntime.active?.gameId === 'slingshot'
-        ? fsm.state
-        : desktopPoseForState(fsm.state),
+      scenePose: desktopPoseForState(fsm.state),
       basePose: basePoseForState(fsm.state),
       transform: {
         x: pet.x,
@@ -1513,16 +1535,8 @@
 
   function drawDefaultDesktop() {
     const now = performance.now();
-    drawRemotePets(now);
-    drawPet(now);
-    drawInteractionParticles();
-  }
-
-  function drawSlingshotScene() {
-    const now = performance.now();
-    positionHintAboveLaunchPoint();
-    drawAimGuide();
     drawLaunchStates();
+    drawRemotePets(now);
     drawPet(now);
     drawInteractionParticles();
   }
@@ -1589,39 +1603,15 @@
 
   function drawLaunchStates() {
     for (const remote of remotePets.values()) {
-      const remoteSlingshotState = remote.sceneId === 'slingshot'
-        ? remote.scenePose
-        : null;
+      const remoteSlingshotState = remote.state;
       if (isLaunchState(remoteSlingshotState)) {
         drawStateSlingshot(remote, remote, remoteSlingshotState, 0.62);
       }
     }
-    if (isLaunchState(fsm.state)) {
+    if (slingshotActive && isLaunchState(fsm.state)) {
+      positionHintAboveLaunchPoint();
       drawStateSlingshot(launchAnchorPoint, pet, fsm.state, 0.88);
     }
-  }
-
-  function drawAimGuide() {
-    if (pointerMode !== 'aim') return;
-    const anchor = launchAnchor();
-    const vx = (anchor.x - pet.x) * 7.2;
-    const vy = (anchor.y - pet.y) * 7.2;
-    ctx.save();
-    ctx.fillStyle = 'rgba(255, 245, 205, 0.72)';
-    for (let i = 1; i <= 9; i += 1) {
-      const t = i * 0.105;
-      ctx.globalAlpha = 1 - i / 11;
-      ctx.beginPath();
-      ctx.arc(
-        anchor.x + vx * t,
-        anchor.y + vy * t + 0.5 * GRAVITY * t * t,
-        Math.max(2, 5 - i * 0.3),
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-    }
-    ctx.restore();
   }
 
   function poseForState(now) {
@@ -1762,7 +1752,7 @@
   }
 
   function prepareSceneDraw() {
-    if (gameRuntime.active?.gameId === 'slingshot' && fsm.state === State.SLING_READY) {
+    if (slingshotActive && fsm.state === State.SLING_READY) {
       const anchor = launchAnchor();
       pet.x = anchor.x;
       pet.y = anchor.y;
@@ -1775,7 +1765,11 @@
     window.__petDebug.state = fsm.state;
     window.__petDebug.sceneId = gameRuntime.active?.gameId || null;
     window.__petDebug.transitionCount = fsm.transitionCount;
-    window.__petDebug.launchObjectVisible = isLaunchState(fsm.state);
+    window.__petDebug.launchObjectVisible = slingshotActive && isLaunchState(fsm.state);
+    window.__petDebug.slingshotActive = slingshotActive;
+    window.__petDebug.slingshotFlightModel = 'ballistic';
+    window.__petDebug.ballisticSelfTestPassed = ballisticSelfTestPassed;
+    window.__petDebug.trajectoryGuideVisible = false;
     window.__petDebug.launchPoint = { x: launchAnchorPoint.x, y: launchAnchorPoint.y };
     window.__petDebug.pet = { x: pet.x, y: pet.y };
     window.__petDebug.remotePetCount = remotePets.size;
@@ -1815,7 +1809,7 @@
   });
 
   window.desktopPet.onDesktopBounds((value) => {
-    const wasMounted = gameRuntime.active?.gameId === 'slingshot' &&
+    const wasMounted = slingshotActive &&
       (fsm.state === State.SLING_READY || fsm.state === State.SLING_MOVING);
     const hadDesktopBounds = receivedDesktopBounds;
     const previousDisplay = hadDesktopBounds ? selectedDisplay() : null;
@@ -1832,7 +1826,7 @@
       pet.prevY = pet.y;
     }
     clampPetToSelectedDisplay();
-    if (wasMounted) enterSlingshotScene();
+    if (wasMounted) resetSlingshot(false);
     remotePetSystem.retargetAll();
   });
 
@@ -1844,8 +1838,8 @@
     if (typeof value === 'string' && value.trim()) localDisplayName = value.trim();
   });
   window.desktopPet.onCommand((command) => {
-    if (command === 'scene:slingshot:start') {
-      startGameMode('slingshot');
+    if (command === 'default:slingshot:start') {
+      startDefaultSlingshot();
     } else if (command === 'game:runner:start') {
       startGameMode('runner');
     } else if (command === 'game:ski-adventure:start') {
