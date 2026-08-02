@@ -32,6 +32,7 @@
   const MAX_PULL = 150;
   const GRAVITY = 920;
   const SLING_STOP_SPEED = 55;
+  const SLING_RETURN_SPEED = 180;
 
   const State = Object.freeze({
     SLING_READY: 'sling-ready',
@@ -65,7 +66,7 @@
 
   const stateLabels = Object.freeze({
     [State.SLING_READY]: '等待发射',
-    [State.SLING_MOVING]: '准备弹射',
+    [State.SLING_MOVING]: '返回弹射起点',
     [State.AIM_LEFT]: '瞄准左侧',
     [State.AIM_RIGHT]: '瞄准右侧',
     [State.AIM_UP]: '向上蓄力',
@@ -985,9 +986,30 @@
     pet.flightAge = 0;
     pet.rotation = 0;
     settleTime = 0;
-    slingshotActive = false;
     slingshotLaunched = false;
-    fsm.transition(State.LANDING, 'slingshot-speed-zero');
+    fsm.transition(State.SLING_MOVING, 'slingshot-speed-zero');
+  }
+
+  function moveSlingshotToAnchor(dt) {
+    const anchor = launchAnchor();
+    const dx = anchor.x - pet.x;
+    const dy = anchor.y - pet.y;
+    const distance = Math.hypot(dx, dy);
+    const step = SLING_RETURN_SPEED * dt;
+    if (distance <= step || distance < 0.5) {
+      pet.x = anchor.x;
+      pet.y = anchor.y;
+      pet.prevX = pet.x;
+      pet.prevY = pet.y;
+      slingshotActive = false;
+      fsm.transition(State.IDLE, 'slingshot-returned');
+      return;
+    }
+    pet.prevX = pet.x;
+    pet.prevY = pet.y;
+    pet.direction = dx < 0 ? -1 : 1;
+    pet.x += dx / distance * step;
+    pet.y += dy / distance * step;
   }
 
   function launch(vx, vy) {
@@ -1492,6 +1514,7 @@
       if (pet.reactionAirborne) updateAirborne(dt);
       else if (fsm.age > 1.15) fsm.transition(State.IDLE, 'heart-complete');
     } else if (airborneStates.has(fsm.state)) updateAirborne(dt);
+    else if (fsm.state === State.SLING_MOVING) moveSlingshotToAnchor(dt);
     else if (!aimingStates.has(fsm.state) && !draggingStates.has(fsm.state) &&
       fsm.state !== State.SLING_READY && fsm.state !== State.SLING_MOVING) {
       updateGrounded(dt);
@@ -1715,7 +1738,9 @@
     if (state === State.HEART) return 'interact';
     if (state === State.DIZZY) return 'dizzy';
     if (state === State.SLEEP) return 'sleep';
-    if (state === State.LANDING) return pet.direction < 0 ? 'move-left' : 'move-right';
+    if (state === State.LANDING || state === State.SLING_MOVING) {
+      return pet.direction < 0 ? 'move-left' : 'move-right';
+    }
     return 'idle';
   }
 

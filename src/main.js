@@ -53,6 +53,18 @@ const BUILT_IN_PETS = Object.freeze([
       'aurora-owl',
       'aurora-owl.pet.json'
     )
+  },
+  {
+    id: 'firework-rabbit',
+    name: '烟花兔',
+    manifestPath: path.join(
+      __dirname,
+      '..',
+      'assets',
+      'pets',
+      'firework-rabbit',
+      'firework-rabbit.pet.json'
+    )
   }
 ]);
 
@@ -960,6 +972,18 @@ function createOverlay() {
           const selectedAurora = petSwitchMenuItems().find((item) => item.label === '卡皮巴拉');
           if (petProfile.id !== 'aurora-owl' || !selectedAurora?.checked) {
             throw new Error('Tray pet switch did not activate Capybara');
+          }
+          const fireworkRabbitItem = petSwitchMenuItems()
+            .find((item) => item.label === '烟花兔');
+          if (!fireworkRabbitItem || fireworkRabbitItem.type !== 'radio' ||
+              typeof fireworkRabbitItem.click !== 'function') {
+            throw new Error('Tray pet switch menu is missing Firework Rabbit');
+          }
+          fireworkRabbitItem.click();
+          const selectedFireworkRabbit = petSwitchMenuItems()
+            .find((item) => item.label === '烟花兔');
+          if (petProfile.id !== 'firework-rabbit' || !selectedFireworkRabbit?.checked) {
+            throw new Error('Tray pet switch did not activate Firework Rabbit');
           }
           const orangeItem = petSwitchMenuItems().find((item) => item.label === '橘团');
           orangeItem?.click();

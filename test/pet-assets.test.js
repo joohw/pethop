@@ -8,6 +8,8 @@ const manifestPath = path.join(assetRoot, 'default.pet.json');
 const exampleManifestPath = path.join(__dirname, '..', 'examples', 'orange-owl.pet.json');
 const auroraRoot = path.join(__dirname, '..', 'assets', 'pets', 'aurora-owl');
 const auroraManifestPath = path.join(auroraRoot, 'aurora-owl.pet.json');
+const fireworkRabbitRoot = path.join(__dirname, '..', 'assets', 'pets', 'firework-rabbit');
+const fireworkRabbitManifestPath = path.join(fireworkRabbitRoot, 'firework-rabbit.pet.json');
 
 function readWebpSize(filePath) {
   const webp = fs.readFileSync(filePath);
@@ -97,4 +99,22 @@ test('Capybara is a complete selectable pethop v3 pet', () => {
     { width: 1536, height: 1872 }
   );
   assert.ok(fs.statSync(path.join(auroraRoot, manifest.sprite.image)).size <= 2 * 1024 * 1024);
+});
+
+test('Firework Rabbit is a complete selectable pethop v3 pet', () => {
+  const manifest = JSON.parse(fs.readFileSync(fireworkRabbitManifestPath, 'utf8'));
+  assert.equal(manifest.formatVersion, 3);
+  assert.equal(manifest.id, 'firework-rabbit');
+  assert.equal(manifest.name, '烟花兔');
+  assert.deepEqual(
+    Object.keys(manifest.animations),
+    ['idle', 'move-right', 'move-left', 'move-up', 'move-down', 'hit', 'dizzy', 'sleep', 'interact']
+  );
+  assert.deepEqual(
+    readWebpSize(path.join(fireworkRabbitRoot, manifest.sprite.image)),
+    { width: 1536, height: 1872 }
+  );
+  assert.ok(
+    fs.statSync(path.join(fireworkRabbitRoot, manifest.sprite.image)).size <= 2 * 1024 * 1024
+  );
 });
