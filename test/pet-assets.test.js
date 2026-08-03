@@ -10,6 +10,11 @@ const auroraRoot = path.join(__dirname, '..', 'assets', 'pets', 'aurora-owl');
 const auroraManifestPath = path.join(auroraRoot, 'aurora-owl.pet.json');
 const fireworkRabbitRoot = path.join(__dirname, '..', 'assets', 'pets', 'firework-rabbit');
 const fireworkRabbitManifestPath = path.join(fireworkRabbitRoot, 'firework-rabbit.pet.json');
+const newBuiltInPets = [
+  { id: 'cloud-sheep', name: '绵绵' },
+  { id: 'mecha-shiba', name: '扳手' },
+  { id: 'delivery-penguin', name: '闪送' }
+];
 
 function readWebpSize(filePath) {
   const webp = fs.readFileSync(filePath);
@@ -118,3 +123,23 @@ test('Firework Rabbit is a complete selectable pethop v3 pet', () => {
     fs.statSync(path.join(fireworkRabbitRoot, manifest.sprite.image)).size <= 2 * 1024 * 1024
   );
 });
+
+for (const pet of newBuiltInPets) {
+  test(`${pet.name} is a complete selectable pethop v3 pet`, () => {
+    const petRoot = path.join(__dirname, '..', 'assets', 'pets', pet.id);
+    const petManifestPath = path.join(petRoot, `${pet.id}.pet.json`);
+    const manifest = JSON.parse(fs.readFileSync(petManifestPath, 'utf8'));
+    assert.equal(manifest.formatVersion, 3);
+    assert.equal(manifest.id, pet.id);
+    assert.equal(manifest.name, pet.name);
+    assert.deepEqual(
+      Object.keys(manifest.animations),
+      ['idle', 'move-right', 'move-left', 'move-up', 'move-down', 'hit', 'dizzy', 'sleep', 'interact']
+    );
+    assert.deepEqual(
+      readWebpSize(path.join(petRoot, manifest.sprite.image)),
+      { width: 1536, height: 1872 }
+    );
+    assert.ok(fs.statSync(path.join(petRoot, manifest.sprite.image)).size <= 2 * 1024 * 1024);
+  });
+}

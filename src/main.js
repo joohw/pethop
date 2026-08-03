@@ -65,6 +65,42 @@ const BUILT_IN_PETS = Object.freeze([
       'firework-rabbit',
       'firework-rabbit.pet.json'
     )
+  },
+  {
+    id: 'cloud-sheep',
+    name: '绵绵',
+    manifestPath: path.join(
+      __dirname,
+      '..',
+      'assets',
+      'pets',
+      'cloud-sheep',
+      'cloud-sheep.pet.json'
+    )
+  },
+  {
+    id: 'mecha-shiba',
+    name: '扳手',
+    manifestPath: path.join(
+      __dirname,
+      '..',
+      'assets',
+      'pets',
+      'mecha-shiba',
+      'mecha-shiba.pet.json'
+    )
+  },
+  {
+    id: 'delivery-penguin',
+    name: '闪送',
+    manifestPath: path.join(
+      __dirname,
+      '..',
+      'assets',
+      'pets',
+      'delivery-penguin',
+      'delivery-penguin.pet.json'
+    )
   }
 ]);
 
@@ -984,6 +1020,23 @@ function createOverlay() {
             .find((item) => item.label === '烟花兔');
           if (petProfile.id !== 'firework-rabbit' || !selectedFireworkRabbit?.checked) {
             throw new Error('Tray pet switch did not activate Firework Rabbit');
+          }
+          for (const expectedPet of [
+            { id: 'cloud-sheep', name: '绵绵' },
+            { id: 'mecha-shiba', name: '扳手' },
+            { id: 'delivery-penguin', name: '闪送' }
+          ]) {
+            const item = petSwitchMenuItems()
+              .find((candidate) => candidate.label === expectedPet.name);
+            if (!item || item.type !== 'radio' || typeof item.click !== 'function') {
+              throw new Error(`Tray pet switch menu is missing ${expectedPet.name}`);
+            }
+            item.click();
+            const selected = petSwitchMenuItems()
+              .find((candidate) => candidate.label === expectedPet.name);
+            if (petProfile.id !== expectedPet.id || !selected?.checked) {
+              throw new Error(`Tray pet switch did not activate ${expectedPet.name}`);
+            }
           }
           const orangeItem = petSwitchMenuItems().find((item) => item.label === '橘团');
           orangeItem?.click();
