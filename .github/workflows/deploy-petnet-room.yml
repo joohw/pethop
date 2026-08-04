@@ -123,24 +123,103 @@ jobs:
             docker logs --tail 100 pethop-room-server >&2 || true
             exit 1
 
+      - name: Proxy room traffic through the standard HTTP port
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
+          port: ${{ vars.PETNET_ROOM_SSH_PORT || '22' }}
+          username: ${{ secrets.SSH_USERNAME }}
+          password: ${{ secrets.SSH_PASSWORD }}
+          command_timeout: 5m
+          script: |
+            set -eu
+            npm_container=$(docker ps --format '{{.Names}}\t{{.Ports}}' | awk -F '\t' '$2 ~ /:80->80\/tcp/ { print $1; exit }')
+            if [ -z "$npm_container" ]; then
+              echo "unable to find the Nginx Proxy Manager container publishing port 80" >&2
+              exit 1
+            fi
+
+            npm_network=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$npm_container" | head -n 1)
+            if [ -z "$npm_network" ]; then
+              echo "unable to find the Nginx Proxy Manager Docker network" >&2
+              exit 1
+            fi
+            if ! docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' pethop-room-server | grep -Fxq "$npm_network"; then
+              docker network connect "$npm_network" pethop-room-server
+            fi
+
+            docker exec "$npm_container" sh -c 'mkdir -p /data/nginx/custom'
+            had_top=0
+            had_proxy=0
+            if docker exec "$npm_container" test -f /data/nginx/custom/http_top.conf; then
+              docker exec "$npm_container" cp /data/nginx/custom/http_top.conf /tmp/http_top.pethop-backup
+              had_top=1
+            fi
+            if docker exec "$npm_container" test -f /data/nginx/custom/pethop-room.conf; then
+              docker exec "$npm_container" cp /data/nginx/custom/pethop-room.conf /tmp/pethop-room.backup
+              had_proxy=1
+            fi
+
+            cat <<'PETHOP_NGINX' | docker exec -i "$npm_container" sh -c 'cat > /data/nginx/custom/pethop-room.conf'
+            server {
+              listen 80;
+              server_name 47.74.32.108;
+
+              location = /healthz {
+                proxy_pass http://pethop-room-server:17001;
+                proxy_http_version 1.1;
+                proxy_set_header Host $host;
+              }
+
+              location ^~ /v1/rooms {
+                proxy_pass http://pethop-room-server:17001;
+                proxy_http_version 1.1;
+                proxy_set_header Host $host;
+                proxy_set_header Upgrade $http_upgrade;
+                proxy_set_header Connection "upgrade";
+                proxy_read_timeout 86400s;
+                proxy_send_timeout 86400s;
+              }
+            }
+            PETHOP_NGINX
+
+            include_line='include /data/nginx/custom/pethop-room.conf;'
+            if ! docker exec "$npm_container" sh -c "grep -Fqx '$include_line' /data/nginx/custom/http_top.conf 2>/dev/null"; then
+              docker exec "$npm_container" sh -c "printf '%s\\n' '$include_line' >> /data/nginx/custom/http_top.conf"
+            fi
+
+            if ! docker exec "$npm_container" nginx -t; then
+              if [ "$had_top" -eq 1 ]; then
+                docker exec "$npm_container" cp /tmp/http_top.pethop-backup /data/nginx/custom/http_top.conf
+              else
+                docker exec "$npm_container" rm -f /data/nginx/custom/http_top.conf
+              fi
+              if [ "$had_proxy" -eq 1 ]; then
+                docker exec "$npm_container" cp /tmp/pethop-room.backup /data/nginx/custom/pethop-room.conf
+              else
+                docker exec "$npm_container" rm -f /data/nginx/custom/pethop-room.conf
+              fi
+              echo "Nginx rejected the room proxy configuration; previous configuration restored" >&2
+              exit 1
+            fi
+            docker exec "$npm_container" nginx -s reload
+
       - name: Verify the public room server endpoint
         shell: bash
         env:
           ROOM_PUBLIC_HOST: ${{ vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
-          ROOM_HOST_PORT: ${{ vars.PETNET_ROOM_HOST_PORT || '17001' }}
         run: |
           set -euo pipefail
           curl --fail --show-error --silent \
             --retry 6 --retry-all-errors --retry-delay 2 \
             --connect-timeout 5 --max-time 10 \
-            "http://${ROOM_PUBLIC_HOST}:${ROOM_HOST_PORT}/healthz"
+            "http://${ROOM_PUBLIC_HOST}/healthz"
 
       - name: Create a temporary passwordless test room
         if: ${{ inputs.create_test_room }}
         shell: bash
         env:
           ROOM_PUBLIC_HOST: ${{ vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
-          ROOM_HOST_PORT: ${{ vars.PETNET_ROOM_HOST_PORT || '17001' }}
         run: |
           set -euo pipefail
           curl --fail --show-error --silent \
@@ -148,5 +227,5 @@ jobs:
             --request POST \
             --header 'content-type: application/json' \
             --data '{}' \
-            "http://${ROOM_PUBLIC_HOST}:${ROOM_HOST_PORT}/v1/rooms"
+            "http://${ROOM_PUBLIC_HOST}/v1/rooms"
           echo
