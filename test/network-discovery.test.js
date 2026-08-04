@@ -440,6 +440,65 @@ test('connecting to another discovered server closes the previous remote server'
   }]);
 });
 
+test('relay accepts the full locally supported atlas size after base64 encoding', () => {
+  const relay = new PetRelayServer();
+  const messages = [];
+  relay.broadcast = (message) => messages.push(message);
+  const socket = {
+    meta: {
+      authenticated: true,
+      userId: 'owner-large',
+      petId: 'pet-large',
+      displayName: 'Large'
+    }
+  };
+  const asset = {
+    hash: 'large-atlas',
+    dataUrl: `data:image/webp;base64,${'A'.repeat(1_700_000)}`
+  };
+
+  relay.acceptSnapshot(socket, {
+    petId: 'pet-large',
+    ownerId: 'owner-large',
+    seq: 1,
+    state: 'idle',
+    space: { u: 0.2, v: 0.4 },
+    assetHash: asset.hash,
+    asset
+  });
+
+  assert.equal(relay.assets.get('pet-large'), asset);
+  assert.deepEqual(messages[0].pet.asset, asset);
+});
+
+test('pet switch before the first snapshot attaches the pending asset once', () => {
+  const network = manager('device-a');
+  const messages = [];
+  network.outbound.set('ws://room.example', {
+    readyState: 1,
+    send: (value) => messages.push(JSON.parse(value))
+  });
+  const asset = {
+    hash: 'switched-atlas',
+    dataUrl: 'data:image/webp;base64,AAAA'
+  };
+  const snapshot = {
+    petId: 'ignored',
+    ownerId: 'ignored',
+    seq: 1,
+    state: 'idle',
+    space: { u: 0.2, v: 0.4 }
+  };
+
+  assert.equal(network.setAsset(asset), true);
+  network.updateLocalPet(snapshot);
+  network.updateLocalPet(snapshot);
+
+  assert.deepEqual(messages[0].pet.asset, asset);
+  assert.equal(messages[1].pet.asset, undefined);
+  assert.equal(messages[1].pet.assetHash, asset.hash);
+});
+
 test('relay heartbeat terminates a client that stops answering pings', () => {
   const relay = new PetRelayServer({ heartbeatTimeoutMs: 20 });
   let pingCount = 0;

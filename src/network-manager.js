@@ -20,6 +20,8 @@ const HEARTBEAT_INTERVAL_MS = 8000;
 const HEARTBEAT_TIMEOUT_MS = 20000;
 const PETNET_RECONNECT_BASE_DELAY_MS = 1000;
 const PETNET_RECONNECT_MAX_DELAY_MS = 15000;
+const MAX_NETWORK_ATLAS_BYTES = 2 * 1024 * 1024;
+const MAX_ASSET_DATA_URL_LENGTH = Math.ceil(MAX_NETWORK_ATLAS_BYTES / 3) * 4 + 64;
 const ALLOWED_INTERACTIONS = new Set(['punch', 'heart']);
 const ALLOWED_GAME_EVENTS = new Set([
   'session.start',
@@ -112,7 +114,7 @@ function validAsset(asset) {
   return asset && typeof asset.hash === 'string' &&
     typeof asset.dataUrl === 'string' &&
     /^data:image\/(?:png|jpeg|webp);base64,/i.test(asset.dataUrl) &&
-    asset.dataUrl.length < 1200000 &&
+    asset.dataUrl.length <= MAX_ASSET_DATA_URL_LENGTH &&
     (!asset.profile || validProfile(asset.profile));
 }
 
@@ -774,6 +776,7 @@ class PetNetworkManager extends EventEmitter {
     this.reconnectMaxDelayMs = reconnectMaxDelayMs;
     this.petnetSession = null;
     this.localSequence = Date.now() * 1000;
+    this.pendingAsset = null;
   }
 
   async startServer(port = NETWORK_PORT) {
@@ -1384,14 +1387,19 @@ class PetNetworkManager extends EventEmitter {
 
   updateLocalPet(snapshot) {
     if (!this.validPet(snapshot)) return;
+    const pendingAsset = this.pendingAsset;
     const pet = {
       ...this.withLocalIdentity(snapshot),
       seq: this.nextLocalSequence()
     };
     this.localSnapshot = pet;
     for (const socket of this.outbound.values()) {
-      this.send(socket, { type: 'pet.snapshot', pet });
+      this.send(socket, {
+        type: 'pet.snapshot',
+        pet: pendingAsset ? { ...pet, asset: pendingAsset } : pet
+      });
     }
+    if (pendingAsset) this.pendingAsset = null;
   }
 
   updateLocalPose(pose) {
@@ -1421,12 +1429,14 @@ class PetNetworkManager extends EventEmitter {
   setAsset(asset) {
     if (!this.validAsset(asset)) return false;
     this.asset = asset;
+    this.pendingAsset = asset;
     if (this.localSnapshot) {
       const message = {
         type: 'pet.snapshot',
         pet: { ...this.withLocalIdentity(this.localSnapshot), asset }
       };
       for (const socket of this.outbound.values()) this.send(socket, message);
+      this.pendingAsset = null;
     }
     return true;
   }

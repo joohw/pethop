@@ -6,6 +6,8 @@
   const hint = document.getElementById('hint');
   const sprite = new Image();
   sprite.src = '../assets/pet.png';
+  const remoteFallbackSprite = new Image();
+  remoteFallbackSprite.src = '../assets/pet.png';
   let localDisplayName = '我的宠物';
   let localAnimations = new Map();
   const localPoseColliders = new Map();
@@ -159,7 +161,7 @@
   };
   const remotePetSystem = new window.PetRemoteSystem.RemotePetPresentationSystem({
     poseBuffer: new window.PetGameRuntime.RemoteScenePoseBuffer(),
-    defaultImage: sprite,
+    defaultImage: remoteFallbackSprite,
     defaultCollider: petCollider,
     petSize: PET_SIZE,
     sceneRenderSize: (sceneId) => {
