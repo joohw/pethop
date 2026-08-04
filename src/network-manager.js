@@ -20,6 +20,9 @@ const HEARTBEAT_INTERVAL_MS = 8000;
 const HEARTBEAT_TIMEOUT_MS = 20000;
 const PETNET_RECONNECT_BASE_DELAY_MS = 1000;
 const PETNET_RECONNECT_MAX_DELAY_MS = 15000;
+const RELAY_STATE_FLUSH_INTERVAL_MS = 50;
+const SOCKET_HIGH_WATER_MARK_BYTES = 512 * 1024;
+const SOCKET_BACKPRESSURE_TIMEOUT_MS = 10 * 1000;
 const MAX_NETWORK_ATLAS_BYTES = 2 * 1024 * 1024;
 const MAX_ASSET_DATA_URL_LENGTH = Math.ceil(MAX_NETWORK_ATLAS_BYTES / 3) * 4 + 64;
 const ALLOWED_INTERACTIONS = new Set(['punch', 'heart']);
@@ -260,7 +263,10 @@ function validGameEvent(event) {
 class PetRelayServer {
   constructor({
     heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
-    heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS
+    heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS,
+    stateFlushIntervalMs = RELAY_STATE_FLUSH_INTERVAL_MS,
+    socketHighWaterMarkBytes = SOCKET_HIGH_WATER_MARK_BYTES,
+    socketBackpressureTimeoutMs = SOCKET_BACKPRESSURE_TIMEOUT_MS
   } = {}) {
     this.server = null;
     this.port = null;
@@ -271,29 +277,61 @@ class PetRelayServer {
     this.assets = new Map();
     this.activeGameSessions = new Map();
     this.activeSceneStates = new Map();
+    this.pendingSnapshots = new Map();
+    this.pendingPoses = new Map();
     this.serverId = crypto.randomUUID();
     this.serverEventSequences = new Map();
     this.sceneCoordinator = new ServerSceneCoordinator({
       publish: (state) => this.publishSceneState(state)
     });
     this.sceneTimer = null;
+    this.stateFlushTimer = null;
     this.onStatus = () => {};
     this.heartbeatIntervalMs = heartbeatIntervalMs;
     this.heartbeatTimeoutMs = heartbeatTimeoutMs;
+    this.stateFlushIntervalMs = stateFlushIntervalMs;
+    this.socketHighWaterMarkBytes = socketHighWaterMarkBytes;
+    this.socketBackpressureTimeoutMs = socketBackpressureTimeoutMs;
+    this.performance = {
+      receivedMessages: 0,
+      receivedBytes: 0,
+      sentMessages: 0,
+      sentBytes: 0,
+      coalescedStateUpdates: 0,
+      backpressureDrops: 0,
+      stateFlushes: 0
+    };
   }
 
   startRuntime() {
+    if (this.stateFlushTimer) return;
+    this.stateFlushTimer = setInterval(
+      () => this.flushPendingState(),
+      this.stateFlushIntervalMs
+    );
+    this.stateFlushTimer.unref?.();
+  }
+
+  startSceneRuntime() {
     if (this.sceneTimer) return;
     this.sceneCoordinator.lastAdvanceAt = Date.now();
     this.sceneTimer = setInterval(
       () => this.sceneCoordinator.advance(),
       SERVER_SCENE_INTERVAL_MS
     );
+    this.sceneTimer.unref?.();
+  }
+
+  stopSceneRuntime() {
+    if (this.sceneTimer) clearInterval(this.sceneTimer);
+    this.sceneTimer = null;
+    this.sceneCoordinator.lastAdvanceAt = null;
   }
 
   dispose(reason = 'server-stop') {
-    if (this.sceneTimer) clearInterval(this.sceneTimer);
-    this.sceneTimer = null;
+    if (this.stateFlushTimer) clearInterval(this.stateFlushTimer);
+    this.stateFlushTimer = null;
+    this.stopSceneRuntime();
     this.sceneCoordinator.stopAll(reason);
     for (const socket of this.clients) socket.close(1001, reason);
     this.clients.clear();
@@ -302,6 +340,8 @@ class PetRelayServer {
     this.assets.clear();
     this.activeGameSessions.clear();
     this.activeSceneStates.clear();
+    this.pendingSnapshots.clear();
+    this.pendingPoses.clear();
     this.serverEventSequences.clear();
   }
 
@@ -378,6 +418,8 @@ class PetRelayServer {
           client.meta.petId === petId
         );
         if (!hasReplacement) {
+          this.pendingSnapshots.delete(petId);
+          this.pendingPoses.delete(petId);
           this.pets.delete(petId);
           this.poses.delete(petId);
           this.assets.delete(petId);
@@ -432,6 +474,10 @@ class PetRelayServer {
   }
 
   handleMessage(socket, raw) {
+    this.performance.receivedMessages += 1;
+    this.performance.receivedBytes += Buffer.isBuffer(raw)
+      ? raw.length
+      : Buffer.byteLength(String(raw));
     const message = parseWireMessage(raw);
     if (!message) return;
     if (message.type === 'hello') {
@@ -468,6 +514,7 @@ class PetRelayServer {
       return;
     }
     socket.meta = {
+      ...socket.meta,
       authenticated: true,
       userId: message.userId,
       petId: message.petId,
@@ -512,7 +559,10 @@ class PetRelayServer {
     const acceptedState = stateAdvanced
       ? {
           ...stripAsset(pet),
-          displayName: socket.meta.displayName
+          displayName: socket.meta.displayName,
+          ...(pet.topology === undefined && previous?.topology
+            ? { topology: previous.topology }
+            : {})
         }
       : previous;
     const assetHash = this.assets.get(pet.petId)?.hash || acceptedState.assetHash;
@@ -521,10 +571,25 @@ class PetRelayServer {
       ...(assetHash ? { assetHash } : {})
     };
     if (stateAdvanced || assetChanged) this.pets.set(pet.petId, accepted);
-    this.broadcast({
-      type: 'pet.snapshot',
-      pet: assetChanged || !previous ? this.withAsset(accepted) : accepted
-    }, socket);
+    if (assetChanged && this.poses.has(pet.petId)) {
+      const pose = { ...this.poses.get(pet.petId), assetHash };
+      this.poses.set(pet.petId, pose);
+      const pendingPose = this.pendingPoses.get(pet.petId);
+      if (pendingPose) pendingPose.message.pose = {
+        ...pendingPose.message.pose,
+        assetHash
+      };
+    }
+    const previousPending = this.pendingSnapshots.get(pet.petId);
+    if (previousPending) this.performance.coalescedStateUpdates += 1;
+    const includeAsset = assetChanged || !previous || Boolean(previousPending?.message.pet.asset);
+    this.pendingSnapshots.set(pet.petId, {
+      message: {
+        type: 'pet.snapshot',
+        pet: includeAsset ? this.withAsset(accepted) : accepted
+      },
+      except: socket
+    });
   }
 
   acceptPose(socket, pose) {
@@ -543,10 +608,35 @@ class PetRelayServer {
     };
     this.poses.set(pose.petId, accepted);
     const needsAsset = !previous && !this.pets.has(pose.petId);
-    this.broadcast({
-      type: 'pet.pose',
-      pose: needsAsset ? this.withAsset(accepted) : accepted
-    }, socket);
+    const previousPending = this.pendingPoses.get(pose.petId);
+    if (previousPending) this.performance.coalescedStateUpdates += 1;
+    this.pendingPoses.set(pose.petId, {
+      message: {
+        type: 'pet.pose',
+        pose: needsAsset || Boolean(previousPending?.message.pose.asset)
+          ? this.withAsset(accepted)
+          : accepted
+      },
+      except: socket
+    });
+  }
+
+  flushPendingState() {
+    if (this.pendingSnapshots.size === 0 && this.pendingPoses.size === 0) return 0;
+    const pending = [
+      ...this.pendingSnapshots.values(),
+      ...this.pendingPoses.values()
+    ];
+    this.pendingSnapshots.clear();
+    this.pendingPoses.clear();
+    this.performance.stateFlushes += 1;
+    for (const entry of pending) {
+      const state = entry.message.pet || entry.message.pose;
+      this.broadcast(entry.message, entry.except, {
+        droppable: !state?.asset
+      });
+    }
+    return pending.length;
   }
 
   withAsset(value) {
@@ -592,6 +682,7 @@ class PetRelayServer {
         this.serverEventSequences.delete(`${event.gameId}:${event.sessionId}`);
         return false;
       }
+      this.startSceneRuntime();
       this.broadcast({ type: 'game.event', event }, except);
       this.sceneCoordinator.publishCurrent(event.gameId, event.sessionId);
       return true;
@@ -671,6 +762,7 @@ class PetRelayServer {
     this.activeGameSessions.delete(gameId);
     this.activeSceneStates.delete(gameId);
     this.serverEventSequences.delete(`${gameId}:${sessionId}`);
+    if (this.sceneCoordinator.sessions.size === 0) this.stopSceneRuntime();
     this.broadcast({ type: 'game.event', event });
     return true;
   }
@@ -720,19 +812,54 @@ class PetRelayServer {
     ).length;
   }
 
-  broadcast(message, except = null) {
-    for (const socket of this.clients) {
-      if (socket !== except) this.send(socket, message);
+  broadcast(message, except = null, options = {}) {
+    let encoded;
+    try {
+      encoded = JSON.stringify(message);
+    } catch {
+      return 0;
     }
+    let sent = 0;
+    for (const socket of this.clients) {
+      if (socket !== except && this.sendSerialized(socket, encoded, options)) sent += 1;
+    }
+    return sent;
   }
 
   send(socket, message) {
-    if (!isOpen(socket)) return;
     try {
-      socket.send(JSON.stringify(message));
+      return this.sendSerialized(socket, JSON.stringify(message));
     } catch {
       // Close/error handlers update connection state.
+      return false;
     }
+  }
+
+  sendSerialized(socket, encoded, { droppable = false } = {}) {
+    if (!isOpen(socket)) return false;
+    const now = Date.now();
+    if (droppable && Number(socket.bufferedAmount || 0) > this.socketHighWaterMarkBytes) {
+      this.performance.backpressureDrops += 1;
+      if (socket.meta) socket.meta.backpressureSince ||= now;
+      if (socket.meta?.backpressureSince &&
+          now - socket.meta.backpressureSince >= this.socketBackpressureTimeoutMs) {
+        socket.terminate?.();
+      }
+      return false;
+    }
+    if (socket.meta) socket.meta.backpressureSince = null;
+    try {
+      socket.send(encoded);
+      this.performance.sentMessages += 1;
+      this.performance.sentBytes += Buffer.byteLength(encoded);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  performanceSnapshot() {
+    return { ...this.performance };
   }
 }
 
@@ -1388,17 +1515,19 @@ class PetNetworkManager extends EventEmitter {
   updateLocalPet(snapshot) {
     if (!this.validPet(snapshot)) return;
     const pendingAsset = this.pendingAsset;
+    const previousTopology = this.localSnapshot?.topology;
     const pet = {
       ...this.withLocalIdentity(snapshot),
+      ...(snapshot.topology === undefined && previousTopology
+        ? { topology: previousTopology }
+        : {}),
       seq: this.nextLocalSequence()
     };
     this.localSnapshot = pet;
-    for (const socket of this.outbound.values()) {
-      this.send(socket, {
-        type: 'pet.snapshot',
-        pet: pendingAsset ? { ...pet, asset: pendingAsset } : pet
-      });
-    }
+    this.broadcastOutbound({
+      type: 'pet.snapshot',
+      pet: pendingAsset ? { ...pet, asset: pendingAsset } : pet
+    }, { droppable: !pendingAsset });
     if (pendingAsset) this.pendingAsset = null;
   }
 
@@ -1417,7 +1546,7 @@ class PetNetworkManager extends EventEmitter {
     if (previous && Number(accepted.seq) <= Number(previous.seq)) return false;
     this.localPose = accepted;
     const message = { type: 'pet.pose', pose: accepted };
-    for (const socket of this.outbound.values()) this.send(socket, message);
+    this.broadcastOutbound(message, { droppable: true });
     return true;
   }
 
@@ -1435,7 +1564,7 @@ class PetNetworkManager extends EventEmitter {
         type: 'pet.snapshot',
         pet: { ...this.withLocalIdentity(this.localSnapshot), asset }
       };
-      for (const socket of this.outbound.values()) this.send(socket, message);
+      this.broadcastOutbound(message);
       this.pendingAsset = null;
     }
     return true;
@@ -1594,12 +1723,39 @@ class PetNetworkManager extends EventEmitter {
   }
 
   send(socket, message) {
-    if (!isOpen(socket)) return;
     try {
-      socket.send(JSON.stringify(message));
+      return this.sendSerialized(socket, JSON.stringify(message));
     } catch {
       // Close/error handlers update connection state.
+      return false;
     }
+  }
+
+  sendSerialized(socket, encoded, { droppable = false } = {}) {
+    if (!isOpen(socket)) return false;
+    if (droppable && Number(socket.bufferedAmount || 0) > SOCKET_HIGH_WATER_MARK_BYTES) {
+      return false;
+    }
+    try {
+      socket.send(encoded);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  broadcastOutbound(message, options = {}) {
+    let encoded;
+    try {
+      encoded = JSON.stringify(message);
+    } catch {
+      return 0;
+    }
+    let sent = 0;
+    for (const socket of this.outbound.values()) {
+      if (this.sendSerialized(socket, encoded, options)) sent += 1;
+    }
+    return sent;
   }
 
   parseMessage(raw) {

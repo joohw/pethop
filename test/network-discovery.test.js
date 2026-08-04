@@ -83,6 +83,7 @@ test('relay server keeps pet assets separate from high-frequency state', () => {
     assetHash: changedAsset.hash,
     asset: changedAsset
   });
+  assert.equal(relay.flushPendingState(), 2);
 
   assert.equal('identity' in relay, false);
   assert.equal(relay.pets.get('pet-a').asset, undefined);
@@ -92,16 +93,14 @@ test('relay server keeps pet assets separate from high-frequency state', () => {
   assert.equal(relay.pets.get('pet-a').seq, 2);
   assert.equal(relay.pets.get('pet-a').state, 'move-right');
   assert.equal(relay.pets.get('pet-a').assetHash, 'asset-b');
-  assert.equal(messages[0].pet.asset.hash, 'asset-a');
-  assert.equal(messages[0].pet.assetHash, 'asset-a');
-  assert.equal(messages[1].pet.asset, undefined);
-  assert.equal(messages[1].pet.assetHash, 'asset-a');
-  assert.equal(messages[2].pose.asset, undefined);
-  assert.equal(messages[2].pose.assetHash, 'asset-a');
-  assert.equal(messages[3].pet.seq, 2);
-  assert.equal(messages[3].pet.state, 'move-right');
-  assert.equal(messages[3].pet.assetHash, 'asset-b');
-  assert.equal(messages[3].pet.asset.hash, 'asset-b');
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].pet.seq, 2);
+  assert.equal(messages[0].pet.state, 'move-right');
+  assert.equal(messages[0].pet.assetHash, 'asset-b');
+  assert.equal(messages[0].pet.asset.hash, 'asset-b');
+  assert.equal(messages[1].pose.asset, undefined);
+  assert.equal(messages[1].pose.assetHash, 'asset-b');
+  assert.equal(relay.performanceSnapshot().coalescedStateUpdates, 2);
 });
 
 test('relay server can disconnect every authenticated socket for one user', () => {
@@ -265,6 +264,7 @@ test('server scene continues after its creator leaves while a guest remains', ()
   });
 
   assert.equal(relay.acceptGameEvent(hostSocket, start), true);
+  assert.notEqual(relay.sceneTimer, null);
   assert.equal(relay.acceptGameEvent(
     guestSocket,
     event('session.join', 'guest-pet', 'guest-owner', 1, {})
@@ -299,6 +299,7 @@ test('server scene continues after its creator leaves while a guest remains', ()
   ), true);
   assert.equal(relay.activeGameSessions.has('runner'), false);
   assert.equal(relay.activeSceneStates.has('runner'), false);
+  assert.equal(relay.sceneTimer, null);
 });
 
 function manager(userId = 'device-a') {
@@ -440,6 +441,68 @@ test('connecting to another discovered server closes the previous remote server'
   }]);
 });
 
+test('relay coalesces state, preserves topology, and drops replaceable frames for slow clients', () => {
+  const relay = new PetRelayServer({ socketHighWaterMarkBytes: 16 });
+  const fastMessages = [];
+  const slowMessages = [];
+  const source = {
+    meta: { authenticated: true, userId: 'owner-a', petId: 'pet-a', displayName: 'A' }
+  };
+  const fast = {
+    readyState: 1,
+    bufferedAmount: 0,
+    meta: {},
+    send: (value) => fastMessages.push(JSON.parse(value))
+  };
+  const slow = {
+    readyState: 1,
+    bufferedAmount: 1024,
+    meta: {},
+    send: (value) => slowMessages.push(JSON.parse(value))
+  };
+  relay.clients.add(fast);
+  relay.clients.add(slow);
+  relay.acceptSnapshot(source, {
+    petId: 'pet-a',
+    ownerId: 'owner-a',
+    seq: 1,
+    state: 'idle',
+    space: { u: 0.2, v: 0.4 },
+    topology: { virtualWidth: 1920, virtualHeight: 1080, displays: [] }
+  });
+  relay.acceptSnapshot(source, {
+    petId: 'pet-a',
+    ownerId: 'owner-a',
+    seq: 2,
+    state: 'walk-right',
+    space: { u: 0.3, v: 0.4 }
+  });
+
+  assert.equal(relay.flushPendingState(), 1);
+  assert.equal(fastMessages.length, 1);
+  assert.equal(fastMessages[0].pet.seq, 2);
+  assert.equal(fastMessages[0].pet.topology.virtualWidth, 1920);
+  assert.equal(slowMessages.length, 0);
+  assert.equal(relay.performanceSnapshot().coalescedStateUpdates, 1);
+  assert.equal(relay.performanceSnapshot().backpressureDrops, 1);
+
+  relay.acceptSnapshot(source, {
+    petId: 'pet-a',
+    ownerId: 'owner-a',
+    seq: 3,
+    state: 'idle',
+    space: { u: 0.3, v: 0.4 },
+    assetHash: 'asset-a',
+    asset: {
+      hash: 'asset-a',
+      dataUrl: 'data:image/png;base64,iVBORw0KGgo='
+    }
+  });
+  relay.flushPendingState();
+  assert.equal(slowMessages.length, 1);
+  assert.equal(slowMessages[0].pet.asset.hash, 'asset-a');
+});
+
 test('relay accepts the full locally supported atlas size after base64 encoding', () => {
   const relay = new PetRelayServer();
   const messages = [];
@@ -466,6 +529,7 @@ test('relay accepts the full locally supported atlas size after base64 encoding'
     assetHash: asset.hash,
     asset
   });
+  relay.flushPendingState();
 
   assert.equal(relay.assets.get('pet-large'), asset);
   assert.deepEqual(messages[0].pet.asset, asset);

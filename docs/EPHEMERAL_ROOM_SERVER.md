@@ -141,7 +141,7 @@ internal/metrics      连接数、房间数、消息速率和延迟
 
 房间 workflow 将容器端口公开为 `0.0.0.0:${PETNET_ROOM_HOST_PORT}`。控制面拼出 `http://${PETNET_ROOM_PUBLIC_HOST}:${PETNET_ROOM_PUBLIC_PORT}`，并向客户端返回对应的 `ws://` 地址。因此房间机器的云安全组和防火墙必须开放房间端口，控制面机器必须能访问它；桌面客户端需要把控制面地址配置为 `http://控制面公网地址:17000`。这套直连方式没有 TLS，仅适合当前 MVP 测试。正式公网部署仍应在反向代理或负载均衡器处终止 TLS，并把客户端地址升级为 `https://` / `wss://`。
 
-控制面启动时及之后每隔 5 秒拉取每个房间节点的 `/healthz`，记录 `roomCount`、`connectionCount` 和 `pendingRoomCount`。创建房间前会刷新一次状态，只在健康节点中选择荷载最低者；当前权重优先避免活跃连接过多的节点，其次考虑已激活房间、待加入房间和并发创建预留。控制面 `/healthz` 会返回各节点最近一次状态及调度分数。
+控制面启动时及之后每隔 5 秒拉取每个房间节点的 `/healthz`，记录 `roomCount`、`connectionCount` 和 `pendingRoomCount`。房间节点还输出累计消息/字节数、每秒速率、合帧与背压丢帧数、CPU、RSS/堆内存和事件循环延迟，供容量诊断；当前调度分数仍只使用房间、连接、待加入和并发创建预留。创建房间前会刷新一次状态，只在健康节点中选择荷载最低者；控制面 `/healthz` 会返回各节点最近一次状态及调度分数。
 
 控制面仍在内存中保存 `roomId → roomServerUrl`。多个房间节点可以同时承载不同房间，但控制面重启会丢失目录，已分配节点故障时也不会自动迁移存量房间。后续应把目录与节点租约迁移到共享存储，并加入多控制面选主或无状态调度、房间重建和故障接管。客户端只依赖控制面 HTTP 地址和其返回的具体 WebSocket 地址，因此无需与部署演进绑定。
 
@@ -211,11 +211,11 @@ Content-Type: application/json
 GET /healthz
 ```
 
-房间节点返回活跃房间、等待首位成员的房间和 WebSocket 连接数量。控制面还返回 `healthyRoomServerCount` 与 `roomServers` 节点状态数组，供部署探针和调度诊断使用。
+房间节点返回活跃房间、等待首位成员的房间和 WebSocket 连接数量，并在 `performance` 中返回 `receivedMessages`、`sentMessages`、`receivedBytes`、`sentBytes`、对应每秒速率、`coalescedStateUpdates`、`backpressureDrops`、`stateFlushes`、`cpuPercent`、`rssBytes`、`heapUsedBytes`、`eventLoopLagMs` 与 `maxEventLoopLagMs`。控制面还返回 `healthyRoomServerCount` 与 `roomServers` 节点状态数组，供部署探针和调度诊断使用。
 
 ## WebSocket 协议
 
-客户端连接 HTTP API 返回的 WebSocket 路径，然后继续发送现有协议 v4 的 `hello`、`pet.snapshot`、`pet.pose`、`pet.interaction` 和 `game.event`。每个房间内部使用独立的 `PetRelayServer`，状态、素材缓存、事件和游戏会话不会跨房间传播。
+客户端连接 HTTP API 返回的 WebSocket 路径，然后继续发送现有协议 v4 的 `hello`、`pet.snapshot`、`pet.pose`、`pet.interaction` 和 `game.event`。每个房间内部使用独立的 `PetRelayServer`，状态、素材缓存、事件和游戏会话不会跨房间传播。状态快照按 50 ms 窗口 latest-wins 合并，慢连接可丢弃被新状态替代的帧；可靠互动和游戏事件仍立即发送。
 
 ## 当前安全边界
 

@@ -143,8 +143,10 @@
   let remoteHovered = null;
   let networkSequence = 0;
   let receivedDesktopBounds = false;
-  let lastNetworkPublish = 0;
-  const NETWORK_PUBLISH_INTERVAL_MS = 50;
+  const desktopPublishScheduler = new window.PetNetworkPublishPolicy.NetworkPublishScheduler();
+  const scenePublishScheduler = new window.PetNetworkPublishPolicy.NetworkPublishScheduler();
+  let networkTopology = null;
+  let networkTopologyDirty = true;
   let slingshotActive = false;
   let slingshotLaunched = false;
   let gameWorldSpace = null;
@@ -818,19 +820,10 @@
   }
 
   function publishNetworkSnapshot(now) {
-    if (now - lastNetworkPublish < NETWORK_PUBLISH_INTERVAL_MS) return;
-    lastNetworkPublish = now;
-    window.desktopPet.publishSnapshot({
-      petId: 'local',
-      ownerId: 'local',
-      seq: ++networkSequence,
-      sentAt: Date.now(),
-      state: fsm.state,
-      stateAgeMs: Math.round(fsm.age * 1000),
-      direction: pet.direction,
-      rotation: pet.rotation,
-      space: pointToNetworkSpace(pet.x, pet.y, pet.vx, pet.vy),
-      topology: {
+    const space = pointToNetworkSpace(pet.x, pet.y, pet.vx, pet.vy);
+    let topologyChanged = false;
+    if (networkTopologyDirty || !networkTopology) {
+      networkTopology = {
         virtualWidth: desktop.width,
         virtualHeight: desktop.height,
         displays: displays().map((display) => ({
@@ -840,16 +833,66 @@
           height: display.height,
           scaleFactor: display.scaleFactor
         }))
+      };
+      topologyChanged = desktopPublishScheduler.observeTopology(networkTopology);
+      networkTopologyDirty = false;
+    }
+    if (!desktopPublishScheduler.shouldPublish({
+      now,
+      state: fsm.state,
+      force: topologyChanged,
+      signature: {
+        state: fsm.state,
+        direction: pet.direction,
+        rotation: pet.rotation,
+        u: space.u,
+        v: space.v,
+        velocityU: space.velocityU,
+        velocityV: space.velocityV
       }
+    })) return;
+    window.desktopPet.publishSnapshot({
+      petId: 'local',
+      ownerId: 'local',
+      seq: ++networkSequence,
+      sentAt: Date.now(),
+      state: fsm.state,
+      stateAgeMs: Math.round(fsm.age * 1000),
+      direction: pet.direction,
+      rotation: pet.rotation,
+      space,
+      ...(topologyChanged ? { topology: networkTopology } : {})
     });
   }
 
   function publishGamePose(now) {
-    if (now - lastNetworkPublish < NETWORK_PUBLISH_INTERVAL_MS) return;
     const pose = gameRuntime.publicPose();
     if (!pose?.transform) return;
-    lastNetworkPublish = now;
     const transform = pose.transform;
+    const sceneSpace = pointToSceneSpace(
+      Number(transform.x) || 0,
+      Number(transform.y) || 0,
+      Number(transform.vx) || 0,
+      Number(transform.vy) || 0
+    );
+    if (!scenePublishScheduler.shouldPublish({
+      now,
+      state: State.PLAYING,
+      signature: {
+        state: State.PLAYING,
+        sceneId: pose.sceneId,
+        sessionId: pose.sessionId,
+        scenePose: pose.scenePose,
+        basePose: pose.basePose,
+        sceneU: sceneSpace.u,
+        sceneV: sceneSpace.v,
+        velocityU: sceneSpace.velocityU,
+        velocityV: sceneSpace.velocityV,
+        rotation: Number(transform.rotation) || 0,
+        direction: Number(transform.direction) < 0 ? -1 : 1,
+        opacity: Math.max(0, Math.min(1, Number(transform.opacity) || 0))
+      }
+    })) return;
     window.desktopPet.publishPose({
       petId: 'local',
       ownerId: 'local',
@@ -867,12 +910,7 @@
         direction: Number(transform.direction) < 0 ? -1 : 1,
         opacity: Math.max(0, Math.min(1, Number(transform.opacity) || 0))
       },
-      sceneSpace: pointToSceneSpace(
-        Number(transform.x) || 0,
-        Number(transform.y) || 0,
-        Number(transform.vx) || 0,
-        Number(transform.vy) || 0
-      ),
+      sceneSpace,
       space: gameWorldSpace || pointToNetworkSpace(
         pet.x,
         pet.y,
@@ -1919,6 +1957,7 @@
       ? relativePositionInDisplay(pet, previousDisplay)
       : null;
     desktop = value;
+    networkTopologyDirty = true;
     receivedDesktopBounds = true;
     resize();
     if (hadDesktopBounds) {
