@@ -1,6 +1,6 @@
 {
   "name": "pethop",
-  "version": "2.0.95",
+  "version": "2.0.96",
   "description": "pethop, a cross-platform animated desktop pet for Windows and macOS.",
   "main": "src/main.js",
   "author": "Codex",

@@ -1226,13 +1226,20 @@
     if (!isKeyboardGameActive()) return;
     if (event.code === 'Space' || event.code === 'ArrowUp') {
       event.preventDefault();
-      gameRuntime.input({ control: 'jump', phase: 'trigger' });
+      if (gameRuntime.active?.gameId === 'ski-adventure') {
+        if (!event.repeat) gameRuntime.input({ control: 'jump', phase: 'start' });
+      } else {
+        gameRuntime.input({ control: 'jump', phase: 'trigger' });
+      }
     } else if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
       event.preventDefault();
       if (!event.repeat) gameRuntime.input({ control: 'move-left', phase: 'start' });
     } else if (event.code === 'ArrowRight' || event.code === 'KeyD') {
       event.preventDefault();
       if (!event.repeat) gameRuntime.input({ control: 'move-right', phase: 'start' });
+    } else if (event.code === 'ArrowDown' || event.code === 'KeyS') {
+      event.preventDefault();
+      if (!event.repeat) gameRuntime.input({ control: 'duck', phase: 'start' });
     } else if (event.code === 'Escape') {
       event.preventDefault();
       stopGameMode();
@@ -1241,12 +1248,20 @@
 
   window.addEventListener('keyup', (event) => {
     if (!isKeyboardGameActive()) return;
-    if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
+    if (event.code === 'Space' || event.code === 'ArrowUp') {
+      event.preventDefault();
+      if (gameRuntime.active?.gameId === 'ski-adventure') {
+        gameRuntime.input({ control: 'jump', phase: 'stop' });
+      }
+    } else if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
       event.preventDefault();
       gameRuntime.input({ control: 'move-left', phase: 'stop' });
     } else if (event.code === 'ArrowRight' || event.code === 'KeyD') {
       event.preventDefault();
       gameRuntime.input({ control: 'move-right', phase: 'stop' });
+    } else if (event.code === 'ArrowDown' || event.code === 'KeyS') {
+      event.preventDefault();
+      gameRuntime.input({ control: 'duck', phase: 'stop' });
     }
   });
 
@@ -1254,6 +1269,8 @@
     if (!isKeyboardGameActive()) return;
     gameRuntime.input({ control: 'move-left', phase: 'stop' });
     gameRuntime.input({ control: 'move-right', phase: 'stop' });
+    gameRuntime.input({ control: 'duck', phase: 'stop' });
+    gameRuntime.input({ control: 'jump', phase: 'stop' });
   });
 
   function noteImpact(speed) {
