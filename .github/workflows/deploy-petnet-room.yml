@@ -133,9 +133,14 @@ jobs:
           command_timeout: 5m
           script: |
             set -eu
-            npm_container=$(docker ps --format '{{.Names}}\t{{.Ports}}' | awk -F '\t' '$2 ~ /:80->80\/tcp/ { print $1; exit }')
+            npm_container=$(docker ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}' | awk -F '\t' '
+              tolower($2) ~ /nginx-proxy-manager/ || tolower($1) ~ /nginx.*proxy.*manager/ { print $1; exit }
+              $3 ~ /:80->80\/tcp/ { fallback = $1 }
+              END { if (fallback) print fallback }
+            ' | head -n 1)
             if [ -z "$npm_container" ]; then
               echo "unable to find the Nginx Proxy Manager container publishing port 80" >&2
+              docker ps --format 'container={{.Names}} image={{.Image}} ports={{.Ports}}' >&2
               exit 1
             fi
 
