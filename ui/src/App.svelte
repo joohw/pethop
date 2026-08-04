@@ -7,6 +7,7 @@
   import UserCircleIcon from 'phosphor-svelte/lib/UserCircleIcon';
   import WifiHighIcon from 'phosphor-svelte/lib/WifiHighIcon';
   import { onMount } from 'svelte';
+  import ToastHost from './components/ToastHost.svelte';
   import NetworkPage from './routes/NetworkPage.svelte';
   import PetProfilePage from './routes/PetProfilePage.svelte';
   import PetsPage from './routes/PetsPage.svelte';
@@ -200,3 +201,5 @@
     </div>
   </main>
 </div>
+
+<ToastHost />

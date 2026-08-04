@@ -71,7 +71,9 @@ function roomConnectionFromWebSocketUrl(value) {
   roomServerUrl.hash = '';
   return {
     roomId: normalizeRoomId(match[1]),
-    roomServerUrl: roomServerUrl.toString().replace(/\/$/, '')
+    roomServerUrl: roomServerUrl.toString().replace(/\/$/, ''),
+    websocketUrl: websocket.toString(),
+    hasTicket: Boolean(websocket.searchParams.get('ticket'))
   };
 }
 

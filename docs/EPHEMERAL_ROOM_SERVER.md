@@ -23,16 +23,16 @@ flowchart LR
   subgraph Petnet["宠联网房间模式"]
     C["Electron 客户端"] -->|"登录 / 创建 / 加入"| CP["控制面 :17000"]
     CP -->|"分配低荷载节点"| RN["房间节点 :17001"]
-    CP -->|"返回票据与 wss 地址"| C
+    CP -->|"返回房间 wss 地址"| C
     C <-->|"WebSocket 协议 v4"| RN
   end
 ```
 
 局域网模式中，每个应用同时具备监听端和连接端。UDP `17655` 用于发现，WebSocket `17654` 用于 `hello` 握手、宠物快照、公开姿态、互动和游戏事件。宠物所有者始终是本机权威端；中继只校验、缓存和转发，不模拟远程宠物的桌面物理。
 
-宠联网模式中，桌面端先调用控制面获取会话，再创建或加入临时房间。控制面只负责目录、节点健康状态和调度，随后把具体房间节点的 WebSocket 地址与短期票据交给客户端。高频实时消息直接流向房间节点，不经过控制面；每个 `roomId` 对应一个隔离的 `PetRelayServer`，仍复用协议 v4，因此没有增加新的 WebSocket 外层消息类型。
+宠联网模式中，桌面端先调用控制面获取会话，再创建或加入临时房间。控制面只负责目录、节点健康状态和调度，随后把具体房间节点的 WebSocket 地址交给客户端。无密码房间返回裸地址，带密码房间额外返回短期票据。高频实时消息直接流向房间节点，不经过控制面；每个 `roomId` 对应一个隔离的 `PetRelayServer`，仍复用协议 v4，因此没有增加新的 WebSocket 外层消息类型。
 
-`server/main-server/` 是宠联网主服务器控制面，负责登录、房间目录、节点状态采集和房间调度；`server/room-server/` 是可独立部署的房间节点，负责密码校验、连接票据、实际 WebSocket 中继和荷载状态输出。两者当前都使用内存状态，用于验证分布式部署边界，不代表正式账号、持久房间或故障恢复已经实现。
+`server/main-server/` 是宠联网主服务器控制面，负责登录、房间目录、节点状态采集和房间调度；`server/room-server/` 是可独立部署的房间节点，负责公开房间裸连、密码校验、受保护房间连接票据、实际 WebSocket 中继和荷载状态输出。两者当前都使用内存状态，用于验证分布式部署边界，不代表正式账号、持久房间或故障恢复已经实现。
 
 控制面默认监听 `17000`，房间节点默认监听 `17001`，与每台桌面应用自带的局域网中继 `17654` 完全独立。`npm run dev` 会各启动一个仅监听本机的开发实例；生产环境分别使用 `npm run server` 和 `npm run room-server` 部署，不依赖 Electron 生命周期。
 
@@ -41,7 +41,7 @@ flowchart LR
 - 桌面端通过控制面 `POST /v1/auth/login` 换取短期签名会话。
 - 控制面 `POST /v1/rooms` 从节点池分配房间节点，再调用节点的房间 API。
 - 控制面返回 `roomServerUrl` 和该节点的绝对 `websocketUrl`，实时消息不经过控制面。
-- 首个通过合法票据完成 WebSocket 升级的客户端创建实际内存中继房间。
+- 首个完成 WebSocket 升级的客户端创建实际内存中继房间；无密码房间只校验 `roomId` 存在，带密码房间还必须校验合法票据。
 - 从未加入的房间元数据默认在 5 分钟后注销。
 - 最后一个 WebSocket 连接关闭后，默认保留 60 秒重连窗口，再注销房间、密码哈希和房主凭据。可通过 `PETHOP_EMPTY_ROOM_TTL_MS` 调整，设为 `0` 可立即注销。
 - 房间只保存在当前 Node.js 进程内；服务重启后全部消失。
@@ -76,12 +76,12 @@ npm run server
 | `PETHOP_NODE_POLL_INTERVAL_MS` | `5000` | 控制面采集房间节点状态的间隔毫秒数 |
 | `PETHOP_ROOM_SERVER_HOST` | `0.0.0.0` | 房间节点监听地址 |
 | `PETHOP_ROOM_SERVER_PORT` | `17001` | 房间节点 HTTP/WS 端口 |
-| `PETHOP_ROOM_SECRET` | 启动时随机生成 | 房间连接票据签名密钥 |
+| `PETHOP_ROOM_SECRET` | 启动时随机生成 | 带密码房间的连接票据签名密钥 |
 | `PETHOP_EMPTY_ROOM_TTL_MS` | `60000` | 最后一人离开后的空房重连窗口（毫秒） |
 | `PETHOP_PENDING_ROOM_TTL_MS` | `300000` | 从未加入的房间元数据保留毫秒数 |
-| `PETHOP_CONNECTION_TICKET_TTL_MS` | `300000` | WebSocket 连接票据有效期 |
+| `PETHOP_CONNECTION_TICKET_TTL_MS` | `300000` | 带密码房间的 WebSocket 连接票据有效期 |
 
-连接票据只限制 WebSocket 握手开始时间，不限制已建立连接的持续时间。房间节点和桌面端使用双向 ping/pong 清理半断开连接；桌面端自动重连时会通过房间节点或控制面重新签发票据，密码只保留在当前进程内存中。
+无密码房间不签发连接票据，客户端直接复用裸地址重连。带密码房间的票据只限制 WebSocket 握手开始时间，不限制已建立连接的持续时间；自动重连时会通过房间节点或控制面重新签发。密码只保留在当前进程内存中。房间节点和桌面端使用双向 ping/pong 清理半断开连接。
 
 生产环境应在反向代理或云负载均衡器处终止 TLS，对外只提供 `https://` 和 `wss://`。
 
@@ -91,7 +91,7 @@ Go 适合承载独立的房间数据面：goroutine 与成熟的网络库便于�
 
 推荐的演进方式：
 
-1. 保留控制面 HTTP 契约：`/v1/auth/login`、`/v1/rooms`、票据接口和 `/healthz` 的输入输出保持兼容。
+1. 保留控制面 HTTP 契约：`/v1/auth/login`、`/v1/rooms`、连接信息接口和 `/healthz` 的输入输出保持兼容。
 2. 保留 WebSocket 协议 v4：Go 节点必须继续执行 `hello` 前置认证、`ownerId/petId` 绑定、`seq` 单调性、`eventId` 去重和消息大小限制。
 3. 先只替换房间数据面：控制面可继续使用现有 Node.js 实现，并在节点池中同时调度 Node 与 Go 节点；客户端不需要感知节点语言。
 4. 为 Go 节点增加一致的互操作测试：使用现有 Node 客户端测试创建、加入、房间隔离、乱序快照、恶意负载、断线清理和游戏事件环路去重。
@@ -101,20 +101,20 @@ Go 适合承载独立的房间数据面：goroutine 与成熟的网络库便于�
 
 ```text
 cmd/room-server       进程入口、配置、优雅退出
-internal/httpapi      创建房间、票据、健康检查
+internal/httpapi      创建房间、连接信息、健康检查
 internal/ws           升级、读写泵、背压和大小限制
 internal/protocol     协议 v4 解码与校验
 internal/room         房间生命周期、广播、缓存与去重
 internal/metrics      连接数、房间数、消息速率和延迟
 ```
 
-不要把房间密码放入 WebSocket URL；仍应由 HTTP 接口验证密码后签发短期、限定 `roomId` 的票据。Go 节点也不应接管本机宠物物理，或把绝对桌面像素写入网络状态。
+不要把房间密码放入 WebSocket URL；带密码房间仍应由 HTTP 接口验证密码后签发短期、限定 `roomId` 的票据，无密码房间则直接返回裸路径。Go 节点也不应接管本机宠物物理，或把绝对桌面像素写入网络状态。
 
 ## GitHub Actions 分开部署
 
 `.github/workflows/deploy-petnet-room.yml` 与 `.github/workflows/deploy-petnet-control.yml` 分别部署房间节点和控制面，可以使用同一台机器，也可以使用两台机器。两个 workflow 都会独立构建并推送同一个 `pethop-petnet` Linux 镜像，且只重启自己负责的容器。应先部署房间节点，再部署控制面；控制面只有成功访问并发现房间节点后才算部署完成。
 
-两个服务不再要求固定的 `PETHOP_CONTROL_SECRET` 或 `PETHOP_ROOM_SECRET`。未配置时，每个进程会在启动时生成安全随机密钥；由于当前登录会话、房间目录、房间和连接票据本来就是纯内存状态，进程重启后这些状态都会失效。
+两个服务不再要求固定的 `PETHOP_CONTROL_SECRET` 或 `PETHOP_ROOM_SECRET`。未配置时，每个进程会在启动时生成安全随机密钥；由于当前登录会话、房间目录、房间和带密码房间连接票据本来就是纯内存状态，进程重启后这些状态都会失效。
 
 两个 GitHub Environment 都需要配置相同名称的镜像仓库与 SSH Secrets；也可以把它们设为 Repository Secrets：
 
@@ -173,17 +173,16 @@ Content-Type: application/json
 {
   "roomId": "room_...",
   "ownerToken": "...",
-  "hasPassword": true,
-  "connectionTicket": "...",
-  "websocketPath": "/v1/rooms/room_...?ticket=...",
+  "hasPassword": false,
+  "websocketPath": "/v1/rooms/room_...",
   "roomServerUrl": "https://room-node.example",
-  "websocketUrl": "wss://room-node.example/v1/rooms/room_...?ticket=..."
+  "websocketUrl": "wss://room-node.example/v1/rooms/room_..."
 }
 ```
 
-密码可省略。密码只保存为随机盐的 scrypt 哈希；`ownerToken` 只在创建响应中返回，服务端保存其 SHA-256 摘要。
+密码可省略。上例为无密码房间，因此响应不包含 `connectionTicket`；设置密码时，路径会附加 `?ticket=...`，同时返回 `connectionTicket`。密码只保存为随机盐的 scrypt 哈希；`ownerToken` 只在创建响应中返回，服务端保存其 SHA-256 摘要。
 
-### 获取加入票据
+### 获取加入连接信息
 
 ```http
 POST /v1/rooms/{roomId}/connection-ticket
@@ -192,7 +191,7 @@ Content-Type: application/json
 {"password":"room password"}
 ```
 
-无密码房间可发送空对象。密码正确后返回约 5 分钟有效、仅限该房间的连接票据和 WebSocket 路径。明文密码不会进入 WebSocket URL。
+无密码房间可发送空对象，返回不含 ticket 的裸 WebSocket 路径。带密码房间必须提交正确密码，响应才会包含约 5 分钟有效、仅限该房间的连接票据和 WebSocket 路径。明文密码不会进入 WebSocket URL。
 
 ### 删除房间密码
 
@@ -204,7 +203,7 @@ Content-Type: application/json
 {"ownerToken":"room owner token"}
 ```
 
-只有创建房间时获得的房主凭据可以删除密码。删除后，新成员获取连接票据不再需要密码；此前签发的短期票据仍可在到期前使用。
+只有创建房间时获得的房主凭据可以删除密码。删除后，房间立即允许裸地址连接；此前签发的短期票据仍可作为同一公开路径的附加查询参数使用。
 
 ### 健康检查
 
@@ -221,7 +220,7 @@ GET /healthz
 ## 当前安全边界
 
 - 登录接口当前信任本机已有设备身份，不校验账号密码；它只是后续正式登录的可替换 API 边界。
-- 密码保护的是临时房间加入票据，不代表可信账号身份。
+- 无密码房间是公开房间，知道有效 `roomId` 即可裸连；密码保护的是受保护房间的短期加入票据，不代表可信账号身份。
 - `userId` 和 `petId` 仍由客户端在 `hello` 中声明；中继只保证后续消息与该连接声明一致。
 - 创建房间接口要求短期登录会话，但尚未做正式账号认证或来源限流，不应直接作为无限制公共服务暴露。
 - 当前仍可在首次素材消息中传递受限 Data URL；对象存储资源面尚未接入。

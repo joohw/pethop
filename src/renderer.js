@@ -177,7 +177,6 @@
     basePoseForState,
     targetForRemote,
     applyAsset: applyRemoteAsset,
-    showHint,
     getActiveScene: () => gameRuntime.active,
     isSameSceneSession: window.PetGameRuntime.isSameSceneSession,
     isNetworkSyncedScene: (sceneId) => NETWORK_SYNCED_GAME_IDS.has(sceneId)
@@ -751,6 +750,10 @@
     const assetHash = asset.hash;
     const changedExistingAsset = Boolean(remote.assetHash);
     remote.pendingAssetHash = assetHash;
+    if (changedExistingAsset) {
+      remote.statusLabel = '正在切换宠物…';
+      remote.statusExpiresAt = null;
+    }
     remoteImage.addEventListener('load', () => {
       if (remote.pendingAssetHash !== assetHash) return;
       remote.image = remoteImage;
@@ -775,16 +778,17 @@
       remote.vx = corrected.vx;
       remote.vy = corrected.vy;
       if (changedExistingAsset) {
-        const petName = remote.displayName || '远程宠物';
         const skinName = asset.profile?.name || '新宠物';
-        showHint(`${petName} 已切换为 ${skinName}`);
+        remote.statusLabel = `已切换为 ${skinName}`;
+        remote.statusExpiresAt = performance.now() + 2800;
       }
     });
     remoteImage.addEventListener('error', () => {
       if (remote.pendingAssetHash !== assetHash) return;
       remote.pendingAssetHash = null;
       if (changedExistingAsset) {
-        showHint(`${remote.displayName || '远程宠物'} 的新宠物素材加载失败`);
+        remote.statusLabel = '新宠物素材加载失败';
+        remote.statusExpiresAt = performance.now() + 2800;
       }
     });
     remoteImage.src = asset.dataUrl;

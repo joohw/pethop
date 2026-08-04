@@ -1150,12 +1150,57 @@ function createOverlay() {
               window.location.hash === '#/settings' &&
               document.querySelector('.settings-server-form input')?.value ===
                 'http://127.0.0.1:17000';
+            const settingsInput = document.querySelector('.settings-server-form input');
+            const settingsForm = document.querySelector('.settings-server-form');
+            settingsInput.value = 'ftp://invalid.example';
+            settingsInput.dispatchEvent(new Event('input', { bubbles: true }));
+            settingsForm.requestSubmit();
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            const errorToast = document.querySelector('.global-toast');
+            const errorToastStyle = errorToast ? getComputedStyle(errorToast) : null;
+            const errorToastSnapshot = {
+              text: errorToast?.textContent || null,
+              background: errorToastStyle?.backgroundColor || null,
+              color: errorToastStyle?.color || null,
+              hasIcon: Boolean(errorToast?.querySelector('svg')),
+              isError: Boolean(errorToast?.classList.contains('error'))
+            };
+            const errorToastReady =
+              errorToastSnapshot.text?.includes('宠联网') &&
+              !errorToastSnapshot.hasIcon &&
+              errorToastSnapshot.isError &&
+              errorToastSnapshot.background === 'rgb(40, 33, 31)' &&
+              errorToastSnapshot.color === 'rgb(255, 245, 242)';
+            settingsInput.value = 'http://127.0.0.1:17000';
+            settingsInput.dispatchEvent(new Event('input', { bubbles: true }));
+            settingsForm.requestSubmit();
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            const successToast = document.querySelector('.global-toast');
+            const successToastStyle = successToast ? getComputedStyle(successToast) : null;
+            const successToastSnapshot = {
+              text: successToast?.textContent || null,
+              background: successToastStyle?.backgroundColor || null,
+              color: successToastStyle?.color || null,
+              hasIcon: Boolean(successToast?.querySelector('svg')),
+              isError: Boolean(successToast?.classList.contains('error'))
+            };
+            const successToastReady =
+              successToastSnapshot.text?.includes('已保存') &&
+              !successToastSnapshot.hasIcon &&
+              !successToastSnapshot.isError &&
+              successToastSnapshot.background === 'rgb(29, 36, 33)' &&
+              successToastSnapshot.color === 'rgb(244, 248, 245)';
             return {
               networkReady: petnetReady && petnetDirectReady && lanReady,
               petProfileReady,
               petsReady,
               detailReady,
               settingsReady,
+              globalToastReady: errorToastReady && successToastReady,
+              globalToastDebug: {
+                error: errorToastSnapshot,
+                success: successToastSnapshot
+              },
               headerHeightReady: headerHeights.every((height) => height === 96),
               updateReady:
                 document.querySelector('.sidebar-update')?.textContent.includes('更新 v9.9.9'),
@@ -1174,6 +1219,7 @@ function createOverlay() {
               !managementState.petsReady ||
               !managementState.detailReady ||
               !managementState.settingsReady ||
+              !managementState.globalToastReady ||
               !managementState.headerHeightReady ||
               !managementState.updateReady ||
               !managementState.apiReady) {
@@ -1668,6 +1714,7 @@ async function connectToPetnetServer(value, { refreshUrl = null } = {}) {
 function directPetnetRefreshUrl(value) {
   try {
     const connection = roomConnectionFromWebSocketUrl(value);
+    if (!connection.hasTicket) return async () => connection.websocketUrl;
     return async () => (await issuePetnetRoomTicket(connection)).websocketUrl;
   } catch {
     return null;

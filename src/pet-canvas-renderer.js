@@ -174,6 +174,16 @@
 
         const nameY = remote.y + bob - renderHeight / 2 - 15;
         this.drawBadge(remote.displayName || '远程宠物', remote.x, nameY);
+        let statusY = nameY - 26;
+
+        if (remote.statusLabel &&
+            (remote.statusExpiresAt === null || now < remote.statusExpiresAt)) {
+          this.drawBadge(remote.statusLabel, remote.x, statusY, {
+            background: 'rgba(92, 67, 38, 0.9)',
+            foreground: '#fff0cf'
+          });
+          statusY -= 26;
+        }
 
         if (loved && Math.floor(t * 4) % 2 === 0) {
           ctx.save();
@@ -191,7 +201,7 @@
           const playingLabel = gameLabel
             ? `正在玩：${gameLabel}`
             : this.stateLabels[this.states.PLAYING];
-          this.drawBadge(playingLabel, remote.x, nameY - 26, {
+          this.drawBadge(playingLabel, remote.x, statusY, {
             background: 'rgba(48, 65, 92, 0.88)',
             foreground: '#dceaff'
           });

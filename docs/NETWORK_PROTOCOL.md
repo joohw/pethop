@@ -2,12 +2,12 @@
 
 本文记录 `src/network-manager.js` 当前实际接受和发送的协议，不是未来房间协议。设备通过 UDP 自动发现，再使用 WebSocket 文本帧交换 JSON；服务端关闭压缩并把单连接 `maxPayload` 设为 3 MiB。
 
-独立的 `server/main-server/` 控制面负责登录、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}?ticket=...` 把同一套协议 v4 消息隔离到临时内存房间。控制面向客户端返回具体节点的绝对 WebSocket 地址；可选密码在房间节点 HTTP API 中校验，WebSocket 升级只接收短期签名票据，不新增消息外层类型。该能力不改变下文 LAN `hello` 的信任模型，详细边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
+独立的 `server/main-server/` 控制面负责登录、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v4 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。不新增消息外层类型，也不改变下文 LAN `hello` 的信任模型，详细边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
 
 ## 范围和信任模型
 
 - 每个应用自动监听固定 WebSocket 端口 `17654`，同时在 UDP `17655` 上发现同一局域网内的 PetHop。
-- 局域网页只允许用户点击自动发现的设备。完整的宠联网房间 `ws://` / `wss://` 地址由宠联网页接收，并且必须包含房间服务签发的路径和短期票据；应用本机监听端口仍固定为 `17654`。
+- 局域网页只允许用户点击自动发现的设备。宠联网页接收房间服务签发的完整 `ws://` / `wss://` 地址：无密码房间只需房间路径，带密码房间必须包含短期票据；应用本机监听端口仍固定为 `17654`。
 - `PetRelayServer` 是无宠物身份的轻量中继，按 `petId` 分开保存素材、最后快照和场景姿态并向其他连接广播。
 - 服务机器上的宠物通过回环 WebSocket 作为普通客户端接入中继，不存在“服务端宠物”专用发布或素材回退路径。
 - 宠物所有者是状态和物理权威端。
@@ -61,7 +61,7 @@ sequenceDiagram
 
 入站连接必须先发送有效 `hello`。无身份的连接发送其他消息会被忽略；协议版本或必要身份字段错误的 `hello` 会以关闭码 `1008` 和原因 `invalid-hello` 断开。
 
-WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；心跳不新增 JSON 外层消息类型，也不改变协议版本。桌面端检测到非主动断线后重新签发房间票据并退避重连，主动退出则取消重连。
+WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；心跳不新增 JSON 外层消息类型，也不改变协议版本。桌面端检测到非主动断线后退避重连：无密码房间复用裸地址，带密码房间重新签发票据；主动退出则取消重连。
 
 ## 消息外层
 
@@ -442,12 +442,12 @@ WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
 | `network:set-lan-discovery-enabled` | management renderer → main | 开启或关闭 UDP 局域网发现；不停止监听、现有连接或宠联网 |
 | `network:lan-connect-peer` | management renderer → main | 连接局域网自动发现的设备 |
 | `network:lan-disconnect-peer` | management renderer → main | 退出指定局域网设备 |
-| `petnet:connect-url` | management renderer → main | 连接带房间 ID 和短期票据的完整宠联网 WebSocket 地址，并等待实际握手结果 |
+| `petnet:connect-url` | management renderer → main | 连接完整宠联网 WebSocket 地址；无密码房间可裸连，带密码房间要求票据，并等待实际握手结果 |
 | `petnet:disconnect` | management renderer → main | 退出当前宠联网房间；不影响局域网监听、发现或连接 |
 | `petnet:get-settings` | management renderer → main | 读取设置页中的宠联网主服务器地址 |
 | `petnet:set-server-url` | management renderer → main | 校验并保存宠联网主服务器地址 |
 | `petnet:create-room` | management renderer → main | 通过宠联网 HTTP API 创建可选密码房间并连接 |
-| `petnet:join-room` | management renderer → main | 使用房间 ID 和可选密码获取票据并连接 |
+| `petnet:join-room` | management renderer → main | 使用房间 ID 和可选密码获取连接地址；仅带密码房间签发票据 |
 | `petnet:remove-room-password` | management renderer → main | 使用房主凭据删除临时房间密码 |
 
 这些是进程内部实现，不属于跨设备兼容协议。

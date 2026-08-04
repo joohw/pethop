@@ -47,6 +47,7 @@ test('petnet client creates, joins and removes a room password', async () => {
     assert.equal(created.hasPassword, true);
     assert.equal(created.roomServerUrl, roomServerUrl);
     assert.match(created.websocketUrl, new RegExp(`^ws://127\\.0\\.0\\.1:${roomAddress.port}/`));
+    assert.match(created.websocketUrl, /\?ticket=/);
 
     await assert.rejects(
       joinPetnetRoom({
@@ -67,6 +68,7 @@ test('petnet client creates, joins and removes a room password', async () => {
     const directConnection = roomConnectionFromWebSocketUrl(created.websocketUrl);
     assert.equal(directConnection.roomId, created.roomId);
     assert.equal(directConnection.roomServerUrl, roomServerUrl);
+    assert.equal(directConnection.hasTicket, true);
     const refreshed = await issuePetnetRoomTicket({
       ...directConnection,
       password: 'hoot'
@@ -81,11 +83,18 @@ test('petnet client creates, joins and removes a room password', async () => {
       accessToken: session.accessToken
     });
     assert.equal(removed.hasPassword, false);
-    assert.equal((await joinPetnetRoom({
+    const publicConnection = await joinPetnetRoom({
       serverUrl,
       roomId: created.roomId,
       accessToken: session.accessToken
-    })).roomId, created.roomId);
+    });
+    assert.equal(publicConnection.roomId, created.roomId);
+    assert.equal(publicConnection.connectionTicket, undefined);
+    assert.equal(publicConnection.websocketUrl.includes('?ticket='), false);
+    assert.equal(
+      roomConnectionFromWebSocketUrl(publicConnection.websocketUrl).hasTicket,
+      false
+    );
   } finally {
     if (controlServer) await controlServer.close();
     await roomServer.close();

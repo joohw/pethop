@@ -4,6 +4,7 @@
   import SignOutIcon from 'phosphor-svelte/lib/SignOutIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { onMount } from 'svelte';
+  import { showToast } from '../lib/toast';
   import type { NetworkStatus, PetnetRoomConnection } from '../types';
 
   let { mode }: { mode: 'lan' | 'petnet' } = $props();
@@ -17,8 +18,6 @@
   let joinDialogOpen = $state(false);
   let joinError = $state('');
   let currentRoom = $state<PetnetRoomConnection | null>(null);
-  let message = $state('');
-  let error = $state('');
   let togglingDiscovery = $state(false);
   let pendingAction = $state('');
   let pendingPeer = $state('');
@@ -55,8 +54,7 @@
     if (currentPetnetConnection) petnetAddress = currentPetnetConnection.url;
     else currentRoom = null;
     if (currentPetnetConnection?.error && !currentPetnetConnection.reconnecting) {
-      message = '';
-      error = `宠联网连接失败：${currentPetnetConnection.error}`;
+      showToast(`宠联网连接失败：${currentPetnetConnection.error}`, 'error');
     }
   }
 
@@ -68,22 +66,19 @@
 
   async function toggleLanDiscovery(enabled: boolean) {
     togglingDiscovery = true;
-    error = '';
     const result = await window.pethopAdmin.setLanDiscoveryEnabled(enabled);
     togglingDiscovery = false;
     if (result.status) acceptStatus(result.status);
-    if (!result.ok) error = result.error || '无法切换局域网发现';
+    if (!result.ok) showToast(result.error || '无法切换局域网发现', 'error');
   }
 
   async function connectPetnetAddress(event: SubmitEvent) {
     event.preventDefault();
     pendingAction = 'petnet-connect';
-    message = '';
-    error = '';
     const result = await window.pethopAdmin.connectPetnetUrl(petnetAddress);
     pendingAction = '';
     if (!result.ok) {
-      error = result.error || '无法连接宠联网房间';
+      showToast(result.error || '无法连接宠联网房间', 'error');
       return;
     }
     petnetAddress = result.url || petnetAddress;
@@ -91,12 +86,10 @@
 
   async function disconnectPetnet() {
     pendingAction = 'petnet-disconnect';
-    message = '';
-    error = '';
     const result = await window.pethopAdmin.disconnectPetnet();
     pendingAction = '';
     if (!result.ok) {
-      error = result.error || '无法退出宠联网房间';
+      showToast(result.error || '无法退出宠联网房间', 'error');
       return;
     }
     currentRoom = null;
@@ -104,21 +97,18 @@
 
   async function togglePeer(userId: string, connected: boolean) {
     pendingPeer = userId;
-    message = '';
-    error = '';
     const result = connected
       ? await window.pethopAdmin.disconnectLanPeer(userId)
       : await window.pethopAdmin.connectLanPeer(userId);
     pendingPeer = '';
     if (!result.ok) {
-      error = result.error || (connected ? '无法断开设备' : '无法连接设备');
+      showToast(result.error || (connected ? '无法断开设备' : '无法连接设备'), 'error');
     }
   }
 
   async function createRoom(event: SubmitEvent) {
     event.preventDefault();
     pendingAction = 'create-room';
-    message = '';
     createError = '';
     const result = await window.pethopAdmin.createPetnetRoom({
       password: createPassword || undefined
@@ -131,15 +121,11 @@
     currentRoom = result.value;
     joinRoomId = result.value.roomId;
     createPassword = '';
-    message = '';
     createDialogOpen = false;
   }
 
   function handleCreateDialogOpenChange(open: boolean) {
-    if (open) {
-      message = '';
-      error = '';
-    } else {
+    if (!open) {
       createPassword = '';
     }
     createError = '';
@@ -148,7 +134,6 @@
   async function joinRoom(event: SubmitEvent) {
     event.preventDefault();
     pendingAction = 'join-room';
-    message = '';
     joinError = '';
     const result = await window.pethopAdmin.joinPetnetRoom({
       roomId: joinRoomId,
@@ -161,15 +146,11 @@
     }
     currentRoom = result.value;
     joinPassword = '';
-    message = '';
     joinDialogOpen = false;
   }
 
   function handleJoinDialogOpenChange(open: boolean) {
-    if (open) {
-      message = '';
-      error = '';
-    } else {
+    if (!open) {
       joinPassword = '';
     }
     joinError = '';
@@ -178,19 +159,17 @@
   async function removeRoomPassword() {
     if (!currentRoom?.ownerToken) return;
     pendingAction = 'remove-password';
-    message = '';
-    error = '';
     const result = await window.pethopAdmin.removePetnetRoomPassword({
       roomId: currentRoom.roomId,
       ownerToken: currentRoom.ownerToken
     });
     pendingAction = '';
     if (!result.ok) {
-      error = result.error || '无法删除房间密码';
+      showToast(result.error || '无法删除房间密码', 'error');
       return;
     }
     currentRoom = { ...currentRoom, hasPassword: false };
-    message = '房间密码已删除，之后加入不再需要密码';
+    showToast('房间密码已删除，之后加入不再需要密码');
   }
 </script>
 
@@ -314,7 +293,7 @@
         <div class="panel-heading">
           <div>
             <h2>直连宠联网房间</h2>
-            <p>粘贴房间服务返回的完整 WebSocket 地址，其中必须包含房间 ID 和短期票据。</p>
+            <p>无密码房间可粘贴只含房间 ID 的裸地址；带密码房间地址还必须包含短期票据。</p>
           </div>
         </div>
         {#if petnetRoomVisible}
@@ -333,7 +312,7 @@
           <form class="inline-form" onsubmit={connectPetnetAddress}>
             <input
               aria-label="宠联网房间 WebSocket 地址"
-              placeholder="ws://服务器:端口/v1/rooms/room_...?ticket=..."
+              placeholder="ws://服务器:端口/v1/rooms/room_..."
               maxlength="2048"
               bind:value={petnetAddress}
               required
@@ -518,8 +497,6 @@
     {/if}
   </section>
 
-  {#if message}<p class="toast success">{message}</p>{/if}
-  {#if error}<p class="toast error">{error}</p>{/if}
 {:else}
   <div class="loading-state">正在读取网络状态…</div>
 {/if}

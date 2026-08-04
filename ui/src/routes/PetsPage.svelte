@@ -5,6 +5,7 @@
   import PetPreview from '../components/PetPreview.svelte';
   import { headerAction, type HeaderAction } from '../lib/header-action';
   import { petDetailPath } from '../lib/router';
+  import { showToast } from '../lib/toast';
   import type { PetEntry } from '../types';
 
   let pets = $state<PetEntry[]>([]);
@@ -12,8 +13,6 @@
   let importing = $state(false);
   let pendingKey = $state('');
   let hoveredKey = $state('');
-  let message = $state('');
-  let error = $state('');
 
   const builtInPets = $derived(pets.filter((pet) => pet.kind === 'built-in'));
   const installedPets = $derived(pets.filter((pet) => pet.kind !== 'built-in'));
@@ -49,46 +48,40 @@
 
   async function importPet() {
     importing = true;
-    message = '';
-    error = '';
     const result = await window.pethopAdmin.importPet();
     importing = false;
     if (result.canceled) return;
     if (!result.ok) {
-      error = result.error || '宠物包导入失败';
+      showToast(result.error || '宠物包导入失败', 'error');
       return;
     }
     if (result.pets) pets = result.pets;
-    message = '导入成功';
+    showToast('导入成功');
   }
 
   async function activate(pet: PetEntry) {
     pendingKey = pet.key;
-    message = '';
-    error = '';
     const result = await window.pethopAdmin.activatePet(pet.kind, pet.id);
     pendingKey = '';
     if (!result.ok) {
-      error = result.error || '无法启用宠物';
+      showToast(result.error || '无法启用宠物', 'error');
       return;
     }
     if (result.pets) pets = result.pets;
-    message = `已启用“${pet.name}”`;
+    showToast(`已启用“${pet.name}”`);
   }
 
   async function removePet(pet: PetEntry) {
     if (!confirm(`确定删除已安装宠物“${pet.name}”吗？此操作会删除本地宠物包文件。`)) return;
     pendingKey = pet.key;
-    message = '';
-    error = '';
     const result = await window.pethopAdmin.removePet(pet.id);
     pendingKey = '';
     if (!result.ok) {
-      error = result.error || '无法删除宠物';
+      showToast(result.error || '无法删除宠物', 'error');
       return;
     }
     if (result.pets) pets = result.pets;
-    message = `已删除“${pet.name}”`;
+    showToast(`已删除“${pet.name}”`);
   }
 </script>
 
@@ -199,6 +192,3 @@
     {/if}
   </section>
 {/if}
-
-{#if message}<p class="toast success">{message}</p>{/if}
-{#if error}<p class="toast error">{error}</p>{/if}

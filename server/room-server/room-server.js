@@ -261,8 +261,20 @@ function bearerToken(request) {
   return match ? match[1] : null;
 }
 
-function websocketPath(roomId, ticket) {
-  return `/v1/rooms/${roomId}?ticket=${encodeURIComponent(ticket)}`;
+function websocketPath(roomId, ticket = null) {
+  const path = `/v1/rooms/${roomId}`;
+  return ticket ? `${path}?ticket=${encodeURIComponent(ticket)}` : path;
+}
+
+function roomConnectionDetails(secret, room, ttlMs) {
+  if (!room.password) {
+    return { websocketPath: websocketPath(room.roomId) };
+  }
+  const connectionTicket = issueConnectionTicket(secret, room.roomId, ttlMs);
+  return {
+    connectionTicket,
+    websocketPath: websocketPath(room.roomId, connectionTicket)
+  };
 }
 
 function createEphemeralRoomServer({
@@ -305,14 +317,12 @@ function createEphemeralRoomServer({
         const body = await readJsonBody(request);
         const password = normalizePassword(body.password);
         const roomId = issueRoomId();
-        const { ownerToken } = access.create(roomId, password);
-        const ticket = issueConnectionTicket(secretBuffer, roomId, connectionTicketTtlMs);
+        const { room, ownerToken } = access.create(roomId, password);
         jsonResponse(response, 201, {
           roomId,
           ownerToken,
           hasPassword: password !== null,
-          connectionTicket: ticket,
-          websocketPath: websocketPath(roomId, ticket)
+          ...roomConnectionDetails(secretBuffer, room, connectionTicketTtlMs)
         });
         return;
       }
@@ -324,15 +334,13 @@ function createEphemeralRoomServer({
         if (!room) throw new HttpError(404, 'room-not-found');
         const body = await readJsonBody(request);
         const password = normalizePassword(body.password);
-        if (!access.verifyPassword(roomId, password)) {
+        if (room.password && !access.verifyPassword(roomId, password)) {
           throw new HttpError(403, 'invalid-room-password');
         }
-        const ticket = issueConnectionTicket(secretBuffer, roomId, connectionTicketTtlMs);
         jsonResponse(response, 200, {
           roomId,
           hasPassword: Boolean(room.password),
-          connectionTicket: ticket,
-          websocketPath: websocketPath(roomId, ticket)
+          ...roomConnectionDetails(secretBuffer, room, connectionTicketTtlMs)
         });
         return;
       }
@@ -363,8 +371,9 @@ function createEphemeralRoomServer({
       rejectUpgrade(socket, 400, 'Bad Request');
       return;
     }
-    if (!access.rooms.has(roomId) ||
-        !validRoomToken(secretBuffer, roomId, url.searchParams.get('ticket'))) {
+    const room = access.rooms.get(roomId);
+    if (!room || (room.password &&
+        !validRoomToken(secretBuffer, roomId, url.searchParams.get('ticket')))) {
       rejectUpgrade(socket, 401, 'Unauthorized');
       return;
     }

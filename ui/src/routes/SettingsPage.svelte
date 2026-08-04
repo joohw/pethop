@@ -1,11 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { showToast } from '../lib/toast';
 
   let { version }: { version: string } = $props();
   let petnetServerUrl = $state('');
   let saving = $state(false);
-  let message = $state('');
-  let error = $state('');
 
   onMount(() => {
     void window.pethopAdmin.getPetnetSettings().then((settings) => {
@@ -16,16 +15,14 @@
   async function savePetnetServer(event: SubmitEvent) {
     event.preventDefault();
     saving = true;
-    message = '';
-    error = '';
     const result = await window.pethopAdmin.setPetnetServerUrl(petnetServerUrl);
     saving = false;
     if (!result.ok || !result.value) {
-      error = result.error || '无法保存宠联网服务器';
+      showToast(result.error || '无法保存宠联网服务器', 'error');
       return;
     }
     petnetServerUrl = result.value.serverUrl;
-    message = '宠联网服务器已保存';
+    showToast('宠联网服务器已保存');
   }
 </script>
 
@@ -70,6 +67,3 @@
     </div>
   </dl>
 </section>
-
-{#if message}<p class="toast success">{message}</p>{/if}
-{#if error}<p class="toast error">{error}</p>{/if}

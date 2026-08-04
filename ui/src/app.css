@@ -1048,27 +1048,44 @@ dd {
   width: min(320px, 38vw);
 }
 
-.toast {
+.toast-region {
   position: fixed;
-  z-index: 60;
-  right: 24px;
-  bottom: 24px;
-  max-width: 420px;
-  padding: 11px 14px;
-  border: 1px solid var(--line);
+  z-index: 200;
+  top: 22px;
+  left: 50%;
+  width: min(440px, calc(100vw - 32px));
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.global-toast {
+  margin: 0;
+  padding: 11px 15px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 11px;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.3);
+  background: #1d2421;
+  color: #f4f8f5;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.34);
   font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+  animation: toast-enter 160ms ease-out;
 }
 
-.toast.success {
-  background: #173d2d;
-  color: #a0ecc1;
+.global-toast.error {
+  background: #28211f;
+  color: #fff5f2;
 }
 
-.toast.error {
-  background: #492622;
-  color: #ffb5ab;
+@keyframes toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @media (max-width: 760px) {

@@ -35,6 +35,15 @@ function openWebSocket(url) {
   });
 }
 
+function rejectedWebSocketStatus(url) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url);
+    socket.once('unexpected-response', (_request, response) => resolve(response.statusCode));
+    socket.once('open', () => reject(new Error('WebSocket connection was unexpectedly accepted')));
+    socket.once('error', () => {});
+  });
+}
+
 function closeWebSocket(socket) {
   if (!socket || socket.readyState === WebSocket.CLOSED) return Promise.resolve();
   return new Promise((resolve) => {
@@ -77,6 +86,8 @@ test('ephemeral room server isolates rooms and deletes them when empty', async (
     const wsBaseUrl = `ws://127.0.0.1:${address.port}`;
     const roomA = await issueRoom(baseUrl);
     const roomB = await issueRoom(baseUrl);
+    assert.equal(roomA.connectionTicket, undefined);
+    assert.equal(roomA.websocketPath, `/v1/rooms/${roomA.roomId}`);
 
     assert.equal(roomServer.registry.status().roomCount, 0);
 
@@ -124,7 +135,7 @@ test('ephemeral room server isolates rooms and deletes them when empty', async (
   }
 });
 
-test('empty room grace period allows a disconnected client to obtain a new ticket', async () => {
+test('empty public room grace period allows a disconnected client to reconnect without a ticket', async () => {
   const roomServer = createEphemeralRoomServer({
     host: '127.0.0.1',
     port: 0,
@@ -149,9 +160,11 @@ test('empty room grace period allows a disconnected client to obtain a new ticke
       }
     );
     assert.equal(ticketResponse.status, 200);
-    const ticket = await ticketResponse.json();
+    const connection = await ticketResponse.json();
+    assert.equal(connection.connectionTicket, undefined);
+    assert.equal(connection.websocketPath, `/v1/rooms/${room.roomId}`);
     const second = await openWebSocket(
-      `ws://127.0.0.1:${address.port}${ticket.websocketPath}`
+      `ws://127.0.0.1:${address.port}${connection.websocketPath}`
     );
     sendHello(second, 'reconnect-second');
     await closeWebSocket(second);
@@ -173,6 +186,17 @@ test('password rooms require the password and owners can remove it', async () =>
     const room = await issueRoom(baseUrl, 'owl-secret');
     assert.equal(room.hasPassword, true);
     assert.equal(typeof room.ownerToken, 'string');
+    assert.equal(typeof room.connectionTicket, 'string');
+    assert.match(room.websocketPath, /\?ticket=/);
+    const wsBaseUrl = `ws://127.0.0.1:${address.port}`;
+    assert.equal(
+      await rejectedWebSocketStatus(`${wsBaseUrl}/v1/rooms/${room.roomId}`),
+      401
+    );
+    assert.equal(
+      await rejectedWebSocketStatus(`${wsBaseUrl}/v1/rooms/${room.roomId}?ticket=invalid`),
+      401
+    );
 
     const wrongPassword = await fetch(
       `${baseUrl}/v1/rooms/${room.roomId}/connection-ticket`,
@@ -208,6 +232,9 @@ test('password rooms require the password and owners can remove it', async () =>
     assert.equal(removed.status, 200);
     assert.equal((await removed.json()).hasPassword, false);
 
+    const publicSocket = await openWebSocket(`${wsBaseUrl}/v1/rooms/${room.roomId}`);
+    await closeWebSocket(publicSocket);
+
     const passwordlessTicket = await fetch(
       `${baseUrl}/v1/rooms/${room.roomId}/connection-ticket`,
       {
@@ -217,12 +244,15 @@ test('password rooms require the password and owners can remove it', async () =>
       }
     );
     assert.equal(passwordlessTicket.status, 200);
+    const publicConnection = await passwordlessTicket.json();
+    assert.equal(publicConnection.connectionTicket, undefined);
+    assert.equal(publicConnection.websocketPath, `/v1/rooms/${room.roomId}`);
   } finally {
     await roomServer.close();
   }
 });
 
-test('ephemeral room server rejects an invalid room token', async () => {
+test('ephemeral room server rejects an unknown room even when a token is present', async () => {
   const roomServer = createEphemeralRoomServer({
     host: '127.0.0.1',
     port: 0,

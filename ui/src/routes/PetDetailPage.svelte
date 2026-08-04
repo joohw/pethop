@@ -4,6 +4,7 @@
   import TrashIcon from 'phosphor-svelte/lib/TrashIcon';
   import { onMount } from 'svelte';
   import PetPreview from '../components/PetPreview.svelte';
+  import { showToast } from '../lib/toast';
   import type { PetEntry } from '../types';
 
   const animationCopy: Record<string, { title: string; description: string }> = {
@@ -26,7 +27,6 @@
   let pet = $state<PetEntry | null>(null);
   let loading = $state(true);
   let pending = $state(false);
-  let error = $state('');
 
   async function loadPet() {
     loading = true;
@@ -46,11 +46,10 @@
   async function activate() {
     if (!pet) return;
     pending = true;
-    error = '';
     const result = await window.pethopAdmin.activatePet(pet.kind, pet.id);
     pending = false;
     if (!result.ok) {
-      error = result.error || '无法启用宠物';
+      showToast(result.error || '无法启用宠物', 'error');
       return;
     }
     pet = result.pets?.find((entry) => entry.key === petKey) || pet;
@@ -63,7 +62,7 @@
     const result = await window.pethopAdmin.removePet(pet.id);
     pending = false;
     if (!result.ok) {
-      error = result.error || '无法删除宠物';
+      showToast(result.error || '无法删除宠物', 'error');
       return;
     }
     window.location.hash = '/pets';
@@ -140,5 +139,3 @@
 {:else}
   <div class="empty-state large">找不到这个宠物，它可能已被删除。</div>
 {/if}
-
-{#if error}<p class="toast error">{error}</p>{/if}

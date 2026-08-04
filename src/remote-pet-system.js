@@ -23,7 +23,6 @@
       basePoseForState,
       targetForRemote,
       applyAsset,
-      showHint,
       getActiveScene,
       isSameSceneSession,
       isNetworkSyncedScene,
@@ -38,7 +37,6 @@
       this.basePoseForState = basePoseForState;
       this.targetForRemote = targetForRemote;
       this.applyAsset = applyAsset;
-      this.showHint = showHint;
       this.getActiveScene = getActiveScene;
       this.isSameSceneSession = isSameSceneSession;
       this.isNetworkSyncedScene = isNetworkSyncedScene;
@@ -78,7 +76,8 @@
           expectedAssetHash !== existing.pendingAssetHash &&
           !snapshot.asset) {
         existing.pendingAssetHash = expectedAssetHash;
-        this.showHint(`${existing.displayName || '远程宠物'} 正在切换宠物…`);
+        existing.statusLabel = '正在切换宠物…';
+        existing.statusExpiresAt = null;
       }
       if (existing) this.applyAsset(existing, snapshot.asset);
       if (existing && !options.force && Number(snapshot.seq) <= previousSequence) {
@@ -101,6 +100,8 @@
         collider: { ...this.defaultCollider },
         assetHash: null,
         pendingAssetHash: null,
+        statusLabel: null,
+        statusExpiresAt: null,
         space: snapshot.space,
         targetDisplayId: snapshot.targetDisplayId,
         hit: 0,

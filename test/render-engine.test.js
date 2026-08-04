@@ -144,7 +144,6 @@ test('remote presentation switches the same cached pose from desktop to scene sp
       vy: 0
     }),
     applyAsset: () => false,
-    showHint: () => {},
     getActiveScene: () => active,
     isSameSceneSession: sameSession,
     isNetworkSyncedScene: (sceneId) => sceneId === 'runner',
@@ -184,6 +183,80 @@ test('remote presentation switches the same cached pose from desktop to scene sp
   system.update(1 / 13);
   assert.equal(system.pets.get('pet-b').x, 90);
   assert.equal(system.pets.get('pet-b').y, 60);
+
+  system.pets.get('pet-b').assetHash = 'old-asset';
+  assert.equal(system.receive({
+    petId: 'pet-b',
+    ownerId: 'user-b',
+    seq: 3,
+    state: 'idle',
+    direction: 1,
+    assetHash: 'new-asset',
+    space: { u: 0.2, v: 0.3 }
+  }), true);
+  assert.equal(system.pets.get('pet-b').statusLabel, '正在切换宠物…');
+  assert.equal(system.pets.get('pet-b').statusExpiresAt, null);
+});
+
+test('remote pet switch status is drawn above the player and stacks with playing status', () => {
+  const labels = [];
+  const badgeYs = [];
+  const noop = () => {};
+  const context = {
+    save: noop,
+    restore: noop,
+    translate: noop,
+    rotate: noop,
+    scale: noop,
+    beginPath: noop,
+    roundRect: (_x, y) => badgeYs.push(y + 11),
+    fill: noop,
+    fillText: (label) => labels.push(label),
+    measureText: () => ({ width: 80 }),
+    drawImage: noop
+  };
+  const renderer = new PetCanvasRenderer({
+    context,
+    petSize: 88,
+    states: {
+      WALK_LEFT: 'walk-left',
+      WALK_RIGHT: 'walk-right',
+      PUNCHED_LEFT: 'punched-left',
+      PUNCHED_RIGHT: 'punched-right',
+      HEART: 'heart',
+      PLAYING: 'playing'
+    },
+    stateLabels: { playing: '游玩中' },
+    airborneStates: new Set(),
+    frameFromAnimation: () => ({ width: 88, height: 88 }),
+    basePoseForState: () => 'idle',
+    getActiveScene: () => ({ gameId: 'default', sessionId: 'desktop-default' }),
+    isSameSceneSession: () => false,
+    sceneLabelForId: () => '跳跃模式'
+  });
+  const now = performance.now();
+
+  renderer.drawRemotePets(new Map([['pet-b', {
+    displayName: 'Beta',
+    x: 100,
+    y: 120,
+    state: 'playing',
+    sceneId: 'runner',
+    direction: 1,
+    hit: 0,
+    opacity: 1,
+    publicRotation: null,
+    basePose: 'idle',
+    presentationMode: 'desktop',
+    animations: new Map(),
+    animationElapsedOffset: 0,
+    animationStartedAt: now,
+    statusLabel: '正在切换宠物…',
+    statusExpiresAt: null
+  }]]), now);
+
+  assert.deepEqual(labels, ['Beta', '正在切换宠物…', '正在玩：跳跃模式']);
+  assert.equal(badgeYs[1] - badgeYs[2], 26);
 });
 
 test('remote scene pets use the active scene render dimensions', () => {
