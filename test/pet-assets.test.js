@@ -2,19 +2,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { discoverBuiltInPets } = require('../src/built-in-pets');
 
-const assetRoot = path.join(__dirname, '..', 'assets', 'pets', 'default');
+const builtInPetsRoot = path.join(__dirname, '..', 'assets', 'pets');
+const builtInPets = discoverBuiltInPets(builtInPetsRoot);
+const assetRoot = path.join(builtInPetsRoot, 'default');
 const manifestPath = path.join(assetRoot, 'default.pet.json');
 const exampleManifestPath = path.join(__dirname, '..', 'examples', 'orange-owl.pet.json');
-const auroraRoot = path.join(__dirname, '..', 'assets', 'pets', 'aurora-owl');
-const auroraManifestPath = path.join(auroraRoot, 'aurora-owl.pet.json');
-const fireworkRabbitRoot = path.join(__dirname, '..', 'assets', 'pets', 'firework-rabbit');
-const fireworkRabbitManifestPath = path.join(fireworkRabbitRoot, 'firework-rabbit.pet.json');
-const newBuiltInPets = [
-  { id: 'cloud-sheep', name: '绵绵' },
-  { id: 'mecha-shiba', name: '扳手' },
-  { id: 'delivery-penguin', name: '闪送' }
-];
 
 function readWebpSize(filePath) {
   const webp = fs.readFileSync(filePath);
@@ -90,45 +84,14 @@ test('default pet is a pethop v3 animated atlas', () => {
   );
 });
 
-test('Capybara is a complete selectable pethop v3 pet', () => {
-  const manifest = JSON.parse(fs.readFileSync(auroraManifestPath, 'utf8'));
-  assert.equal(manifest.formatVersion, 3);
-  assert.equal(manifest.id, 'aurora-owl');
-  assert.equal(manifest.name, '卡皮巴拉');
-  assert.deepEqual(
-    Object.keys(manifest.animations),
-    ['idle', 'move-right', 'move-left', 'move-up', 'move-down', 'hit', 'dizzy', 'sleep', 'interact']
-  );
-  assert.deepEqual(
-    readWebpSize(path.join(auroraRoot, manifest.sprite.image)),
-    { width: 1536, height: 1872 }
-  );
-  assert.ok(fs.statSync(path.join(auroraRoot, manifest.sprite.image)).size <= 2 * 1024 * 1024);
+test('built-in pet discovery keeps the default pet first', () => {
+  assert.equal(builtInPets[0].id, 'orange-owl');
 });
 
-test('Firework Rabbit is a complete selectable pethop v3 pet', () => {
-  const manifest = JSON.parse(fs.readFileSync(fireworkRabbitManifestPath, 'utf8'));
-  assert.equal(manifest.formatVersion, 3);
-  assert.equal(manifest.id, 'firework-rabbit');
-  assert.equal(manifest.name, '烟花兔');
-  assert.deepEqual(
-    Object.keys(manifest.animations),
-    ['idle', 'move-right', 'move-left', 'move-up', 'move-down', 'hit', 'dizzy', 'sleep', 'interact']
-  );
-  assert.deepEqual(
-    readWebpSize(path.join(fireworkRabbitRoot, manifest.sprite.image)),
-    { width: 1536, height: 1872 }
-  );
-  assert.ok(
-    fs.statSync(path.join(fireworkRabbitRoot, manifest.sprite.image)).size <= 2 * 1024 * 1024
-  );
-});
-
-for (const pet of newBuiltInPets) {
+for (const pet of builtInPets.filter((entry) => entry.id !== 'orange-owl')) {
   test(`${pet.name} is a complete selectable pethop v3 pet`, () => {
-    const petRoot = path.join(__dirname, '..', 'assets', 'pets', pet.id);
-    const petManifestPath = path.join(petRoot, `${pet.id}.pet.json`);
-    const manifest = JSON.parse(fs.readFileSync(petManifestPath, 'utf8'));
+    const petRoot = path.dirname(pet.manifestPath);
+    const manifest = JSON.parse(fs.readFileSync(pet.manifestPath, 'utf8'));
     assert.equal(manifest.formatVersion, 3);
     assert.equal(manifest.id, pet.id);
     assert.equal(manifest.name, pet.name);

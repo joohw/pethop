@@ -11,7 +11,7 @@ export interface NetworkPeer {
 }
 
 export interface NetworkStatus {
-  enabled: boolean;
+  lanDiscoveryEnabled: boolean;
   identity: {
     userId: string;
     petId: string;
@@ -35,8 +35,35 @@ export interface NetworkStatus {
     error: string | null;
     peerUserId: string | null;
     manual: boolean;
+    networkMode: 'lan' | 'petnet';
   }>;
   remotePetCount: number;
+}
+
+export interface PetnetRoomConnection {
+  serverUrl: string;
+  roomServerUrl: string;
+  roomId: string;
+  ownerToken?: string;
+  hasPassword: boolean;
+  websocketUrl: string;
+}
+
+export interface PetnetSettings {
+  serverUrl: string;
+}
+
+export interface PetnetRoomRequest {
+  password?: string;
+}
+
+export interface PetnetJoinRequest extends PetnetRoomRequest {
+  roomId: string;
+}
+
+export interface PetnetRemovePasswordRequest {
+  roomId: string;
+  ownerToken: string;
 }
 
 export interface DesktopUpdateStatus {

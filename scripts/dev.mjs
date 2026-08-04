@@ -8,8 +8,16 @@ const require = createRequire(import.meta.url);
 const cwd = fileURLToPath(new URL('..', import.meta.url));
 const port = 31874;
 const uiUrl = `http://127.0.0.1:${port}`;
+const controlPort = 17000;
+const roomPort = 17001;
+const controlUrl = `http://127.0.0.1:${controlPort}`;
+const roomUrl = `http://127.0.0.1:${roomPort}`;
 const viteCli = path.join(cwd, 'node_modules', 'vite', 'bin', 'vite.js');
+const controlServerEntry = path.join(cwd, 'server', 'main-server', 'main.js');
+const roomServerEntry = path.join(cwd, 'server', 'room-server', 'main.js');
 let vite;
+let controlServer;
+let roomServer;
 let electron;
 let electronRestartTimer;
 let restartingElectron = false;
@@ -38,6 +46,8 @@ function shutdown(code = 0) {
   clearTimeout(electronRestartTimer);
   for (const watcher of sourceWatchers) watcher.close();
   stopChild(electron);
+  stopChild(controlServer);
+  stopChild(roomServer);
   stopChild(vite);
   setTimeout(() => process.exit(code), 250);
 }
@@ -117,18 +127,18 @@ function watchElectronSources() {
   }
 }
 
-async function waitForUi(timeoutMs = 60000) {
+async function waitForUrl(url, timeoutMs = 60000) {
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
     try {
-      const response = await fetch(uiUrl);
+      const response = await fetch(url);
       if (response.ok) return;
     } catch {
       // Vite is still starting.
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  throw new Error(`Timed out waiting for ${uiUrl}`);
+  throw new Error(`Timed out waiting for ${url}`);
 }
 
 process.on('SIGINT', () => shutdown(0));
@@ -149,7 +159,38 @@ try {
   vite.on('exit', (code) => {
     if (!shuttingDown) shutdown(code || 1);
   });
-  await waitForUi();
+  roomServer = spawn(process.execPath, [roomServerEntry], {
+    cwd,
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      PETHOP_ROOM_SERVER_HOST: '127.0.0.1',
+      PETHOP_ROOM_SERVER_PORT: String(roomPort)
+    }
+  });
+  roomServer.on('exit', (code) => {
+    if (!shuttingDown) shutdown(code || 1);
+  });
+  controlServer = spawn(process.execPath, [controlServerEntry], {
+    cwd,
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      PETHOP_SERVER_HOST: '127.0.0.1',
+      PETHOP_SERVER_PORT: String(controlPort),
+      PETHOP_ROOM_SERVER_URLS: roomUrl
+    }
+  });
+  controlServer.on('exit', (code) => {
+    if (!shuttingDown) shutdown(code || 1);
+  });
+  await Promise.all([
+    waitForUrl(uiUrl),
+    waitForUrl(`${controlUrl}/healthz`),
+    waitForUrl(`${roomUrl}/healthz`)
+  ]);
+  console.log(`[dev] Petnet control server ready at ${controlUrl}`);
+  console.log(`[dev] Petnet room server ready at ${roomUrl}`);
   watchElectronSources();
   launchElectron();
 } catch (error) {

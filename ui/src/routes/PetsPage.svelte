@@ -59,7 +59,7 @@
       return;
     }
     if (result.pets) pets = result.pets;
-    message = result.pet ? `已导入“${result.pet.name}”` : '宠物包已导入';
+    message = '导入成功';
   }
 
   async function activate(pet: PetEntry) {

@@ -1,6 +1,6 @@
 {
   "name": "pethop",
-  "version": "2.0.61",
+  "version": "2.0.86",
   "description": "pethop, a cross-platform animated desktop pet for Windows and macOS.",
   "main": "src/main.js",
   "author": "Codex",
@@ -11,10 +11,12 @@
     "dev:ui": "vite --config ui/vite.config.mjs",
     "build:ui": "vite build --config ui/vite.config.mjs",
     "check:ui": "svelte-check --tsconfig ./ui/tsconfig.json",
-    "check": "node --check src/main.js && node --check src/pet-package-archive.js && node --check src/pet-library.js && node --check src/desktop-update.js && node --check src/preload.js && node --check src/management-preload.js && node --check src/renderer.js && node --check src/game-catalog.js && node --check src/pet-animation.js && node --check src/pet-canvas-renderer.js && node --check src/render-engine.js && node --check src/remote-pet-system.js && node --check src/screen-space.js && node --check src/game-runtime.js && node --check src/default-scene.js && node --check src/runner-game.js && node --check src/ski-adventure-game.js && node --check src/server-scene-coordinator.js && node --check src/network-manager.js && node --check scripts/mock-client.js && node --check scripts/dev.mjs && npm run check:ui",
+    "check": "node --check src/main.js && node --check src/built-in-pets.js && node --check src/pet-package-archive.js && node --check src/pet-library.js && node --check src/desktop-update.js && node --check src/preload.js && node --check src/management-preload.js && node --check src/renderer.js && node --check src/game-catalog.js && node --check src/pet-animation.js && node --check src/pet-canvas-renderer.js && node --check src/render-engine.js && node --check src/remote-pet-system.js && node --check src/screen-space.js && node --check src/game-runtime.js && node --check src/default-scene.js && node --check src/runner-game.js && node --check src/ski-adventure-game.js && node --check src/server-scene-coordinator.js && node --check src/network-manager.js && node --check src/petnet-client.js && node --check server/main-server/control-server.js && node --check server/main-server/main.js && node --check server/room-server/room-server.js && node --check server/room-server/main.js && node --check scripts/mock-client.js && node --check scripts/dev.mjs && npm run check:ui",
     "test": "node --test test/*.test.js",
     "mock-client": "node scripts/mock-client.js",
     "test:network": "node scripts/network-smoke.js",
+    "server": "node server/main-server/main.js",
+    "room-server": "node server/room-server/main.js",
     "dist": "npm run dist:win",
     "dist:win": "npm run build:ui && electron-builder --win nsis --x64 --publish never",
     "dist:mac": "npm run build:ui && electron-builder --mac dmg zip --universal --publish never"
@@ -73,6 +75,7 @@
   },
   "dependencies": {
     "adm-zip": "0.6.0",
+    "bits-ui": "^2.18.1",
     "ws": "^8.21.1"
   },
   "overrides": {

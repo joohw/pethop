@@ -1,6 +1,7 @@
 <script lang="ts">
   import DownloadSimpleIcon from 'phosphor-svelte/lib/DownloadSimpleIcon';
   import GearSixIcon from 'phosphor-svelte/lib/GearSixIcon';
+  import GlobeHemisphereEastIcon from 'phosphor-svelte/lib/GlobeHemisphereEastIcon';
   import PackageIcon from 'phosphor-svelte/lib/PackageIcon';
   import PawPrintIcon from 'phosphor-svelte/lib/PawPrintIcon';
   import UserCircleIcon from 'phosphor-svelte/lib/UserCircleIcon';
@@ -57,15 +58,17 @@
   }
 
   const pageTitle = $derived(
-    route.name === 'network'
+    route.name === 'petnet'
       ? '宠联网'
-      : route.name === 'pet'
-        ? '宠物属性'
-        : route.name === 'pets'
-        ? '宠物包'
-        : route.name === 'pet-detail'
-          ? '宠物详情'
-          : '设置'
+      : route.name === 'lan'
+        ? '局域网连接'
+        : route.name === 'pet'
+          ? '宠物属性'
+          : route.name === 'pets'
+            ? '宠物包'
+            : route.name === 'pet-detail'
+              ? '宠物详情'
+              : '设置'
   );
 </script>
 
@@ -83,14 +86,23 @@
     </div>
 
     <nav aria-label="管理页面">
-      <a href="#/network" class:active={route.name === 'network'}>
+      <a href="#/petnet" class:active={route.name === 'petnet'}>
         <span class="nav-icon" aria-hidden="true">
-          <WifiHighIcon
+          <GlobeHemisphereEastIcon
             size={19}
-            weight={route.name === 'network' ? 'fill' : 'duotone'}
+            weight={route.name === 'petnet' ? 'fill' : 'duotone'}
           />
         </span>
         宠联网
+      </a>
+      <a href="#/lan" class:active={route.name === 'lan'}>
+        <span class="nav-icon" aria-hidden="true">
+          <WifiHighIcon
+            size={19}
+            weight={route.name === 'lan' ? 'fill' : 'duotone'}
+          />
+        </span>
+        局域网连接
       </a>
       <a href="#/pet" class:active={route.name === 'pet'}>
         <span class="nav-icon" aria-hidden="true">
@@ -172,8 +184,10 @@
     </header>
 
     <div class="page-body">
-      {#if route.name === 'network'}
-        <NetworkPage />
+      {#if route.name === 'petnet'}
+        <NetworkPage mode="petnet" />
+      {:else if route.name === 'lan'}
+        <NetworkPage mode="lan" />
       {:else if route.name === 'pet'}
         <PetProfilePage />
       {:else if route.name === 'pets'}

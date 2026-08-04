@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const {
   PetNetworkManager,
   PetRelayServer,
@@ -476,8 +477,74 @@ test('connecting to a remote server address replaces the previous remote server'
   assert.equal(network.outbound.has(previousUrl), false);
   assert.deepEqual(connections, [{
     url: nextUrl,
-    metadata: { gameServer: true, manual: true }
+    metadata: { gameServer: true, manual: true, networkMode: 'lan' }
   }]);
+});
+
+test('petnet connections are marked separately from LAN servers', () => {
+  const network = manager('device-a');
+  const connections = [];
+  network.connect = (url, metadata) => {
+    connections.push({ url, metadata });
+    return url;
+  };
+
+  const url = 'wss://rooms.example.com/v1/rooms/room_example?ticket=test';
+  assert.equal(network.connectPetnetServer(url), url);
+  assert.deepEqual(connections, [{
+    url,
+    metadata: { gameServer: true, manual: true, networkMode: 'petnet' }
+  }]);
+});
+
+test('disconnecting petnet closes only the active petnet connection', () => {
+  const network = manager('device-a');
+  const petnetUrl = 'wss://rooms.example.com/v1/rooms/room_example?ticket=test';
+  const lanUrl = 'ws://192.168.1.20:17654';
+  const closed = [];
+  network.gameServerUrl = petnetUrl;
+  network.outbound.set(petnetUrl, {
+    readyState: 1,
+    meta: { networkMode: 'petnet' },
+    close: (code, reason) => closed.push({ url: petnetUrl, code, reason })
+  });
+  network.outbound.set(lanUrl, {
+    readyState: 1,
+    meta: { networkMode: 'lan' },
+    close: () => assert.fail('LAN connection must remain open')
+  });
+
+  assert.equal(network.disconnectPetnetServer(), true);
+  assert.equal(network.gameServerUrl, null);
+  assert.deepEqual(closed, [{ url: petnetUrl, code: 1000, reason: 'user-disconnect' }]);
+});
+
+test('waiting for a petnet connection resolves only after the socket opens', async () => {
+  const network = manager('device-a');
+  const url = 'wss://rooms.example.com/v1/rooms/room_example?ticket=test';
+  const socket = new EventEmitter();
+  socket.readyState = 0;
+  network.outbound.set(url, socket);
+
+  const opened = network.waitForOutboundOpen(url, 100);
+  socket.readyState = 1;
+  socket.emit('open');
+
+  assert.equal(await opened, url);
+});
+
+test('waiting for a petnet connection reports and terminates a timeout', async () => {
+  const network = manager('device-a');
+  const url = 'wss://rooms.example.com/v1/rooms/room_timeout?ticket=test';
+  const socket = new EventEmitter();
+  socket.readyState = 0;
+  let terminated = false;
+  socket.terminate = () => { terminated = true; };
+  network.outbound.set(url, socket);
+
+  await assert.rejects(network.waitForOutboundOpen(url, 5), /连接服务器超时/);
+  assert.equal(terminated, true);
+  assert.equal(socket.lastError, '连接服务器超时');
 });
 
 test('stopping automatic networking closes services and removes remote pets', async () => {
@@ -512,6 +579,27 @@ test('stopping automatic networking closes services and removes remote pets', as
   assert.equal(network.remoteRoutes.size, 0);
   assert.equal(network.localRelayUrl, null);
   assert.equal(network.gameServerUrl, null);
+});
+
+test('stopping LAN discovery keeps relay and existing connections available', async () => {
+  const network = manager('device-a');
+  const remoteUrl = 'ws://192.168.1.27:17654';
+  const relayMarker = { running: true };
+  const outboundSocket = { readyState: 1, meta: { networkMode: 'lan' } };
+  network.discoveryPort = 17655;
+  network.discoveredPeers.set('device-z', { userId: 'device-z' });
+  network.relayServer.server = relayMarker;
+  network.relayServer.port = NETWORK_PORT;
+  network.serverPort = NETWORK_PORT;
+  network.outbound.set(remoteUrl, outboundSocket);
+
+  await network.stopDiscovery({ clearPeers: true });
+
+  assert.equal(network.discoveryPort, null);
+  assert.equal(network.discoveredPeers.size, 0);
+  assert.equal(network.relayServer.server, relayMarker);
+  assert.equal(network.serverPort, NETWORK_PORT);
+  assert.equal(network.outbound.get(remoteUrl), outboundSocket);
 });
 
 test('automatic networking rolls back a partial start failure', async () => {

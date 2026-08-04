@@ -1,12 +1,13 @@
 export type Route =
-  | { name: 'network'; path: '/network' }
+  | { name: 'petnet'; path: '/petnet' }
+  | { name: 'lan'; path: '/lan' }
   | { name: 'pet'; path: '/pet' }
   | { name: 'pets'; path: '/pets' }
   | { name: 'pet-detail'; path: string; key: string }
   | { name: 'settings'; path: '/settings' };
 
 export function parseRoute(hash = window.location.hash): Route {
-  const raw = hash.replace(/^#/, '') || '/network';
+  const raw = hash.replace(/^#/, '') || '/petnet';
   const path = raw.startsWith('/') ? raw : `/${raw}`;
   const petMatch = path.match(/^\/pets\/(.+)$/);
   if (petMatch) {
@@ -18,8 +19,12 @@ export function parseRoute(hash = window.location.hash): Route {
   }
   if (path === '/pets') return { name: 'pets', path: '/pets' };
   if (path === '/pet') return { name: 'pet', path: '/pet' };
+  if (path === '/lan') return { name: 'lan', path: '/lan' };
+  if (path === '/petnet' || path === '/network') {
+    return { name: 'petnet', path: '/petnet' };
+  }
   if (path === '/settings') return { name: 'settings', path: '/settings' };
-  return { name: 'network', path: '/network' };
+  return { name: 'petnet', path: '/petnet' };
 }
 
 export function navigate(path: string): void {

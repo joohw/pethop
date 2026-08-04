@@ -14,6 +14,13 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { alignDesktopBoundsToViewport } = require('./screen-space');
 const { PetNetworkManager } = require('./network-manager');
+const {
+  createPetnetRoom,
+  joinPetnetRoom,
+  loginPetnet,
+  normalizePetnetServerUrl,
+  removePetnetRoomPassword
+} = require('./petnet-client');
 const { checkDesktopUpdate, downloadAndLaunchDesktopUpdate } = require('./desktop-update');
 const { gameLabel, isNetworkGame } = require('./game-catalog');
 const {
@@ -26,83 +33,18 @@ const {
   registerInstalledPet,
   removeInstalledPet
 } = require('./pet-library');
+const { discoverBuiltInPets } = require('./built-in-pets');
 
 const isWindows = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
-const BUILT_IN_PETS = Object.freeze([
+const DEFAULT_BUILT_IN_PET_ID = 'orange-owl';
+const BUILT_IN_PETS = discoverBuiltInPets(
+  path.join(__dirname, '..', 'assets', 'pets'),
   {
-    id: 'orange-owl',
-    name: '橘团',
-    manifestPath: path.join(
-      __dirname,
-      '..',
-      'assets',
-      'pets',
-      'default',
-      'default.pet.json'
-    )
-  },
-  {
-    id: 'aurora-owl',
-    name: '卡皮巴拉',
-    manifestPath: path.join(
-      __dirname,
-      '..',
-      'assets',
-      'pets',
-      'aurora-owl',
-      'aurora-owl.pet.json'
-    )
-  },
-  {
-    id: 'firework-rabbit',
-    name: '烟花兔',
-    manifestPath: path.join(
-      __dirname,
-      '..',
-      'assets',
-      'pets',
-      'firework-rabbit',
-      'firework-rabbit.pet.json'
-    )
-  },
-  {
-    id: 'cloud-sheep',
-    name: '绵绵',
-    manifestPath: path.join(
-      __dirname,
-      '..',
-      'assets',
-      'pets',
-      'cloud-sheep',
-      'cloud-sheep.pet.json'
-    )
-  },
-  {
-    id: 'mecha-shiba',
-    name: '扳手',
-    manifestPath: path.join(
-      __dirname,
-      '..',
-      'assets',
-      'pets',
-      'mecha-shiba',
-      'mecha-shiba.pet.json'
-    )
-  },
-  {
-    id: 'delivery-penguin',
-    name: '闪送',
-    manifestPath: path.join(
-      __dirname,
-      '..',
-      'assets',
-      'pets',
-      'delivery-penguin',
-      'delivery-penguin.pet.json'
-    )
+    defaultPetId: DEFAULT_BUILT_IN_PET_ID,
+    onWarning: (message) => console.error(`BUILT_IN_PET_SKIPPED ${message}`)
   }
-]);
+);
 
 // Transparent, click-through canvases can disappear on some Windows GPU/driver
 // combinations. Software compositing is a little less efficient but is much
@@ -116,10 +58,11 @@ let overlay;
 let tray;
 let managementWindow;
 let networkManager;
-let networkEnabled = true;
-let networkToggleOperation = Promise.resolve();
+let lanDiscoveryEnabled = true;
+let petnetControlServerUrl = 'http://127.0.0.1:17000';
+let lanDiscoveryToggleOperation = Promise.resolve();
 let petProfile;
-let petProfileSelection = { kind: 'built-in', id: 'orange-owl' };
+let petProfileSelection = { kind: 'built-in', id: DEFAULT_BUILT_IN_PET_ID };
 let selectedDisplayId = null;
 const remoteDisplayAssignments = new Map();
 let isQuitting = false;
@@ -196,7 +139,7 @@ function saveDisplayPreference() {
 }
 
 function networkStatus(status = networkManager?.status()) {
-  return status ? { ...status, enabled: networkEnabled } : null;
+  return status ? { ...status, lanDiscoveryEnabled } : null;
 }
 
 function desktopUpdateStatus() {
@@ -261,21 +204,33 @@ function networkSettingsPath() {
   return path.join(app.getPath('userData'), 'network-settings.json');
 }
 
-function loadNetworkEnabled() {
+function loadLanDiscoveryEnabled() {
   try {
     const saved = JSON.parse(fs.readFileSync(networkSettingsPath(), 'utf8'));
+    if (typeof saved.lanDiscoveryEnabled === 'boolean') {
+      return saved.lanDiscoveryEnabled;
+    }
     return saved.enabled !== false;
   } catch {
     return true;
   }
 }
 
-function saveNetworkEnabled() {
+function loadPetnetControlServerUrl() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(networkSettingsPath(), 'utf8'));
+    return normalizePetnetServerUrl(saved.petnetControlServerUrl);
+  } catch {
+    return 'http://127.0.0.1:17000';
+  }
+}
+
+function saveNetworkSettings() {
   const settingsPath = networkSettingsPath();
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
   fs.writeFileSync(
     settingsPath,
-    JSON.stringify({ enabled: networkEnabled }, null, 2),
+    JSON.stringify({ lanDiscoveryEnabled, petnetControlServerUrl }, null, 2),
     'utf8'
   );
 }
@@ -314,7 +269,7 @@ function imageAsset(filePath) {
 }
 
 function defaultPetProfile() {
-  return builtInPetProfile('orange-owl');
+  return builtInPetProfile(DEFAULT_BUILT_IN_PET_ID);
 }
 
 function builtInPetProfile(id) {
@@ -546,7 +501,7 @@ function loadPetProfile() {
   } catch (error) {
     if (error.code !== 'ENOENT') console.error(`PET_PROFILE_FALLBACK ${error.message}`);
   }
-  petProfileSelection = { kind: 'built-in', id: 'orange-owl' };
+  petProfileSelection = { kind: 'built-in', id: DEFAULT_BUILT_IN_PET_ID };
   return defaultPetProfile();
 }
 
@@ -657,15 +612,14 @@ async function importPetProfile() {
   });
   if (result.canceled || !result.filePaths[0]) return;
   try {
-    const imported = importPetProfileFromPath(result.filePaths[0]);
+    importPetProfileFromPath(result.filePaths[0]);
     refreshTrayMenu();
     sendPetLibraryChanged();
     await dialog.showMessageBox({
       type: 'info',
-      title: '宠物包已导入',
-      message: `已导入“${imported.profile.name}”`,
-      detail: '当前宠物保持不变。可从“切换宠物”菜单启用它。',
-      buttons: ['知道了']
+      title: '导入成功',
+      message: '导入成功',
+      buttons: ['确定']
     });
   } catch (error) {
     dialog.showErrorBox('无法导入宠物', error.message);
@@ -779,14 +733,16 @@ function createNetworkManager() {
 
 function managementRoute(value) {
   const route = String(value || '').trim();
-  if (route === '/pet' ||
+  if (route === '/petnet' ||
+      route === '/lan' ||
+      route === '/pet' ||
       route === '/pets' ||
       route.startsWith('/pets/') ||
       route === '/settings') return route;
-  return '/network';
+  return '/petnet';
 }
 
-function showManagementWindow(route = '/network', { focusDisplayName = false } = {}) {
+function showManagementWindow(route = '/petnet', { focusDisplayName = false } = {}) {
   const targetRoute = managementRoute(route);
   const navigation = { route: targetRoute, focusDisplayName };
   if (managementWindow && !managementWindow.isDestroyed()) {
@@ -972,17 +928,42 @@ function createOverlay() {
             throw new Error('Slingshot is not separated from the game submenu');
           }
           state.slingshotMenuPlacementPassed = true;
+          const settingsItem = petContextMenuItems()
+            .find((item) => item.label === '设置');
+          if (!settingsItem || typeof settingsItem.click !== 'function') {
+            throw new Error('Pet context menu is missing the settings action');
+          }
+          const contextHidePetItem = petContextMenuItems()
+            .find((item) => item.label === '隐藏桌宠');
+          if (!contextHidePetItem || typeof contextHidePetItem.click !== 'function') {
+            throw new Error('Pet context menu is missing the hide action');
+          }
+          const trayItems = trayMenuItems();
+          const traySettingsItem = trayItems.find((item) => item.label === '设置');
+          if (!traySettingsItem || typeof traySettingsItem.click !== 'function' ||
+              trayItems.some((item) => [
+                '导入宠物包…',
+                '宠物属性…',
+                '宠物包管理…',
+                '修改显示名称…'
+              ].includes(item.label))) {
+            throw new Error('Tray management actions were not simplified to settings');
+          }
+          state.petSettingsMenuPassed = true;
+          state.trayMenuSimplifiedPassed = true;
           const petBeforeImport = petProfile.id;
-          const importedAurora = importPetProfileFromPath(
-            BUILT_IN_PETS.find((pet) => pet.id === 'aurora-owl').manifestPath
-          );
-          if (petProfile.id !== petBeforeImport || importedAurora.profile.id !== 'aurora-owl') {
+          const importFixture = BUILT_IN_PETS
+            .find((pet) => pet.id !== DEFAULT_BUILT_IN_PET_ID) || BUILT_IN_PETS[0];
+          const importedFixture = importPetProfileFromPath(importFixture.manifestPath);
+          if (petProfile.id !== petBeforeImport ||
+              importedFixture.profile.id !== importFixture.id) {
             throw new Error('Importing a pet unexpectedly changed the active pet');
           }
-          const installedAuroraItem = petSwitchMenuItems()
-            .find((item) => item.label === '已导入 · 卡皮巴拉');
-          if (!installedAuroraItem || installedAuroraItem.type !== 'radio' ||
-              typeof installedAuroraItem.click !== 'function') {
+          const installedFixtureLabel = `已导入 · ${importFixture.name}`;
+          const installedFixtureItem = petSwitchMenuItems()
+            .find((item) => item.label === installedFixtureLabel);
+          if (!installedFixtureItem || installedFixtureItem.type !== 'radio' ||
+              typeof installedFixtureItem.click !== 'function') {
             throw new Error('Imported pet is missing from the switch menu');
           }
           const petRadioGroup = petSwitchMenuItems();
@@ -992,56 +973,33 @@ function createOverlay() {
             .some((item) => item.type === 'separator')) {
             throw new Error('Tray pet radio group is split by a separator');
           }
-          installedAuroraItem.click();
-          const selectedInstalledAurora = petSwitchMenuItems()
-            .find((item) => item.label === '已导入 · 卡皮巴拉');
-          if (petProfile.id !== 'aurora-owl' ||
+          installedFixtureItem.click();
+          const selectedInstalledFixture = petSwitchMenuItems()
+            .find((item) => item.label === installedFixtureLabel);
+          if (petProfile.id !== importFixture.id ||
               petProfileSelection.kind !== 'installed' ||
-              !selectedInstalledAurora?.checked) {
+              !selectedInstalledFixture?.checked) {
             throw new Error('Tray pet switch did not activate the imported pet');
           }
-          const auroraItem = petSwitchMenuItems().find((item) => item.label === '卡皮巴拉');
-          if (!auroraItem || auroraItem.type !== 'radio' || typeof auroraItem.click !== 'function') {
-            throw new Error('Tray pet switch menu is missing Capybara');
-          }
-          auroraItem.click();
-          const selectedAurora = petSwitchMenuItems().find((item) => item.label === '卡皮巴拉');
-          if (petProfile.id !== 'aurora-owl' || !selectedAurora?.checked) {
-            throw new Error('Tray pet switch did not activate Capybara');
-          }
-          const fireworkRabbitItem = petSwitchMenuItems()
-            .find((item) => item.label === '烟花兔');
-          if (!fireworkRabbitItem || fireworkRabbitItem.type !== 'radio' ||
-              typeof fireworkRabbitItem.click !== 'function') {
-            throw new Error('Tray pet switch menu is missing Firework Rabbit');
-          }
-          fireworkRabbitItem.click();
-          const selectedFireworkRabbit = petSwitchMenuItems()
-            .find((item) => item.label === '烟花兔');
-          if (petProfile.id !== 'firework-rabbit' || !selectedFireworkRabbit?.checked) {
-            throw new Error('Tray pet switch did not activate Firework Rabbit');
-          }
-          for (const expectedPet of [
-            { id: 'cloud-sheep', name: '绵绵' },
-            { id: 'mecha-shiba', name: '扳手' },
-            { id: 'delivery-penguin', name: '闪送' }
-          ]) {
-            const item = petSwitchMenuItems()
-              .find((candidate) => candidate.label === expectedPet.name);
-            if (!item || item.type !== 'radio' || typeof item.click !== 'function') {
+          for (const [index, expectedPet] of BUILT_IN_PETS.entries()) {
+            const item = petSwitchMenuItems()[index];
+            if (!item || item.label !== expectedPet.name || item.type !== 'radio' ||
+                typeof item.click !== 'function') {
               throw new Error(`Tray pet switch menu is missing ${expectedPet.name}`);
             }
             item.click();
-            const selected = petSwitchMenuItems()
-              .find((candidate) => candidate.label === expectedPet.name);
-            if (petProfile.id !== expectedPet.id || !selected?.checked) {
+            const selected = petSwitchMenuItems()[index];
+            if (petProfile.id !== expectedPet.id ||
+                petProfileSelection.kind !== 'built-in' || !selected?.checked) {
               throw new Error(`Tray pet switch did not activate ${expectedPet.name}`);
             }
           }
-          const orangeItem = petSwitchMenuItems().find((item) => item.label === '橘团');
-          orangeItem?.click();
-          const selectedOrange = petSwitchMenuItems().find((item) => item.label === '橘团');
-          if (petProfile.id !== 'orange-owl' || !selectedOrange?.checked) {
+          const defaultPetIndex = BUILT_IN_PETS
+            .findIndex((pet) => pet.id === DEFAULT_BUILT_IN_PET_ID);
+          const defaultPetItem = petSwitchMenuItems()[defaultPetIndex];
+          defaultPetItem?.click();
+          const selectedDefaultPet = petSwitchMenuItems()[defaultPetIndex];
+          if (petProfile.id !== DEFAULT_BUILT_IN_PET_ID || !selectedDefaultPet?.checked) {
             throw new Error('Tray pet switch did not restore the default pet');
           }
           if (petSwitchMenuItems().some((item) => item.label === '导入宠物包…')) {
@@ -1094,28 +1052,60 @@ function createOverlay() {
             latestVersion: '9.9.9',
             currentVersion: app.getVersion()
           };
-          showManagementWindow('/network');
+          showManagementWindow('/petnet');
           if (managementWindow.webContents.isLoadingMainFrame()) {
             await new Promise((resolve) => {
               managementWindow.webContents.once('did-finish-load', resolve);
             });
           }
           const managementState = await managementWindow.webContents.executeJavaScript(`(async () => {
-            const networkReady =
-              window.location.hash === '#/network' &&
-              Boolean(document.querySelector('a[href="#/network"]')) &&
+            const headerHeight = () =>
+              document.querySelector('.page-header')?.getBoundingClientRect().height;
+            const headerHeights = [headerHeight()];
+            const petnetPageReady =
+              window.location.hash === '#/petnet' &&
+              Boolean(document.querySelector('a[href="#/petnet"]')) &&
+              Boolean(document.querySelector('a[href="#/lan"]')) &&
               Boolean(document.querySelector('a[href="#/pet"]')) &&
               Boolean(document.querySelector('a[href="#/pets"]')) &&
-              Boolean(document.querySelector('.page-header input[role="switch"]')) &&
-              document.body.innerText.includes('宠联网');
+              document.body.innerText.includes('宠联网') &&
+              !document.body.innerText.includes('宠联网主服务器');
+            document.querySelector('#create-room-trigger')?.click();
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            const createDialogReady =
+              Boolean(document.querySelector('[data-dialog-content]')) &&
+              document.body.innerText.includes('密码不会以明文写入服务端') &&
+              Boolean(document.querySelector('#create-room-password'));
+            document.querySelector('[data-dialog-close]')?.click();
+            document.querySelector('#join-room-trigger')?.click();
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            const joinDialogReady =
+              Boolean(document.querySelector('[data-dialog-content]')) &&
+              document.body.innerText.includes('如果房主设置了密码') &&
+              Boolean(document.querySelector('#join-room-id'));
+            document.querySelector('[data-dialog-close]')?.click();
+            const petnetReady = petnetPageReady && createDialogReady && joinDialogReady;
+            const petnetDirectReady = Boolean(
+              document.querySelector('input[aria-label="宠联网房间 WebSocket 地址"]')
+            );
+            window.location.hash = '/lan';
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            headerHeights.push(headerHeight());
+            const lanReady =
+              window.location.hash === '#/lan' &&
+              Boolean(document.querySelector('.lan-discovery-control input[role="switch"]')) &&
+              document.body.innerText.includes('局域网连接') &&
+              !document.querySelector('input[aria-label="局域网服务器地址"]');
             window.location.hash = '/pet';
             await new Promise((resolve) => setTimeout(resolve, 200));
+            headerHeights.push(headerHeight());
             const petProfileReady =
               window.location.hash === '#/pet' &&
               document.body.innerText.includes('显示名称') &&
               document.body.innerText.includes('成长与睡眠行为');
             window.location.hash = '/pets';
             await new Promise((resolve) => setTimeout(resolve, 300));
+            headerHeights.push(headerHeight());
             const petsReady =
               window.location.hash === '#/pets' &&
               document.querySelector('.page-header .button')?.textContent.includes('导入宠物包') &&
@@ -1123,6 +1113,7 @@ function createOverlay() {
               document.body.innerText.includes('橘团');
             window.location.hash = '/pets/built-in%3Aorange-owl';
             await new Promise((resolve) => setTimeout(resolve, 400));
+            headerHeights.push(headerHeight());
             const detailReady =
               window.location.hash === '#/pets/built-in%3Aorange-owl' &&
               document.body.innerText.includes('动作一览') &&
@@ -1130,16 +1121,28 @@ function createOverlay() {
               !document.body.innerText.includes('包信息') &&
               !document.body.innerText.includes('内容哈希') &&
               document.querySelectorAll('.animation-card').length === 9;
+            window.location.hash = '/settings';
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            headerHeights.push(headerHeight());
+            const settingsReady =
+              window.location.hash === '#/settings' &&
+              document.querySelector('.settings-server-form input')?.value ===
+                'http://127.0.0.1:17000';
             return {
-              networkReady,
+              networkReady: petnetReady && petnetDirectReady && lanReady,
               petProfileReady,
               petsReady,
               detailReady,
+              settingsReady,
+              headerHeightReady: headerHeights.every((height) => height === 96),
               updateReady:
                 document.querySelector('.sidebar-update')?.textContent.includes('更新 v9.9.9'),
               apiReady:
                 typeof window.pethopAdmin?.listPets === 'function' &&
-                typeof window.pethopAdmin?.setNetworkEnabled === 'function' &&
+                typeof window.pethopAdmin?.setLanDiscoveryEnabled === 'function' &&
+                typeof window.pethopAdmin?.disconnectPetnet === 'function' &&
+                typeof window.pethopAdmin?.getPetnetSettings === 'function' &&
+                typeof window.pethopAdmin?.setPetnetServerUrl === 'function' &&
                 typeof window.pethopAdmin?.getDesktopUpdateStatus === 'function' &&
                 typeof window.pethopAdmin?.installDesktopUpdate === 'function'
             };
@@ -1148,6 +1151,8 @@ function createOverlay() {
               !managementState.petProfileReady ||
               !managementState.petsReady ||
               !managementState.detailReady ||
+              !managementState.settingsReady ||
+              !managementState.headerHeightReady ||
               !managementState.updateReady ||
               !managementState.apiReady) {
             throw new Error(
@@ -1307,46 +1312,8 @@ function gameMenuItems() {
   ];
 }
 
-function refreshTrayMenu() {
-  if (!tray || tray.isDestroyed()) return;
-  const displays = screen.getAllDisplays();
-  const template = [
-    desktopPetVisibilityMenuItem(),
-    {
-      label: `切换宠物（当前：${petProfile?.name || '默认宠物'}）`,
-      submenu: petSwitchMenuItems()
-    },
-    petImportMenuItem(),
-    ...(displays.length > 1
-      ? [{ label: '切换显示器', submenu: displayMenuItems() }]
-      : []),
-    {
-      label: '小游戏',
-      submenu: gameMenuItems()
-    },
-    { label: '宠联网', click: () => showManagementWindow('/network') },
-    { label: '宠物属性…', click: () => showManagementWindow('/pet') },
-    { label: '宠物包管理…', click: () => showManagementWindow('/pets') },
-    {
-      label: '修改显示名称…',
-      click: () => showManagementWindow('/pet', { focusDisplayName: true })
-    },
-    { type: 'separator' },
-    ...(availableDesktopUpdate ? [desktopUpdateMenuItem()] : []),
-    { label: `版本 v${app.getVersion()}`, enabled: false },
-    { type: 'separator' },
-    { label: '退出', click: () => { isQuitting = true; app.quit(); } }
-  ];
-  tray.setContextMenu(Menu.buildFromTemplate(template));
-}
-
-ipcMain.on('pointer-mode', (_event, interactive) => {
-  if (!overlay || overlay.isDestroyed()) return;
-  overlay.setIgnoreMouseEvents(!Boolean(interactive), { forward: true });
-});
-
-ipcMain.on('show-pet-menu', () => {
-  const menu = Menu.buildFromTemplate([
+function petContextMenuItems() {
+  return [
     slingshotMenuItem(),
     {
       label: '小游戏',
@@ -1358,9 +1325,51 @@ ipcMain.on('show-pet-menu', () => {
     },
     petImportMenuItem(),
     { type: 'separator' },
-    { label: '宠联网', click: () => showManagementWindow('/network') },
-    { label: '宠物包管理', click: () => showManagementWindow('/pets') }
-  ]);
+    { label: '宠联网', click: () => showManagementWindow('/petnet') },
+    { label: '宠物包管理', click: () => showManagementWindow('/pets') },
+    { type: 'separator' },
+    desktopPetVisibilityMenuItem(),
+    { label: '设置', click: () => showManagementWindow('/settings') }
+  ];
+}
+
+function trayMenuItems() {
+  const displays = screen.getAllDisplays();
+  return [
+    desktopPetVisibilityMenuItem(),
+    {
+      label: `切换宠物（当前：${petProfile?.name || '默认宠物'}）`,
+      submenu: petSwitchMenuItems()
+    },
+    ...(displays.length > 1
+      ? [{ label: '切换显示器', submenu: displayMenuItems() }]
+      : []),
+    {
+      label: '小游戏',
+      submenu: gameMenuItems()
+    },
+    { label: '宠联网', click: () => showManagementWindow('/petnet') },
+    { label: '设置', click: () => showManagementWindow('/settings') },
+    { type: 'separator' },
+    ...(availableDesktopUpdate ? [desktopUpdateMenuItem()] : []),
+    { label: `版本 v${app.getVersion()}`, enabled: false },
+    { type: 'separator' },
+    { label: '退出', click: () => { isQuitting = true; app.quit(); } }
+  ];
+}
+
+function refreshTrayMenu() {
+  if (!tray || tray.isDestroyed()) return;
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenuItems()));
+}
+
+ipcMain.on('pointer-mode', (_event, interactive) => {
+  if (!overlay || overlay.isDestroyed()) return;
+  overlay.setIgnoreMouseEvents(!Boolean(interactive), { forward: true });
+});
+
+ipcMain.on('show-pet-menu', () => {
+  const menu = Menu.buildFromTemplate(petContextMenuItems());
   menu.popup({ window: overlay });
 });
 
@@ -1487,7 +1496,7 @@ ipcMain.handle('pets:remove', (_event, id) => {
     const installed = installedPetProfiles().find((pet) => pet.id === id);
     if (!installed) throw new Error(`已安装宠物不存在：${id}`);
     if (petProfileSelection.kind === 'installed' && petProfileSelection.id === id) {
-      activateManagedPet('built-in', 'orange-owl');
+      activateManagedPet('built-in', DEFAULT_BUILT_IN_PET_ID);
     }
     if (!removeInstalledPet(petLibraryPath(), installedPetDirectory(), id)) {
       throw new Error(`无法删除宠物：${id}`);
@@ -1502,23 +1511,23 @@ ipcMain.handle('pets:remove', (_event, id) => {
 });
 
 ipcMain.handle('network:get-status', () => networkStatus());
-ipcMain.handle('network:set-enabled', async (_event, enabled) => {
+ipcMain.handle('network:set-lan-discovery-enabled', async (_event, enabled) => {
   if (typeof enabled !== 'boolean') {
-    return { ok: false, error: '网络开关状态无效' };
+    return { ok: false, error: '局域网发现开关状态无效' };
   }
-  const operation = networkToggleOperation.catch(() => {}).then(async () => {
+  const operation = lanDiscoveryToggleOperation.catch(() => {}).then(async () => {
     if (!networkManager) throw new Error('网络服务尚未初始化');
     if (enabled) {
-      await networkManager.startAutomaticNetworking();
+      await networkManager.startDiscovery();
     } else {
-      await networkManager.stopAutomaticNetworking();
+      await networkManager.stopDiscovery({ clearPeers: true });
     }
-    networkEnabled = enabled;
-    saveNetworkEnabled();
+    lanDiscoveryEnabled = enabled;
+    saveNetworkSettings();
     sendNetworkStatus();
     return { ok: true, status: networkStatus() };
   });
-  networkToggleOperation = operation.catch(() => {});
+  lanDiscoveryToggleOperation = operation.catch(() => {});
   try {
     return await operation;
   } catch (error) {
@@ -1547,7 +1556,6 @@ ipcMain.handle('identity:get-display-name', () =>
 );
 ipcMain.handle('network:connect-peer', (_event, userId) => {
   try {
-    if (!networkEnabled) throw new Error('请先开启网络服务');
     if (typeof userId !== 'string' || userId.length > 100) {
       throw new Error('设备标识无效');
     }
@@ -1558,7 +1566,6 @@ ipcMain.handle('network:connect-peer', (_event, userId) => {
 });
 ipcMain.handle('network:connect-url', (_event, value) => {
   try {
-    if (!networkEnabled) throw new Error('请先开启网络服务');
     if (typeof value !== 'string' || value.length > 2048) {
       throw new Error('远程服务器地址无效');
     }
@@ -1581,19 +1588,170 @@ ipcMain.handle('network:disconnect-peer', (_event, userId) => {
   }
 });
 
+ipcMain.handle('network:lan-connect-peer', (_event, userId) => {
+  try {
+    if (typeof userId !== 'string' || userId.length > 100) {
+      throw new Error('设备标识无效');
+    }
+    return { ok: true, url: networkManager.connectDiscoveredPeer(userId) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle('network:lan-disconnect-peer', (_event, userId) => {
+  try {
+    if (typeof userId !== 'string' || userId.length > 100) {
+      throw new Error('设备标识无效');
+    }
+    if (!networkManager.disconnectDiscoveredPeer(userId)) {
+      throw new Error('该设备当前未连接');
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle('petnet:get-settings', () => ({
+  serverUrl: petnetControlServerUrl
+}));
+
+ipcMain.handle('petnet:set-server-url', (_event, value) => {
+  try {
+    petnetControlServerUrl = normalizePetnetServerUrl(value);
+    saveNetworkSettings();
+    return { ok: true, value: { serverUrl: petnetControlServerUrl } };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+async function loginToPetnet() {
+  if (!networkManager) throw new Error('网络服务尚未初始化');
+  return loginPetnet({
+    serverUrl: petnetControlServerUrl,
+    userId: networkManager.identity.userId,
+    displayName: networkManager.identity.displayName
+  });
+}
+
+async function connectToPetnetServer(value) {
+  if (!networkManager) throw new Error('网络服务尚未初始化');
+  const url = networkManager.connectPetnetServer(value);
+  await networkManager.waitForOutboundOpen(url);
+  return url;
+}
+
+ipcMain.handle('petnet:connect-url', async (_event, value) => {
+  try {
+    if (typeof value !== 'string' || value.length > 2048) {
+      throw new Error('宠联网房间地址无效');
+    }
+    return { ok: true, url: await connectToPetnetServer(value) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle('petnet:disconnect', () => {
+  try {
+    if (!networkManager) throw new Error('网络服务尚未初始化');
+    networkManager.disconnectPetnetServer();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle('petnet:create-room', async (_event, options) => {
+  try {
+    if (!networkManager) throw new Error('网络服务尚未初始化');
+    const session = await loginToPetnet();
+    const room = await createPetnetRoom({
+      password: options?.password,
+      serverUrl: petnetControlServerUrl,
+      accessToken: session.accessToken
+    });
+    await connectToPetnetServer(room.websocketUrl);
+    return {
+      ok: true,
+      value: {
+        serverUrl: room.serverUrl,
+        roomServerUrl: room.roomServerUrl,
+        roomId: room.roomId,
+        ownerToken: room.ownerToken,
+        hasPassword: room.hasPassword,
+        websocketUrl: room.websocketUrl
+      }
+    };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle('petnet:join-room', async (_event, options) => {
+  try {
+    if (!networkManager) throw new Error('网络服务尚未初始化');
+    const session = await loginToPetnet();
+    const room = await joinPetnetRoom({
+      roomId: options?.roomId,
+      password: options?.password,
+      serverUrl: petnetControlServerUrl,
+      accessToken: session.accessToken
+    });
+    await connectToPetnetServer(room.websocketUrl);
+    return {
+      ok: true,
+      value: {
+        serverUrl: room.serverUrl,
+        roomServerUrl: room.roomServerUrl,
+        roomId: room.roomId,
+        hasPassword: room.hasPassword,
+        websocketUrl: room.websocketUrl
+      }
+    };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle('petnet:remove-room-password', async (_event, options) => {
+  try {
+    const session = await loginToPetnet();
+    const value = await removePetnetRoomPassword({
+      roomId: options?.roomId,
+      ownerToken: options?.ownerToken,
+      serverUrl: petnetControlServerUrl,
+      accessToken: session.accessToken
+    });
+    return { ok: true, value };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
 app.whenReady().then(async () => {
   loadDisplayPreference();
-  networkEnabled = loadNetworkEnabled();
+  lanDiscoveryEnabled = loadLanDiscoveryEnabled();
+  petnetControlServerUrl = loadPetnetControlServerUrl();
   petProfile = loadPetProfile();
   createNetworkManager();
   createOverlay();
   if (!smokeTest) createTray();
   maybeOfferDesktopUpdate();
-  if (!smokeTest && networkEnabled) {
+  if (!smokeTest) {
     try {
-      await networkManager.startAutomaticNetworking();
+      await networkManager.startServer();
     } catch (error) {
       console.error(`NETWORK_START_FAILED ${error.message}`);
+    }
+    if (lanDiscoveryEnabled && networkManager.serverPort) {
+      try {
+        await networkManager.startDiscovery();
+      } catch (error) {
+        console.error(`DISCOVERY_START_FAILED ${error.message}`);
+      }
     }
   }
   const handleDisplayChange = () => {

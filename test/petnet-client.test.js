@@ -1,0 +1,89 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createEphemeralRoomServer } = require('../server/room-server/room-server');
+const { createPetnetControlServer } = require('../server/main-server/control-server');
+const {
+  createPetnetRoom,
+  joinPetnetRoom,
+  loginPetnet,
+  normalizePetnetServerUrl,
+  removePetnetRoomPassword
+} = require('../src/petnet-client');
+
+test('petnet client creates, joins and removes a room password', async () => {
+  const roomServer = createEphemeralRoomServer({
+    host: '127.0.0.1',
+    port: 0,
+    secret: 'petnet-client-test-secret-at-least-32-bytes'
+  });
+  let controlServer;
+  try {
+    const roomAddress = await roomServer.listen();
+    const roomServerUrl = `http://127.0.0.1:${roomAddress.port}`;
+    controlServer = createPetnetControlServer({
+      host: '127.0.0.1',
+      port: 0,
+      secret: 'petnet-control-test-secret-at-least-32-bytes',
+      roomServerUrls: [roomServerUrl]
+    });
+    const controlAddress = await controlServer.listen();
+    const serverUrl = `http://127.0.0.1:${controlAddress.port}`;
+    const session = await loginPetnet({
+      serverUrl,
+      userId: 'owner-a',
+      displayName: 'Alpha'
+    });
+    await assert.rejects(
+      createPetnetRoom({ serverUrl }),
+      /请先登录/
+    );
+    const created = await createPetnetRoom({
+      serverUrl,
+      password: 'hoot',
+      accessToken: session.accessToken
+    });
+    assert.equal(created.hasPassword, true);
+    assert.equal(created.roomServerUrl, roomServerUrl);
+    assert.match(created.websocketUrl, new RegExp(`^ws://127\\.0\\.0\\.1:${roomAddress.port}/`));
+
+    await assert.rejects(
+      joinPetnetRoom({
+        serverUrl,
+        roomId: created.roomId,
+        password: 'wrong',
+        accessToken: session.accessToken
+      }),
+      /房间密码错误/
+    );
+    const joined = await joinPetnetRoom({
+      serverUrl,
+      roomId: created.roomId,
+      password: 'hoot',
+      accessToken: session.accessToken
+    });
+    assert.equal(joined.roomId, created.roomId);
+
+    const removed = await removePetnetRoomPassword({
+      serverUrl,
+      roomId: created.roomId,
+      ownerToken: created.ownerToken,
+      accessToken: session.accessToken
+    });
+    assert.equal(removed.hasPassword, false);
+    assert.equal((await joinPetnetRoom({
+      serverUrl,
+      roomId: created.roomId,
+      accessToken: session.accessToken
+    })).roomId, created.roomId);
+  } finally {
+    if (controlServer) await controlServer.close();
+    await roomServer.close();
+  }
+});
+
+test('petnet server URL accepts only an HTTP server origin', () => {
+  assert.equal(normalizePetnetServerUrl('rooms.example.com'), 'https://rooms.example.com');
+  assert.equal(normalizePetnetServerUrl('http://127.0.0.1:17000/'), 'http://127.0.0.1:17000');
+  assert.throws(() => normalizePetnetServerUrl('ws://rooms.example.com'), /http:\/\//);
+  assert.throws(() => normalizePetnetServerUrl('https://rooms.example.com/path'), /服务器根地址/);
+});

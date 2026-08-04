@@ -909,7 +909,7 @@ class PetNetworkManager extends EventEmitter {
     });
   }
 
-  connectRemoteServer(value) {
+  connectRemoteServer(value, { networkMode = 'lan' } = {}) {
     const url = normalizeUrl(value);
     for (const [existingUrl, socket] of this.outbound) {
       if (socket.meta?.localRelay || existingUrl === url) continue;
@@ -920,7 +920,72 @@ class PetNetworkManager extends EventEmitter {
       this.outbound.delete(existingUrl);
     }
     this.gameServerUrl = null;
-    return this.connect(url, { gameServer: true, manual: true });
+    return this.connect(url, { gameServer: true, manual: true, networkMode });
+  }
+
+  connectPetnetServer(value) {
+    return this.connectRemoteServer(value, { networkMode: 'petnet' });
+  }
+
+  disconnectPetnetServer() {
+    let disconnected = false;
+    for (const [url, socket] of this.outbound) {
+      if (socket.meta?.networkMode !== 'petnet') continue;
+      if (socket.readyState === WebSocket.CLOSING || socket.readyState === WebSocket.CLOSED) {
+        continue;
+      }
+      if (this.gameServerUrl === url) this.gameServerUrl = null;
+      socket.close(1000, 'user-disconnect');
+      disconnected = true;
+    }
+    this.emitStatus();
+    return disconnected;
+  }
+
+  waitForOutboundOpen(value, timeoutMs = 12_000) {
+    const url = normalizeUrl(value);
+    const socket = this.outbound.get(url);
+    if (!socket) return Promise.reject(new Error('连接不存在'));
+    if (socket.readyState === WebSocket.OPEN) return Promise.resolve(url);
+    if (socket.readyState === WebSocket.CLOSING || socket.readyState === WebSocket.CLOSED) {
+      return Promise.reject(new Error(socket.lastError || '连接已关闭'));
+    }
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(timer);
+        socket.off('open', onOpen);
+        socket.off('error', onError);
+        socket.off('close', onClose);
+      };
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) reject(error);
+        else resolve(url);
+      };
+      const onOpen = () => finish();
+      const onError = (error) => finish(error);
+      const onClose = (_code, reason) => finish(new Error(
+        socket.lastError || reason?.toString() || '连接已关闭'
+      ));
+      const timer = setTimeout(() => {
+        socket.lastError = '连接服务器超时';
+        this.emitStatus();
+        finish(new Error(socket.lastError));
+        try {
+          socket.terminate();
+        } catch {
+          // The socket may already be closing after the timeout status was emitted.
+        }
+      }, timeoutMs);
+
+      socket.once('open', onOpen);
+      socket.once('error', onError);
+      socket.once('close', onClose);
+    });
   }
 
   disconnectDiscoveredPeer(userId) {
@@ -941,7 +1006,7 @@ class PetNetworkManager extends EventEmitter {
     if (changed) this.emitStatus();
   }
 
-  async stopDiscovery() {
+  async stopDiscovery({ clearPeers = false } = {}) {
     if (this.discoveryTimer) clearInterval(this.discoveryTimer);
     if (this.discoveryCleanupTimer) clearInterval(this.discoveryCleanupTimer);
     this.discoveryTimer = null;
@@ -959,6 +1024,7 @@ class PetNetworkManager extends EventEmitter {
         }
       });
     }
+    if (clearPeers) this.discoveredPeers.clear();
     this.emitStatus();
   }
 
@@ -984,6 +1050,7 @@ class PetNetworkManager extends EventEmitter {
     const existing = this.outbound.get(url);
     if (existing && existing.readyState !== WebSocket.CLOSED) {
       if (metadata.peerUserId) existing.meta.peerUserId = metadata.peerUserId;
+      if (metadata.networkMode) existing.meta.networkMode = metadata.networkMode;
       return url;
     }
 
@@ -992,7 +1059,8 @@ class PetNetworkManager extends EventEmitter {
       url,
       peerUserId: metadata.peerUserId || null,
       localRelay: Boolean(metadata.localRelay),
-      manual: Boolean(metadata.manual)
+      manual: Boolean(metadata.manual),
+      networkMode: metadata.networkMode || 'lan'
     };
     this.outbound.set(url, socket);
     socket.on('open', () => {
@@ -1049,7 +1117,9 @@ class PetNetworkManager extends EventEmitter {
   disconnect(value) {
     const url = normalizeUrl(value);
     const socket = this.outbound.get(url);
-    if (socket) socket.close(1000, 'user-disconnect');
+    if (!socket) return false;
+    socket.close(1000, 'user-disconnect');
+    return true;
   }
 
   closeOutboundPeer(userId, reason) {
@@ -1364,7 +1434,8 @@ class PetNetworkManager extends EventEmitter {
           state: ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'][socket.readyState] || 'UNKNOWN',
           error: socket.lastError || null,
           peerUserId: socket.meta?.peerUserId || null,
-          manual: Boolean(socket.meta?.manual)
+          manual: Boolean(socket.meta?.manual),
+          networkMode: socket.meta?.networkMode || 'lan'
         })),
       discovery: {
         running: Boolean(this.discoverySocket && this.discoveryPort),
