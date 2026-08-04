@@ -8,6 +8,11 @@ on:
         required: false
         default: latest
         type: string
+      create_test_room:
+        description: "Create one passwordless room after deployment"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -129,3 +134,19 @@ jobs:
             --retry 6 --retry-all-errors --retry-delay 2 \
             --connect-timeout 5 --max-time 10 \
             "http://${ROOM_PUBLIC_HOST}:${ROOM_HOST_PORT}/healthz"
+
+      - name: Create a temporary passwordless test room
+        if: ${{ inputs.create_test_room }}
+        shell: bash
+        env:
+          ROOM_PUBLIC_HOST: ${{ vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
+          ROOM_HOST_PORT: ${{ vars.PETNET_ROOM_HOST_PORT || '17001' }}
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent \
+            --connect-timeout 5 --max-time 10 \
+            --request POST \
+            --header 'content-type: application/json' \
+            --data '{}' \
+            "http://${ROOM_PUBLIC_HOST}:${ROOM_HOST_PORT}/v1/rooms"
+          echo
