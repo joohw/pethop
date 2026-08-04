@@ -75,6 +75,26 @@ const smokeTest = process.argv.includes('--smoke-test');
 if (smokeTest) {
   app.setPath('userData', path.join(app.getPath('temp'), 'pethop-smoke'));
 }
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) app.quit();
+
+function showPrimaryInstance() {
+  if (!app.isReady()) return;
+  if (managementWindow && !managementWindow.isDestroyed()) {
+    managementWindow.show();
+    managementWindow.focus();
+    return;
+  }
+  if (overlay && !overlay.isDestroyed()) {
+    overlay.showInactive();
+    sendDesktopBounds();
+    refreshTrayMenu();
+  }
+}
+
+if (hasSingleInstanceLock) {
+  app.on('second-instance', showPrimaryInstance);
+}
 
 function virtualDesktopBounds() {
   const displays = screen.getAllDisplays();
@@ -1770,7 +1790,7 @@ ipcMain.handle('petnet:remove-room-password', async (_event, options) => {
   }
 });
 
-app.whenReady().then(async () => {
+if (hasSingleInstanceLock) app.whenReady().then(async () => {
   loadDisplayPreference();
   lanDiscoveryEnabled = loadLanDiscoveryEnabled();
   petnetControlServerUrl = loadPetnetControlServerUrl();
@@ -1802,15 +1822,15 @@ app.whenReady().then(async () => {
   screen.on('display-metrics-changed', handleDisplayChange);
 });
 
-app.on('window-all-closed', () => {
+if (hasSingleInstanceLock) app.on('window-all-closed', () => {
   // Tray application: remain alive until the explicit Quit action.
 });
 
-app.on('before-quit', () => {
+if (hasSingleInstanceLock) app.on('before-quit', () => {
   isQuitting = true;
   networkManager?.shutdown().catch(() => {});
 });
 
-app.on('activate', () => {
+if (hasSingleInstanceLock) app.on('activate', () => {
   if (overlay) overlay.showInactive();
 });
