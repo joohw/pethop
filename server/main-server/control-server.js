@@ -157,6 +157,7 @@ class RoomDirectory {
       roomCount: 0,
       connectionCount: 0,
       pendingRoomCount: 0,
+      performance: null,
       reservationCount: 0,
       lastReportedAt: null,
       error: 'not-polled'
@@ -206,6 +207,9 @@ class RoomDirectory {
         node.roomCount = value.roomCount;
         node.connectionCount = value.connectionCount;
         node.pendingRoomCount = value.pendingRoomCount;
+        node.performance = value.performance && typeof value.performance === 'object'
+          ? value.performance
+          : null;
         node.lastReportedAt = Date.now();
         node.error = null;
       } catch (error) {
@@ -225,6 +229,7 @@ class RoomDirectory {
       roomCount: node.roomCount,
       connectionCount: node.connectionCount,
       pendingRoomCount: node.pendingRoomCount,
+      performance: node.performance,
       reservationCount: node.reservationCount,
       loadScore: this.loadScore(node),
       lastReportedAt: node.lastReportedAt,

@@ -9,7 +9,11 @@ const {
 test('control plane chooses the healthy room node with the lowest reported load', async () => {
   const loads = new Map([
     ['http://room-a.example:17001/healthz', {
-      ok: true, roomCount: 5, connectionCount: 2, pendingRoomCount: 0
+      ok: true,
+      roomCount: 5,
+      connectionCount: 2,
+      pendingRoomCount: 0,
+      performance: { receivedMessagesPerSecond: 120 }
     }],
     ['https://room-b.example/healthz', {
       ok: true, roomCount: 10, connectionCount: 0, pendingRoomCount: 1
@@ -26,6 +30,11 @@ test('control plane chooses the healthy room node with the lowest reported load'
     }
   });
   await directory.refreshLoads();
+  assert.equal(
+    directory.status().find((node) => node.url === 'http://room-a.example:17001')
+      .performance.receivedMessagesPerSecond,
+    120
+  );
   assert.equal(directory.allocate(), 'https://room-b.example');
   directory.release('https://room-b.example');
 

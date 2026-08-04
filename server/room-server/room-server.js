@@ -11,6 +11,87 @@ const DEFAULT_CONNECTION_TICKET_TTL_MS = 5 * 60 * 1000;
 const MAX_HTTP_BODY_BYTES = 2048;
 const MAX_PASSWORD_LENGTH = 128;
 const ROOM_ID_PATTERN = /^room_[A-Za-z0-9_-]{20,64}$/;
+const PERFORMANCE_SAMPLE_INTERVAL_MS = 1000;
+const PERFORMANCE_KEYS = Object.freeze([
+  'receivedMessages',
+  'receivedBytes',
+  'sentMessages',
+  'sentBytes',
+  'coalescedStateUpdates',
+  'backpressureDrops',
+  'stateFlushes'
+]);
+
+function emptyPerformanceTotals() {
+  return Object.fromEntries(PERFORMANCE_KEYS.map((key) => [key, 0]));
+}
+
+function addPerformanceTotals(target, source) {
+  for (const key of PERFORMANCE_KEYS) target[key] += Number(source?.[key]) || 0;
+  return target;
+}
+
+class RuntimePerformanceMonitor {
+  constructor(readTotals, intervalMs = PERFORMANCE_SAMPLE_INTERVAL_MS) {
+    this.readTotals = readTotals;
+    this.intervalMs = intervalMs;
+    this.lastSampleAt = Date.now();
+    this.lastTotals = readTotals();
+    this.lastCpuUsage = process.cpuUsage();
+    this.rates = {
+      receivedMessagesPerSecond: 0,
+      sentMessagesPerSecond: 0,
+      receivedBytesPerSecond: 0,
+      sentBytesPerSecond: 0
+    };
+    this.cpuPercent = 0;
+    this.eventLoopLagMs = 0;
+    this.maxEventLoopLagMs = 0;
+    this.timer = setInterval(() => this.sample(), intervalMs);
+    this.timer.unref?.();
+  }
+
+  sample(now = Date.now()) {
+    const elapsedMs = Math.max(1, now - this.lastSampleAt);
+    const totals = this.readTotals();
+    const perSecond = 1000 / elapsedMs;
+    this.rates = {
+      receivedMessagesPerSecond: Math.max(0,
+        (totals.receivedMessages - this.lastTotals.receivedMessages) * perSecond),
+      sentMessagesPerSecond: Math.max(0,
+        (totals.sentMessages - this.lastTotals.sentMessages) * perSecond),
+      receivedBytesPerSecond: Math.max(0,
+        (totals.receivedBytes - this.lastTotals.receivedBytes) * perSecond),
+      sentBytesPerSecond: Math.max(0,
+        (totals.sentBytes - this.lastTotals.sentBytes) * perSecond)
+    };
+    const cpu = process.cpuUsage(this.lastCpuUsage);
+    this.cpuPercent = Math.max(0, (cpu.user + cpu.system) / (elapsedMs * 1000) * 100);
+    this.eventLoopLagMs = Math.max(0, elapsedMs - this.intervalMs);
+    this.maxEventLoopLagMs = Math.max(this.maxEventLoopLagMs, this.eventLoopLagMs);
+    this.lastSampleAt = now;
+    this.lastTotals = totals;
+    this.lastCpuUsage = process.cpuUsage();
+  }
+
+  snapshot() {
+    const memory = process.memoryUsage();
+    return {
+      ...this.readTotals(),
+      ...this.rates,
+      cpuPercent: this.cpuPercent,
+      eventLoopLagMs: this.eventLoopLagMs,
+      maxEventLoopLagMs: this.maxEventLoopLagMs,
+      rssBytes: memory.rss,
+      heapUsedBytes: memory.heapUsed
+    };
+  }
+
+  close() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+}
 
 class HttpError extends Error {
   constructor(statusCode, code) {
@@ -202,6 +283,7 @@ class EphemeralRoomRegistry {
     this.createRelay = createRelay;
     this.onRoomDeleted = onRoomDeleted;
     this.rooms = new Map();
+    this.retiredPerformance = emptyPerformanceTotals();
   }
 
   accept(roomId, socket) {
@@ -234,6 +316,7 @@ class EphemeralRoomRegistry {
     const room = this.rooms.get(roomId);
     if (!room) return false;
     if (room.deleteTimer) clearTimeout(room.deleteTimer);
+    addPerformanceTotals(this.retiredPerformance, room.relay.performanceSnapshot());
     room.relay.dispose('room-empty');
     this.rooms.delete(roomId);
     this.onRoomDeleted(roomId);
@@ -250,8 +333,17 @@ class EphemeralRoomRegistry {
       connectionCount: [...this.rooms.values()].reduce(
         (total, room) => total + room.relay.clients.size,
         0
-      )
+      ),
+      performance: this.performanceTotals()
     };
+  }
+
+  performanceTotals() {
+    const totals = { ...this.retiredPerformance };
+    for (const room of this.rooms.values()) {
+      addPerformanceTotals(totals, room.relay.performanceSnapshot());
+    }
+    return totals;
   }
 }
 
@@ -296,6 +388,9 @@ function createEphemeralRoomServer({
     emptyRoomTtlMs,
     onRoomDeleted: (roomId) => access.delete(roomId)
   });
+  const performanceMonitor = new RuntimePerformanceMonitor(
+    () => registry.performanceTotals()
+  );
   const webSockets = new WebSocketServer({
     noServer: true,
     maxPayload: 3 * 1024 * 1024,
@@ -306,10 +401,13 @@ function createEphemeralRoomServer({
     try {
       const url = new URL(request.url || '/', 'http://localhost');
       if (request.method === 'GET' && url.pathname === '/healthz') {
+        const status = registry.status();
         jsonResponse(response, 200, {
           ok: true,
-          ...registry.status(),
-          pendingRoomCount: [...access.rooms.values()].filter((room) => !room.active).length
+          roomCount: status.roomCount,
+          connectionCount: status.connectionCount,
+          pendingRoomCount: [...access.rooms.values()].filter((room) => !room.active).length,
+          performance: performanceMonitor.snapshot()
         });
         return;
       }
@@ -405,6 +503,7 @@ function createEphemeralRoomServer({
       return server.address();
     },
     async close() {
+      performanceMonitor.close();
       registry.close();
       access.close();
       await Promise.all([

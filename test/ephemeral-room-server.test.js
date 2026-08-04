@@ -84,6 +84,10 @@ test('ephemeral room server isolates rooms and deletes them when empty', async (
     const address = await roomServer.listen();
     const baseUrl = `http://127.0.0.1:${address.port}`;
     const wsBaseUrl = `ws://127.0.0.1:${address.port}`;
+    const health = await fetch(`${baseUrl}/healthz`).then((response) => response.json());
+    assert.equal(typeof health.performance.receivedMessagesPerSecond, 'number');
+    assert.equal(typeof health.performance.eventLoopLagMs, 'number');
+    assert.equal(typeof health.performance.rssBytes, 'number');
     const roomA = await issueRoom(baseUrl);
     const roomB = await issueRoom(baseUrl);
     assert.equal(roomA.connectionTicket, undefined);
