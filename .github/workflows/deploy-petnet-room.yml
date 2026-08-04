@@ -124,12 +124,16 @@ jobs:
             exit 1
 
       - name: Proxy room traffic through the standard HTTP port
+        if: ${{ vars.PETNET_ROOM_STANDARD_PORT_PROXY == 'true' }}
         uses: appleboy/ssh-action@v1.2.2
+        env:
+          ROOM_PUBLIC_HOST: ${{ vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
         with:
           host: ${{ vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
           port: ${{ vars.PETNET_ROOM_SSH_PORT || '22' }}
           username: ${{ secrets.SSH_USERNAME }}
           password: ${{ secrets.SSH_PASSWORD }}
+          envs: ROOM_PUBLIC_HOST
           command_timeout: 5m
           script: |
             set -eu
@@ -165,10 +169,10 @@ jobs:
               had_proxy=1
             fi
 
-            cat <<'PETHOP_NGINX' | docker exec -i "$npm_container" sh -c 'cat > /data/nginx/custom/pethop-room.conf'
+            cat <<'PETHOP_NGINX' | sed "s/__ROOM_PUBLIC_HOST__/${ROOM_PUBLIC_HOST}/g" | docker exec -i "$npm_container" sh -c 'cat > /data/nginx/custom/pethop-room.conf'
             server {
               listen 80;
-              server_name 47.74.32.108;
+              server_name __ROOM_PUBLIC_HOST__;
 
               location = /healthz {
                 proxy_pass http://pethop-room-server:17001;
@@ -213,24 +217,36 @@ jobs:
         shell: bash
         env:
           ROOM_PUBLIC_HOST: ${{ vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
+          ROOM_HOST_PORT: ${{ vars.PETNET_ROOM_HOST_PORT || '17001' }}
+          ROOM_STANDARD_PORT_PROXY: ${{ vars.PETNET_ROOM_STANDARD_PORT_PROXY || 'false' }}
         run: |
           set -euo pipefail
+          ROOM_PUBLIC_BASE="http://${ROOM_PUBLIC_HOST}:${ROOM_HOST_PORT}"
+          if [[ "$ROOM_STANDARD_PORT_PROXY" == "true" ]]; then
+            ROOM_PUBLIC_BASE="http://${ROOM_PUBLIC_HOST}"
+          fi
           curl --fail --show-error --silent \
             --retry 6 --retry-all-errors --retry-delay 2 \
             --connect-timeout 5 --max-time 10 \
-            "http://${ROOM_PUBLIC_HOST}/healthz"
+            "${ROOM_PUBLIC_BASE}/healthz"
 
       - name: Create a temporary passwordless test room
         if: ${{ inputs.create_test_room }}
         shell: bash
         env:
           ROOM_PUBLIC_HOST: ${{ vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
+          ROOM_HOST_PORT: ${{ vars.PETNET_ROOM_HOST_PORT || '17001' }}
+          ROOM_STANDARD_PORT_PROXY: ${{ vars.PETNET_ROOM_STANDARD_PORT_PROXY || 'false' }}
         run: |
           set -euo pipefail
+          ROOM_PUBLIC_BASE="http://${ROOM_PUBLIC_HOST}:${ROOM_HOST_PORT}"
+          if [[ "$ROOM_STANDARD_PORT_PROXY" == "true" ]]; then
+            ROOM_PUBLIC_BASE="http://${ROOM_PUBLIC_HOST}"
+          fi
           curl --fail --show-error --silent \
             --connect-timeout 5 --max-time 10 \
             --request POST \
             --header 'content-type: application/json' \
             --data '{}' \
-            "http://${ROOM_PUBLIC_HOST}/v1/rooms"
+            "${ROOM_PUBLIC_BASE}/v1/rooms"
           echo
