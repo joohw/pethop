@@ -67,7 +67,8 @@ test('ephemeral room server isolates rooms and deletes them when empty', async (
   const roomServer = createEphemeralRoomServer({
     host: '127.0.0.1',
     port: 0,
-    secret: 'test-secret-that-is-at-least-thirty-two-bytes'
+    secret: 'test-secret-that-is-at-least-thirty-two-bytes',
+    emptyRoomTtlMs: 0
   });
   const sockets = [];
   try {
@@ -119,6 +120,43 @@ test('ephemeral room server isolates rooms and deletes them when empty', async (
     assert.equal(roomServer.access.rooms.has(roomA.roomId), false);
   } finally {
     await Promise.all(sockets.map(closeWebSocket));
+    await roomServer.close();
+  }
+});
+
+test('empty room grace period allows a disconnected client to obtain a new ticket', async () => {
+  const roomServer = createEphemeralRoomServer({
+    host: '127.0.0.1',
+    port: 0,
+    secret: 'reconnect-test-secret-at-least-thirty-two-bytes',
+    emptyRoomTtlMs: 100
+  });
+  try {
+    const address = await roomServer.listen();
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const room = await issueRoom(baseUrl);
+    const first = await openWebSocket(`ws://127.0.0.1:${address.port}${room.websocketPath}`);
+    sendHello(first, 'reconnect-first');
+    await closeWebSocket(first);
+
+    assert.equal(roomServer.registry.status().roomCount, 1);
+    const ticketResponse = await fetch(
+      `${baseUrl}/v1/rooms/${room.roomId}/connection-ticket`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}'
+      }
+    );
+    assert.equal(ticketResponse.status, 200);
+    const ticket = await ticketResponse.json();
+    const second = await openWebSocket(
+      `ws://127.0.0.1:${address.port}${ticket.websocketPath}`
+    );
+    sendHello(second, 'reconnect-second');
+    await closeWebSocket(second);
+    await waitUntil(() => roomServer.registry.status().roomCount === 0);
+  } finally {
     await roomServer.close();
   }
 });

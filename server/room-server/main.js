@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const {
   DEFAULT_CONNECTION_TICKET_TTL_MS,
+  DEFAULT_EMPTY_ROOM_TTL_MS,
   DEFAULT_PENDING_ROOM_TTL_MS,
   DEFAULT_PORT,
   createEphemeralRoomServer
@@ -21,7 +22,7 @@ async function main() {
   const port = integerEnvironment('PETHOP_ROOM_SERVER_PORT', DEFAULT_PORT, 65535);
   const emptyRoomTtlMs = integerEnvironment(
     'PETHOP_EMPTY_ROOM_TTL_MS',
-    0,
+    DEFAULT_EMPTY_ROOM_TTL_MS,
     24 * 60 * 60 * 1000
   );
   const pendingRoomTtlMs = integerEnvironment(

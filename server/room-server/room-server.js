@@ -5,6 +5,7 @@ const { PetRelayServer } = require('../../src/network-manager');
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 17001;
+const DEFAULT_EMPTY_ROOM_TTL_MS = 60 * 1000;
 const DEFAULT_PENDING_ROOM_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_CONNECTION_TICKET_TTL_MS = 5 * 60 * 1000;
 const MAX_HTTP_BODY_BYTES = 2048;
@@ -268,7 +269,7 @@ function createEphemeralRoomServer({
   host = DEFAULT_HOST,
   port = DEFAULT_PORT,
   secret = crypto.randomBytes(32),
-  emptyRoomTtlMs = 0,
+  emptyRoomTtlMs = DEFAULT_EMPTY_ROOM_TTL_MS,
   pendingRoomTtlMs = DEFAULT_PENDING_ROOM_TTL_MS,
   connectionTicketTtlMs = DEFAULT_CONNECTION_TICKET_TTL_MS
 } = {}) {
@@ -407,6 +408,7 @@ function createEphemeralRoomServer({
 
 module.exports = {
   DEFAULT_CONNECTION_TICKET_TTL_MS,
+  DEFAULT_EMPTY_ROOM_TTL_MS,
   DEFAULT_HOST,
   DEFAULT_PENDING_ROOM_TTL_MS,
   DEFAULT_PORT,

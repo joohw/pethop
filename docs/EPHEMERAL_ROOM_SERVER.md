@@ -43,7 +43,7 @@ flowchart LR
 - 控制面返回 `roomServerUrl` 和该节点的绝对 `websocketUrl`，实时消息不经过控制面。
 - 首个通过合法票据完成 WebSocket 升级的客户端创建实际内存中继房间。
 - 从未加入的房间元数据默认在 5 分钟后注销。
-- 最后一个 WebSocket 连接关闭后，房间、密码哈希和房主凭据立即注销。可通过 `PETHOP_EMPTY_ROOM_TTL_MS` 配置短暂的空房保留时间。
+- 最后一个 WebSocket 连接关闭后，默认保留 60 秒重连窗口，再注销房间、密码哈希和房主凭据。可通过 `PETHOP_EMPTY_ROOM_TTL_MS` 调整，设为 `0` 可立即注销。
 - 房间只保存在当前 Node.js 进程内；服务重启后全部消失。
 - 控制面目录和房间节点均不使用 PostgreSQL、Redis、磁盘快照、leader 接管或断线恢复。
 
@@ -77,7 +77,7 @@ npm run server
 | `PETHOP_ROOM_SERVER_HOST` | `0.0.0.0` | 房间节点监听地址 |
 | `PETHOP_ROOM_SERVER_PORT` | `17001` | 房间节点 HTTP/WS 端口 |
 | `PETHOP_ROOM_SECRET` | 启动时随机生成 | 房间连接票据签名密钥 |
-| `PETHOP_EMPTY_ROOM_TTL_MS` | `0` | 最后一人离开后的空房保留毫秒数 |
+| `PETHOP_EMPTY_ROOM_TTL_MS` | `60000` | 最后一人离开后的空房重连窗口（毫秒） |
 | `PETHOP_PENDING_ROOM_TTL_MS` | `300000` | 从未加入的房间元数据保留毫秒数 |
 | `PETHOP_CONNECTION_TICKET_TTL_MS` | `300000` | WebSocket 连接票据有效期 |
 
