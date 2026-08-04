@@ -36,6 +36,7 @@ export interface NetworkStatus {
     peerUserId: string | null;
     manual: boolean;
     networkMode: 'lan' | 'petnet';
+    reconnecting: boolean;
   }>;
   remotePetCount: number;
 }

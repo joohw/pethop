@@ -4,10 +4,12 @@ const { createEphemeralRoomServer } = require('../server/room-server/room-server
 const { createPetnetControlServer } = require('../server/main-server/control-server');
 const {
   createPetnetRoom,
+  issuePetnetRoomTicket,
   joinPetnetRoom,
   loginPetnet,
   normalizePetnetServerUrl,
-  removePetnetRoomPassword
+  removePetnetRoomPassword,
+  roomConnectionFromWebSocketUrl
 } = require('../src/petnet-client');
 
 test('petnet client creates, joins and removes a room password', async () => {
@@ -62,6 +64,15 @@ test('petnet client creates, joins and removes a room password', async () => {
       accessToken: session.accessToken
     });
     assert.equal(joined.roomId, created.roomId);
+    const directConnection = roomConnectionFromWebSocketUrl(created.websocketUrl);
+    assert.equal(directConnection.roomId, created.roomId);
+    assert.equal(directConnection.roomServerUrl, roomServerUrl);
+    const refreshed = await issuePetnetRoomTicket({
+      ...directConnection,
+      password: 'hoot'
+    });
+    assert.equal(refreshed.roomId, created.roomId);
+    assert.notEqual(refreshed.websocketUrl, created.websocketUrl);
 
     const removed = await removePetnetRoomPassword({
       serverUrl,

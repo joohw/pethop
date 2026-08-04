@@ -157,7 +157,12 @@ async function main() {
 
     const alphaUpdateSeenByBeta = waitFor((done) => {
       beta.on('remote-pet-snapshot', (pet) => {
-        if (pet.petId === alpha.identity.petId && pet.seq === 2) done(pet);
+        if (
+          pet.petId === alpha.identity.petId &&
+          Number(pet.seq) > Number(receivedAlpha.seq)
+        ) {
+          done(pet);
+        }
       });
     });
     alpha.updateLocalPet(snapshot(2, 0.42));

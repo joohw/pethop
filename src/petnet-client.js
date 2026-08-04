@@ -57,6 +57,24 @@ function normalizeReturnedWebSocketUrl(value) {
   return url.toString();
 }
 
+function roomConnectionFromWebSocketUrl(value) {
+  const websocket = new URL(String(value || ''));
+  if (!['ws:', 'wss:'].includes(websocket.protocol) || websocket.username || websocket.password) {
+    throw new Error('宠联网房间 WebSocket 地址无效');
+  }
+  const match = /^\/v1\/rooms\/(room_[A-Za-z0-9_-]{20,64})$/.exec(websocket.pathname);
+  if (!match) throw new Error('宠联网房间 WebSocket 地址缺少有效房间 ID');
+  const roomServerUrl = new URL(websocket.toString());
+  roomServerUrl.protocol = websocket.protocol === 'wss:' ? 'https:' : 'http:';
+  roomServerUrl.pathname = '/';
+  roomServerUrl.search = '';
+  roomServerUrl.hash = '';
+  return {
+    roomId: normalizeRoomId(match[1]),
+    roomServerUrl: roomServerUrl.toString().replace(/\/$/, '')
+  };
+}
+
 async function requestJson(serverUrl, pathname, { method = 'GET', body, accessToken } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -136,6 +154,30 @@ async function joinPetnetRoom({
   };
 }
 
+async function issuePetnetRoomTicket({
+  roomServerUrl: value,
+  roomId: valueRoomId,
+  password
+} = {}) {
+  const roomServerUrl = normalizePetnetServerUrl(value);
+  const roomId = normalizeRoomId(valueRoomId);
+  const normalizedPassword = normalizeOptionalSecret(password, '房间密码', 128);
+  const room = await requestJson(
+    roomServerUrl,
+    `/v1/rooms/${encodeURIComponent(roomId)}/connection-ticket`,
+    {
+      method: 'POST',
+      body: normalizedPassword ? { password: normalizedPassword } : {}
+    }
+  );
+  return {
+    ...room,
+    roomId,
+    roomServerUrl,
+    websocketUrl: websocketUrl(roomServerUrl, room.websocketPath)
+  };
+}
+
 async function removePetnetRoomPassword({
   serverUrl: value,
   roomId: valueRoomId,
@@ -155,9 +197,11 @@ async function removePetnetRoomPassword({
 
 module.exports = {
   createPetnetRoom,
+  issuePetnetRoomTicket,
   joinPetnetRoom,
   loginPetnet,
   normalizePetnetServerUrl,
   removePetnetRoomPassword,
+  roomConnectionFromWebSocketUrl,
   websocketUrl
 };

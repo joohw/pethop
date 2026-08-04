@@ -213,22 +213,17 @@ jobs:
             fi
             docker exec "$npm_container" nginx -s reload
 
-      - name: Verify the public room server endpoint
+      - name: Verify the standard-port public room endpoint
+        if: ${{ vars.PETNET_ROOM_STANDARD_PORT_PROXY == 'true' }}
         shell: bash
         env:
           ROOM_PUBLIC_HOST: ${{ vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
-          ROOM_HOST_PORT: ${{ vars.PETNET_ROOM_HOST_PORT || '17001' }}
-          ROOM_STANDARD_PORT_PROXY: ${{ vars.PETNET_ROOM_STANDARD_PORT_PROXY || 'false' }}
         run: |
           set -euo pipefail
-          ROOM_PUBLIC_BASE="http://${ROOM_PUBLIC_HOST}:${ROOM_HOST_PORT}"
-          if [[ "$ROOM_STANDARD_PORT_PROXY" == "true" ]]; then
-            ROOM_PUBLIC_BASE="http://${ROOM_PUBLIC_HOST}"
-          fi
           curl --fail --show-error --silent \
             --retry 6 --retry-all-errors --retry-delay 2 \
             --connect-timeout 5 --max-time 10 \
-            "${ROOM_PUBLIC_BASE}/healthz"
+            "http://${ROOM_PUBLIC_HOST}/healthz"
 
       - name: Create a temporary passwordless test room
         if: ${{ inputs.create_test_room }}

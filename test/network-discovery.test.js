@@ -440,6 +440,25 @@ test('connecting to another discovered server closes the previous remote server'
   }]);
 });
 
+test('relay heartbeat terminates a client that stops answering pings', () => {
+  const relay = new PetRelayServer({ heartbeatTimeoutMs: 20 });
+  let pingCount = 0;
+  let terminated = false;
+  const socket = {
+    readyState: 1,
+    meta: {
+      heartbeat: { awaitingPong: false, lastPingAt: 0, timer: null }
+    },
+    ping: () => { pingCount += 1; },
+    terminate: () => { terminated = true; }
+  };
+
+  assert.equal(relay.checkSocketHeartbeat(socket, 100), true);
+  assert.equal(pingCount, 1);
+  assert.equal(relay.checkSocketHeartbeat(socket, 121), false);
+  assert.equal(terminated, true);
+});
+
 test('pet id updates identity and current published state', () => {
   const network = manager();
   network.localSnapshot = { seq: 1, petId: 'pet-device-a' };
@@ -491,10 +510,77 @@ test('petnet connections are marked separately from LAN servers', () => {
 
   const url = 'wss://rooms.example.com/v1/rooms/room_example?ticket=test';
   assert.equal(network.connectPetnetServer(url), url);
-  assert.deepEqual(connections, [{
-    url,
-    metadata: { gameServer: true, manual: true, networkMode: 'petnet' }
-  }]);
+  assert.equal(connections.length, 1);
+  assert.equal(connections[0].url, url);
+  assert.equal(connections[0].metadata.gameServer, true);
+  assert.equal(connections[0].metadata.manual, true);
+  assert.equal(connections[0].metadata.networkMode, 'petnet');
+  assert.equal(connections[0].metadata.petnetSession.url, url);
+});
+
+test('outbound heartbeat terminates an unresponsive connection', () => {
+  const network = manager('device-a');
+  network.heartbeatTimeoutMs = 20;
+  let pingCount = 0;
+  let terminated = false;
+  const socket = {
+    readyState: 1,
+    meta: {
+      heartbeat: { awaitingPong: false, lastPingAt: 0, timer: null }
+    },
+    ping: () => { pingCount += 1; },
+    terminate: () => { terminated = true; }
+  };
+
+  assert.equal(network.checkOutboundHeartbeat(socket, 100), true);
+  assert.equal(pingCount, 1);
+  assert.equal(network.checkOutboundHeartbeat(socket, 121), false);
+  assert.equal(terminated, true);
+  assert.match(socket.lastError, /响应/);
+});
+
+test('petnet reconnect refreshes the ticket before opening another socket', async () => {
+  const network = manager('device-a');
+  network.reconnectBaseDelayMs = 1;
+  network.reconnectMaxDelayMs = 1;
+  const session = {
+    stopped: false,
+    url: 'wss://rooms.example.com/v1/rooms/room_old?ticket=old',
+    refreshUrl: async () => 'wss://rooms.example.com/v1/rooms/room_old?ticket=fresh',
+    attempt: 0,
+    timer: null,
+    reconnecting: false,
+    lastError: null
+  };
+  network.petnetSession = session;
+  const connections = [];
+  network.connect = (url, metadata) => connections.push({ url, metadata });
+
+  assert.equal(network.schedulePetnetReconnect(session, new Error('lost')), true);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.equal(connections.length, 1);
+  assert.match(connections[0].url, /ticket=fresh/);
+  assert.equal(connections[0].metadata.petnetSession, session);
+});
+
+test('main-process snapshot sequences remain monotonic across renderer sequence resets', () => {
+  const network = manager('device-a');
+  const baseline = network.localSequence;
+  const snapshot = {
+    petId: 'local',
+    ownerId: 'local',
+    seq: 1,
+    state: 'idle',
+    space: { u: 0.2, v: 0.4 }
+  };
+
+  network.updateLocalPet(snapshot);
+  const first = network.localSnapshot.seq;
+  network.updateLocalPet(snapshot);
+
+  assert.ok(first > baseline);
+  assert.ok(network.localSnapshot.seq > first);
 });
 
 test('disconnecting petnet closes only the active petnet connection', () => {

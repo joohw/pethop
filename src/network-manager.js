@@ -16,6 +16,10 @@ const DISCOVERY_TYPE = 'pethop.discovery';
 const DISCOVERY_VERSION = 1;
 const DISCOVERY_INTERVAL_MS = 2500;
 const DISCOVERY_STALE_MS = 10000;
+const HEARTBEAT_INTERVAL_MS = 8000;
+const HEARTBEAT_TIMEOUT_MS = 20000;
+const PETNET_RECONNECT_BASE_DELAY_MS = 1000;
+const PETNET_RECONNECT_MAX_DELAY_MS = 15000;
 const ALLOWED_INTERACTIONS = new Set(['punch', 'heart']);
 const ALLOWED_GAME_EVENTS = new Set([
   'session.start',
@@ -252,7 +256,10 @@ function validGameEvent(event) {
 }
 
 class PetRelayServer {
-  constructor() {
+  constructor({
+    heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
+    heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS
+  } = {}) {
     this.server = null;
     this.port = null;
     this.error = null;
@@ -269,6 +276,8 @@ class PetRelayServer {
     });
     this.sceneTimer = null;
     this.onStatus = () => {};
+    this.heartbeatIntervalMs = heartbeatIntervalMs;
+    this.heartbeatTimeoutMs = heartbeatTimeoutMs;
   }
 
   startRuntime() {
@@ -355,6 +364,7 @@ class PetRelayServer {
       displayName: null
     };
     this.clients.add(socket);
+    this.startSocketHeartbeat(socket);
     socket.on('message', (data) => this.handleMessage(socket, data));
     socket.on('close', () => {
       this.clients.delete(socket);
@@ -379,6 +389,44 @@ class PetRelayServer {
     });
     socket.on('error', () => this.onStatus());
     this.onStatus();
+  }
+
+  startSocketHeartbeat(socket) {
+    if (typeof socket.ping !== 'function' || typeof socket.terminate !== 'function') return;
+    const heartbeat = {
+      awaitingPong: false,
+      lastPingAt: 0,
+      timer: null
+    };
+    socket.meta.heartbeat = heartbeat;
+    socket.on('pong', () => {
+      heartbeat.awaitingPong = false;
+    });
+    heartbeat.timer = setInterval(
+      () => this.checkSocketHeartbeat(socket),
+      this.heartbeatIntervalMs
+    );
+    heartbeat.timer.unref?.();
+    socket.once('close', () => clearInterval(heartbeat.timer));
+  }
+
+  checkSocketHeartbeat(socket, now = Date.now()) {
+    const heartbeat = socket.meta?.heartbeat;
+    if (!heartbeat || !isOpen(socket)) return false;
+    if (heartbeat.awaitingPong && now - heartbeat.lastPingAt >= this.heartbeatTimeoutMs) {
+      socket.terminate();
+      return false;
+    }
+    if (heartbeat.awaitingPong) return true;
+    heartbeat.awaitingPong = true;
+    heartbeat.lastPingAt = now;
+    try {
+      socket.ping();
+      return true;
+    } catch {
+      socket.terminate();
+      return false;
+    }
   }
 
   handleMessage(socket, raw) {
@@ -687,7 +735,14 @@ class PetRelayServer {
 }
 
 class PetNetworkManager extends EventEmitter {
-  constructor({ identity, asset }) {
+  constructor({
+    identity,
+    asset,
+    heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
+    heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS,
+    reconnectBaseDelayMs = PETNET_RECONNECT_BASE_DELAY_MS,
+    reconnectMaxDelayMs = PETNET_RECONNECT_MAX_DELAY_MS
+  }) {
     super();
     this.identity = identity;
     this.asset = asset;
@@ -713,6 +768,12 @@ class PetNetworkManager extends EventEmitter {
     this.discoveryTimer = null;
     this.discoveryCleanupTimer = null;
     this.discoveredPeers = new Map();
+    this.heartbeatIntervalMs = heartbeatIntervalMs;
+    this.heartbeatTimeoutMs = heartbeatTimeoutMs;
+    this.reconnectBaseDelayMs = reconnectBaseDelayMs;
+    this.reconnectMaxDelayMs = reconnectMaxDelayMs;
+    this.petnetSession = null;
+    this.localSequence = Date.now() * 1000;
   }
 
   async startServer(port = NETWORK_PORT) {
@@ -742,9 +803,11 @@ class PetNetworkManager extends EventEmitter {
   }
 
   async stopAutomaticNetworking(reason = 'network-disabled') {
+    this.cancelPetnetReconnect(reason);
     await this.stopDiscovery();
     this.discoveredPeers.clear();
     for (const socket of this.outbound.values()) {
+      socket.meta.intentionalClose = true;
       if (socket.readyState !== WebSocket.CLOSING &&
           socket.readyState !== WebSocket.CLOSED) {
         socket.close(1000, reason);
@@ -909,10 +972,12 @@ class PetNetworkManager extends EventEmitter {
     });
   }
 
-  connectRemoteServer(value, { networkMode = 'lan' } = {}) {
+  connectRemoteServer(value, { networkMode = 'lan', metadata = {} } = {}) {
     const url = normalizeUrl(value);
+    if (networkMode !== 'petnet') this.cancelPetnetReconnect('server-switch');
     for (const [existingUrl, socket] of this.outbound) {
       if (socket.meta?.localRelay || existingUrl === url) continue;
+      socket.meta.intentionalClose = true;
       if (socket.readyState !== WebSocket.CLOSING &&
           socket.readyState !== WebSocket.CLOSED) {
         socket.close(1000, 'server-switch');
@@ -920,17 +985,38 @@ class PetNetworkManager extends EventEmitter {
       this.outbound.delete(existingUrl);
     }
     this.gameServerUrl = null;
-    return this.connect(url, { gameServer: true, manual: true, networkMode });
+    return this.connect(url, {
+      gameServer: true,
+      manual: true,
+      networkMode,
+      ...metadata
+    });
   }
 
-  connectPetnetServer(value) {
-    return this.connectRemoteServer(value, { networkMode: 'petnet' });
+  connectPetnetServer(value, { refreshUrl = null } = {}) {
+    this.cancelPetnetReconnect('server-switch');
+    const session = {
+      stopped: false,
+      url: normalizeUrl(value),
+      refreshUrl: typeof refreshUrl === 'function' ? refreshUrl : null,
+      attempt: 0,
+      timer: null,
+      reconnecting: false,
+      lastError: null
+    };
+    this.petnetSession = session;
+    return this.connectRemoteServer(session.url, {
+      networkMode: 'petnet',
+      metadata: { petnetSession: session }
+    });
   }
 
   disconnectPetnetServer() {
-    let disconnected = false;
+    let disconnected = Boolean(this.petnetSession && !this.petnetSession.stopped);
+    this.cancelPetnetReconnect('user-disconnect');
     for (const [url, socket] of this.outbound) {
       if (socket.meta?.networkMode !== 'petnet') continue;
+      socket.meta.intentionalClose = true;
       if (socket.readyState === WebSocket.CLOSING || socket.readyState === WebSocket.CLOSED) {
         continue;
       }
@@ -940,6 +1026,50 @@ class PetNetworkManager extends EventEmitter {
     }
     this.emitStatus();
     return disconnected;
+  }
+
+  cancelPetnetReconnect(reason = 'user-disconnect') {
+    const session = this.petnetSession;
+    if (!session) return false;
+    session.stopped = true;
+    session.lastError = reason;
+    if (session.timer) clearTimeout(session.timer);
+    session.timer = null;
+    session.reconnecting = false;
+    if (this.petnetSession === session) this.petnetSession = null;
+    return true;
+  }
+
+  schedulePetnetReconnect(session, error) {
+    if (!session || session.stopped || this.petnetSession !== session || session.timer) return false;
+    session.reconnecting = true;
+    session.lastError = error?.message || String(error || '连接已断开');
+    const delay = Math.min(
+      this.reconnectBaseDelayMs * (2 ** Math.min(session.attempt, 4)),
+      this.reconnectMaxDelayMs
+    );
+    session.attempt += 1;
+    session.timer = setTimeout(async () => {
+      session.timer = null;
+      if (session.stopped || this.petnetSession !== session) return;
+      try {
+        const refreshed = session.refreshUrl ? await session.refreshUrl() : session.url;
+        if (session.stopped || this.petnetSession !== session) return;
+        session.url = normalizeUrl(refreshed);
+        this.gameServerUrl = session.url;
+        this.connect(session.url, {
+          gameServer: true,
+          manual: true,
+          networkMode: 'petnet',
+          petnetSession: session
+        });
+      } catch (reconnectError) {
+        this.schedulePetnetReconnect(session, reconnectError);
+      }
+    }, delay);
+    session.timer.unref?.();
+    this.emitStatus();
+    return true;
   }
 
   waitForOutboundOpen(value, timeoutMs = 12_000) {
@@ -1051,6 +1181,7 @@ class PetNetworkManager extends EventEmitter {
     if (existing && existing.readyState !== WebSocket.CLOSED) {
       if (metadata.peerUserId) existing.meta.peerUserId = metadata.peerUserId;
       if (metadata.networkMode) existing.meta.networkMode = metadata.networkMode;
+      if (metadata.petnetSession) existing.meta.petnetSession = metadata.petnetSession;
       return url;
     }
 
@@ -1060,10 +1191,20 @@ class PetNetworkManager extends EventEmitter {
       peerUserId: metadata.peerUserId || null,
       localRelay: Boolean(metadata.localRelay),
       manual: Boolean(metadata.manual),
-      networkMode: metadata.networkMode || 'lan'
+      networkMode: metadata.networkMode || 'lan',
+      petnetSession: metadata.petnetSession || null,
+      intentionalClose: false,
+      heartbeat: null
     };
     this.outbound.set(url, socket);
     socket.on('open', () => {
+      this.startOutboundHeartbeat(socket);
+      if (socket.meta.petnetSession) {
+        socket.meta.petnetSession.attempt = 0;
+        socket.meta.petnetSession.reconnecting = false;
+        socket.meta.petnetSession.lastError = null;
+        socket.meta.petnetSession.url = url;
+      }
       this.send(socket, {
         type: 'hello',
         protocolVersion: PROTOCOL_VERSION,
@@ -1093,6 +1234,7 @@ class PetNetworkManager extends EventEmitter {
     });
     socket.on('message', (data) => this.handleOutboundMessage(socket, data));
     socket.on('close', () => {
+      this.stopOutboundHeartbeat(socket);
       const isCurrentSocket = this.outbound.get(url) === socket;
       if (isCurrentSocket) {
         this.outbound.delete(url);
@@ -1104,6 +1246,10 @@ class PetNetworkManager extends EventEmitter {
           this.emit('remote-pet-removed', petId);
         }
       }
+      const session = socket.meta.petnetSession;
+      if (session && !socket.meta.intentionalClose) {
+        this.schedulePetnetReconnect(session, new Error(socket.lastError || '连接意外断开'));
+      }
       this.emitStatus();
     });
     socket.on('error', (error) => {
@@ -1114,10 +1260,58 @@ class PetNetworkManager extends EventEmitter {
     return url;
   }
 
+  startOutboundHeartbeat(socket) {
+    if (socket.meta.heartbeat ||
+        typeof socket.ping !== 'function' ||
+        typeof socket.terminate !== 'function') return;
+    const heartbeat = {
+      awaitingPong: false,
+      lastPingAt: 0,
+      timer: null
+    };
+    socket.meta.heartbeat = heartbeat;
+    socket.on('pong', () => {
+      heartbeat.awaitingPong = false;
+    });
+    heartbeat.timer = setInterval(
+      () => this.checkOutboundHeartbeat(socket),
+      this.heartbeatIntervalMs
+    );
+    heartbeat.timer.unref?.();
+  }
+
+  stopOutboundHeartbeat(socket) {
+    if (socket.meta?.heartbeat?.timer) clearInterval(socket.meta.heartbeat.timer);
+    if (socket.meta) socket.meta.heartbeat = null;
+  }
+
+  checkOutboundHeartbeat(socket, now = Date.now()) {
+    const heartbeat = socket.meta?.heartbeat;
+    if (!heartbeat || !isOpen(socket)) return false;
+    if (heartbeat.awaitingPong && now - heartbeat.lastPingAt >= this.heartbeatTimeoutMs) {
+      socket.lastError = '连接失去响应';
+      this.emitStatus();
+      socket.terminate();
+      return false;
+    }
+    if (heartbeat.awaitingPong) return true;
+    heartbeat.awaitingPong = true;
+    heartbeat.lastPingAt = now;
+    try {
+      socket.ping();
+      return true;
+    } catch (error) {
+      socket.lastError = error.message;
+      socket.terminate();
+      return false;
+    }
+  }
+
   disconnect(value) {
     const url = normalizeUrl(value);
     const socket = this.outbound.get(url);
     if (!socket) return false;
+    socket.meta.intentionalClose = true;
     socket.close(1000, 'user-disconnect');
     return true;
   }
@@ -1190,7 +1384,10 @@ class PetNetworkManager extends EventEmitter {
 
   updateLocalPet(snapshot) {
     if (!this.validPet(snapshot)) return;
-    const pet = this.withLocalIdentity(snapshot);
+    const pet = {
+      ...this.withLocalIdentity(snapshot),
+      seq: this.nextLocalSequence()
+    };
     this.localSnapshot = pet;
     for (const socket of this.outbound.values()) {
       this.send(socket, { type: 'pet.snapshot', pet });
@@ -1205,6 +1402,7 @@ class PetNetworkManager extends EventEmitter {
       ownerId: this.identity.userId,
       displayName: this.identity.displayName,
       protocolVersion: PROTOCOL_VERSION,
+      seq: this.nextLocalSequence(),
       ...(this.asset?.hash ? { assetHash: this.asset.hash } : {})
     };
     const previous = this.localPose;
@@ -1213,6 +1411,11 @@ class PetNetworkManager extends EventEmitter {
     const message = { type: 'pet.pose', pose: accepted };
     for (const socket of this.outbound.values()) this.send(socket, message);
     return true;
+  }
+
+  nextLocalSequence(now = Date.now()) {
+    this.localSequence = Math.max(this.localSequence + 1, now * 1000);
+    return this.localSequence;
   }
 
   setAsset(asset) {
@@ -1418,6 +1621,30 @@ class PetNetworkManager extends EventEmitter {
   }
 
   status() {
+    const outbound = [...this.outbound.entries()]
+      .filter(([, socket]) => !socket.meta?.localRelay)
+      .map(([url, socket]) => ({
+        url,
+        state: ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'][socket.readyState] || 'UNKNOWN',
+        error: socket.lastError || socket.meta.petnetSession?.lastError || null,
+        peerUserId: socket.meta?.peerUserId || null,
+        manual: Boolean(socket.meta?.manual),
+        networkMode: socket.meta?.networkMode || 'lan',
+        reconnecting: Boolean(socket.meta?.petnetSession?.reconnecting)
+      }));
+    const reconnectSession = this.petnetSession;
+    if (reconnectSession && !reconnectSession.stopped &&
+        !outbound.some((connection) => connection.networkMode === 'petnet')) {
+      outbound.push({
+        url: reconnectSession.url,
+        state: 'CONNECTING',
+        error: reconnectSession.lastError,
+        peerUserId: null,
+        manual: true,
+        networkMode: 'petnet',
+        reconnecting: true
+      });
+    }
     return {
       identity: this.identity,
       server: {
@@ -1427,16 +1654,7 @@ class PetNetworkManager extends EventEmitter {
         error: this.relayServer.error
       },
       inboundCount: this.relayServer.countClientsExcept(this.identity.userId),
-      outbound: [...this.outbound.entries()]
-        .filter(([, socket]) => !socket.meta?.localRelay)
-        .map(([url, socket]) => ({
-          url,
-          state: ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'][socket.readyState] || 'UNKNOWN',
-          error: socket.lastError || null,
-          peerUserId: socket.meta?.peerUserId || null,
-          manual: Boolean(socket.meta?.manual),
-          networkMode: socket.meta?.networkMode || 'lan'
-        })),
+      outbound,
       discovery: {
         running: Boolean(this.discoverySocket && this.discoveryPort),
         port: this.discoveryPort,

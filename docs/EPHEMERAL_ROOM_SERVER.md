@@ -81,6 +81,8 @@ npm run server
 | `PETHOP_PENDING_ROOM_TTL_MS` | `300000` | 从未加入的房间元数据保留毫秒数 |
 | `PETHOP_CONNECTION_TICKET_TTL_MS` | `300000` | WebSocket 连接票据有效期 |
 
+连接票据只限制 WebSocket 握手开始时间，不限制已建立连接的持续时间。房间节点和桌面端使用双向 ping/pong 清理半断开连接；桌面端自动重连时会通过房间节点或控制面重新签发票据，密码只保留在当前进程内存中。
+
 生产环境应在反向代理或云负载均衡器处终止 TLS，对外只提供 `https://` 和 `wss://`。
 
 ## Go 实现建议

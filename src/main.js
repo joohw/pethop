@@ -16,10 +16,12 @@ const { alignDesktopBoundsToViewport } = require('./screen-space');
 const { PetNetworkManager } = require('./network-manager');
 const {
   createPetnetRoom,
+  issuePetnetRoomTicket,
   joinPetnetRoom,
   loginPetnet,
   normalizePetnetServerUrl,
-  removePetnetRoomPassword
+  removePetnetRoomPassword,
+  roomConnectionFromWebSocketUrl
 } = require('./petnet-client');
 const { checkDesktopUpdate, downloadAndLaunchDesktopUpdate } = require('./desktop-update');
 const { gameLabel, isNetworkGame } = require('./game-catalog');
@@ -1636,11 +1638,33 @@ async function loginToPetnet() {
   });
 }
 
-async function connectToPetnetServer(value) {
+async function connectToPetnetServer(value, { refreshUrl = null } = {}) {
   if (!networkManager) throw new Error('网络服务尚未初始化');
-  const url = networkManager.connectPetnetServer(value);
+  const url = networkManager.connectPetnetServer(value, { refreshUrl });
   await networkManager.waitForOutboundOpen(url);
   return url;
+}
+
+function directPetnetRefreshUrl(value) {
+  try {
+    const connection = roomConnectionFromWebSocketUrl(value);
+    return async () => (await issuePetnetRoomTicket(connection)).websocketUrl;
+  } catch {
+    return null;
+  }
+}
+
+function managedPetnetRefreshUrl({ roomId, password }) {
+  return async () => {
+    const session = await loginToPetnet();
+    const room = await joinPetnetRoom({
+      roomId,
+      password,
+      serverUrl: petnetControlServerUrl,
+      accessToken: session.accessToken
+    });
+    return room.websocketUrl;
+  };
 }
 
 ipcMain.handle('petnet:connect-url', async (_event, value) => {
@@ -1648,7 +1672,12 @@ ipcMain.handle('petnet:connect-url', async (_event, value) => {
     if (typeof value !== 'string' || value.length > 2048) {
       throw new Error('宠联网房间地址无效');
     }
-    return { ok: true, url: await connectToPetnetServer(value) };
+    return {
+      ok: true,
+      url: await connectToPetnetServer(value, {
+        refreshUrl: directPetnetRefreshUrl(value)
+      })
+    };
   } catch (error) {
     return { ok: false, error: error.message };
   }
@@ -1673,7 +1702,12 @@ ipcMain.handle('petnet:create-room', async (_event, options) => {
       serverUrl: petnetControlServerUrl,
       accessToken: session.accessToken
     });
-    await connectToPetnetServer(room.websocketUrl);
+    await connectToPetnetServer(room.websocketUrl, {
+      refreshUrl: managedPetnetRefreshUrl({
+        roomId: room.roomId,
+        password: options?.password
+      })
+    });
     return {
       ok: true,
       value: {
@@ -1700,7 +1734,12 @@ ipcMain.handle('petnet:join-room', async (_event, options) => {
       serverUrl: petnetControlServerUrl,
       accessToken: session.accessToken
     });
-    await connectToPetnetServer(room.websocketUrl);
+    await connectToPetnetServer(room.websocketUrl, {
+      refreshUrl: managedPetnetRefreshUrl({
+        roomId: room.roomId,
+        password: options?.password
+      })
+    });
     return {
       ok: true,
       value: {

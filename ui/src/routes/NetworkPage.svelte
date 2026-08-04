@@ -39,7 +39,9 @@
   );
   const petnetConnected = $derived(petnetConnection?.state === 'OPEN');
   const petnetRoomVisible = $derived(
-    petnetConnection?.state === 'OPEN' || petnetConnection?.state === 'CLOSING'
+    petnetConnection?.state === 'OPEN' ||
+      petnetConnection?.state === 'CLOSING' ||
+      Boolean(petnetConnection?.reconnecting)
   );
   const discoveryReady = $derived(
     Boolean(status?.lanDiscoveryEnabled && status.discovery.running)
@@ -52,7 +54,7 @@
     );
     if (currentPetnetConnection) petnetAddress = currentPetnetConnection.url;
     else currentRoom = null;
-    if (currentPetnetConnection?.error) {
+    if (currentPetnetConnection?.error && !currentPetnetConnection.reconnecting) {
       message = '';
       error = `宠联网连接失败：${currentPetnetConnection.error}`;
     }
@@ -297,6 +299,8 @@
             <strong>
               {petnetConnection?.state === 'OPEN'
                 ? '已连接宠联网房间'
+                : petnetConnection?.reconnecting
+                  ? '正在重新连接宠联网房间'
                 : petnetConnection?.state === 'CONNECTING'
                   ? '正在连接宠联网房间'
                   : '尚未连接宠联网房间'}
