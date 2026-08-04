@@ -35,6 +35,8 @@
   const GRAVITY = 920;
   const SLING_STOP_SPEED = 55;
   const SLING_RETURN_SPEED = 180;
+  const PUNCH_KNOCKBACK_DURATION = 0.34;
+  const PUNCH_RETURN_SPEED = 72;
 
   const State = Object.freeze({
     SLING_READY: 'sling-ready',
@@ -101,9 +103,7 @@
     State.FLY_RISE_RIGHT,
     State.FLY_FALL_LEFT,
     State.FLY_FALL_RIGHT,
-    State.IMPACT,
-    State.PUNCHED_LEFT,
-    State.PUNCHED_RIGHT
+    State.IMPACT
   ]);
 
   const aimingStates = new Set([State.AIM_LEFT, State.AIM_RIGHT, State.AIM_UP]);
@@ -148,6 +148,7 @@
   let slingshotActive = false;
   let slingshotLaunched = false;
   let gameWorldSpace = null;
+  let punchReturnTarget = null;
 
   const NETWORK_SYNCED_GAME_IDS = new Set(NETWORK_GAME_IDS);
   const advertisedGameSessions = new Map();
@@ -214,6 +215,11 @@
     transition(next, reason = '') {
       if (!stateLabels[next]) throw new Error(`Unknown pet state: ${next}`);
       if (next === this.state) return;
+      if (punchReturnTarget &&
+          reason !== 'remote-punch' &&
+          reason !== 'punch-return-start') {
+        punchReturnTarget = null;
+      }
       this.previous = this.state;
       this.state = next;
       this.age = 0;
@@ -911,15 +917,21 @@
       } else if (event.action === 'punch') {
         const actor = remotePets.get(event.actorPetId);
         const punchedLeft = actor && actor.x > pet.x;
+        punchReturnTarget = { x: pet.x, y: pet.y };
+        slingshotActive = false;
+        slingshotLaunched = false;
         pet.flightAge = 0;
         pet.vx = punchedLeft ? -520 : 520;
-        pet.vy = -430;
+        pet.vy = 0;
         settleTime = 0;
         pet.squish = 1;
-        fsm.transition(
-          punchedLeft ? State.PUNCHED_LEFT : State.PUNCHED_RIGHT,
-          'remote-punch'
-        );
+        const punchState = punchedLeft ? State.PUNCHED_LEFT : State.PUNCHED_RIGHT;
+        if (fsm.state === punchState) {
+          fsm.age = 0;
+          fsm.reason = 'remote-punch';
+        } else {
+          fsm.transition(punchState, 'remote-punch');
+        }
       }
       return;
     }
@@ -1425,8 +1437,6 @@
       if (fsm.age > 1.15) fsm.syncAirborne();
     } else if (fsm.state === State.IMPACT) {
       if (fsm.age > 0.13) fsm.syncAirborne();
-    } else if (fsm.state === State.PUNCHED_LEFT || fsm.state === State.PUNCHED_RIGHT) {
-      if (fsm.age > 0.34) fsm.syncAirborne();
     } else {
       const expected = pet.vy < -35
         ? (pet.vx < 0 ? State.FLY_RISE_LEFT : State.FLY_RISE_RIGHT)
@@ -1442,6 +1452,49 @@
         fsm.transition(State.LANDING, 'flight-settled');
       }
     }
+  }
+
+  function updatePunchReaction(dt) {
+    if (!punchReturnTarget) {
+      fsm.transition(State.IDLE, 'punch-return-missing');
+      return;
+    }
+    pet.prevX = pet.x;
+    pet.prevY = pet.y;
+    pet.vy = 0;
+    pet.y = punchReturnTarget.y;
+    pet.x += pet.vx * dt;
+    pet.vx *= Math.pow(0.94, dt * 60);
+    if (fsm.age < PUNCH_KNOCKBACK_DURATION) return;
+    pet.vx = 0;
+    const dx = punchReturnTarget.x - pet.x;
+    if (Math.abs(dx) < 0.5) {
+      pet.x = punchReturnTarget.x;
+      punchReturnTarget = null;
+      fsm.transition(State.IDLE, 'punch-returned');
+      return;
+    }
+    fsm.transition(dx < 0 ? State.WALK_LEFT : State.WALK_RIGHT, 'punch-return-start');
+  }
+
+  function movePunchReturn(dt) {
+    if (!punchReturnTarget) return false;
+    const dx = punchReturnTarget.x - pet.x;
+    const step = PUNCH_RETURN_SPEED * dt;
+    pet.prevX = pet.x;
+    pet.prevY = pet.y;
+    pet.vx = 0;
+    pet.vy = 0;
+    pet.y = punchReturnTarget.y;
+    if (Math.abs(dx) <= step || Math.abs(dx) < 0.5) {
+      pet.x = punchReturnTarget.x;
+      punchReturnTarget = null;
+      fsm.transition(State.IDLE, 'punch-returned');
+      return true;
+    }
+    pet.direction = dx < 0 ? -1 : 1;
+    pet.x += pet.direction * step;
+    return true;
   }
 
   function updateGrounded(dt) {
@@ -1473,6 +1526,7 @@
     } else if (fsm.state === State.DIZZY && fsm.age > 1.8) {
       fsm.transition(State.IDLE, 'dizzy-complete');
     } else if (fsm.state === State.WALK_LEFT || fsm.state === State.WALK_RIGHT) {
+      if (movePunchReturn(dt)) return;
       const display = selectedDisplay();
       const movement = window.PetScreenSpace.movementBounds(display);
       const shape = currentPetCollisionShape();
@@ -1510,9 +1564,12 @@
   function updateDefaultDesktop(dt) {
     const walkingBeforeUpdate = fsm.state === State.WALK_LEFT || fsm.state === State.WALK_RIGHT;
     const walkingDirection = pet.direction;
+    const punchRecoveringBeforeUpdate = Boolean(punchReturnTarget);
     fsm.tick(dt);
     pet.squish = Math.max(0, pet.squish - dt * 4.7);
-    if (fsm.state === State.HEART) {
+    if (fsm.state === State.PUNCHED_LEFT || fsm.state === State.PUNCHED_RIGHT) {
+      updatePunchReaction(dt);
+    } else if (fsm.state === State.HEART) {
       if (pet.reactionAirborne) updateAirborne(dt);
       else if (fsm.age > 1.15) fsm.transition(State.IDLE, 'heart-complete');
     } else if (airborneStates.has(fsm.state)) updateAirborne(dt);
@@ -1522,11 +1579,13 @@
       updateGrounded(dt);
     }
 
-    const contacts = petCollisionEngine.resolve(
-      pet,
-      remotePets,
-      walkingBeforeUpdate ? { vx: walkingDirection * 36, vy: 0 } : null
-    );
+    const contacts = punchRecoveringBeforeUpdate
+      ? []
+      : petCollisionEngine.resolve(
+        pet,
+        remotePets,
+        walkingBeforeUpdate ? { vx: walkingDirection * 36, vy: 0 } : null
+      );
     if (walkingBeforeUpdate && contacts.length > 0 &&
         fsm.state !== State.IMPACT &&
         fsm.state !== State.PUNCHED_LEFT &&
