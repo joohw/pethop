@@ -271,6 +271,29 @@ class PetRelayServer {
     this.onStatus = () => {};
   }
 
+  startRuntime() {
+    if (this.sceneTimer) return;
+    this.sceneCoordinator.lastAdvanceAt = Date.now();
+    this.sceneTimer = setInterval(
+      () => this.sceneCoordinator.advance(),
+      SERVER_SCENE_INTERVAL_MS
+    );
+  }
+
+  dispose(reason = 'server-stop') {
+    if (this.sceneTimer) clearInterval(this.sceneTimer);
+    this.sceneTimer = null;
+    this.sceneCoordinator.stopAll(reason);
+    for (const socket of this.clients) socket.close(1001, reason);
+    this.clients.clear();
+    this.pets.clear();
+    this.poses.clear();
+    this.assets.clear();
+    this.activeGameSessions.clear();
+    this.activeSceneStates.clear();
+    this.serverEventSequences.clear();
+  }
+
   async start(port = NETWORK_PORT) {
     const requestedPort = Number(port);
     if (!Number.isInteger(requestedPort) ||
@@ -304,11 +327,7 @@ class PetRelayServer {
           this.error = error.message;
           this.onStatus();
         });
-        this.sceneCoordinator.lastAdvanceAt = Date.now();
-        this.sceneTimer = setInterval(
-          () => this.sceneCoordinator.advance(),
-          SERVER_SCENE_INTERVAL_MS
-        );
+        this.startRuntime();
         this.onStatus();
         resolve();
       };
@@ -318,22 +337,13 @@ class PetRelayServer {
   }
 
   async stop() {
-    if (!this.server) return;
-    if (this.sceneTimer) clearInterval(this.sceneTimer);
-    this.sceneTimer = null;
-    this.sceneCoordinator.stopAll('server-stop');
     const server = this.server;
     this.server = null;
     this.port = null;
-    for (const socket of this.clients) socket.close(1001, 'server-restart');
-    this.clients.clear();
-    this.pets.clear();
-    this.poses.clear();
-    this.assets.clear();
-    this.activeGameSessions.clear();
-    this.activeSceneStates.clear();
-    this.serverEventSequences.clear();
-    await new Promise((resolve) => server.close(() => resolve()));
+    this.dispose(server ? 'server-restart' : 'server-stop');
+    if (server) {
+      await new Promise((resolve) => server.close(() => resolve()));
+    }
     this.onStatus();
   }
 

@@ -1,0 +1,209 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { WebSocket } = require('ws');
+const { PROTOCOL_VERSION } = require('../src/network-manager');
+const {
+  DEFAULT_PORT,
+  createEphemeralRoomServer
+} = require('../server/room-server/room-server');
+
+test('petnet room node uses its independent port by default', () => {
+  assert.equal(DEFAULT_PORT, 17001);
+});
+
+function waitUntil(predicate, timeoutMs = 2000) {
+  return new Promise((resolve, reject) => {
+    const startedAt = Date.now();
+    const check = () => {
+      if (predicate()) return resolve();
+      if (Date.now() - startedAt >= timeoutMs) {
+        reject(new Error('condition timed out'));
+        return;
+      }
+      setTimeout(check, 10);
+    };
+    check();
+  });
+}
+
+function openWebSocket(url) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url);
+    socket.once('open', () => resolve(socket));
+    socket.once('error', reject);
+  });
+}
+
+function closeWebSocket(socket) {
+  if (!socket || socket.readyState === WebSocket.CLOSED) return Promise.resolve();
+  return new Promise((resolve) => {
+    socket.once('close', resolve);
+    socket.close(1000, 'test-complete');
+  });
+}
+
+function sendHello(socket, suffix) {
+  socket.send(JSON.stringify({
+    type: 'hello',
+    protocolVersion: PROTOCOL_VERSION,
+    userId: `owner-${suffix}`,
+    petId: `pet-${suffix}`,
+    displayName: suffix
+  }));
+}
+
+async function issueRoom(baseUrl, password) {
+  const response = await fetch(`${baseUrl}/v1/rooms`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(password === undefined ? {} : { password })
+  });
+  assert.equal(response.status, 201);
+  return response.json();
+}
+
+test('ephemeral room server isolates rooms and deletes them when empty', async () => {
+  const roomServer = createEphemeralRoomServer({
+    host: '127.0.0.1',
+    port: 0,
+    secret: 'test-secret-that-is-at-least-thirty-two-bytes'
+  });
+  const sockets = [];
+  try {
+    const address = await roomServer.listen();
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const wsBaseUrl = `ws://127.0.0.1:${address.port}`;
+    const roomA = await issueRoom(baseUrl);
+    const roomB = await issueRoom(baseUrl);
+
+    assert.equal(roomServer.registry.status().roomCount, 0);
+
+    const alpha = await openWebSocket(`${wsBaseUrl}${roomA.websocketPath}`);
+    const beta = await openWebSocket(`${wsBaseUrl}${roomA.websocketPath}`);
+    const gamma = await openWebSocket(`${wsBaseUrl}${roomB.websocketPath}`);
+    sockets.push(alpha, beta, gamma);
+    sendHello(alpha, 'alpha');
+    sendHello(beta, 'beta');
+    sendHello(gamma, 'gamma');
+    await waitUntil(() => roomServer.registry.status().roomCount === 2);
+
+    const betaMessages = [];
+    const gammaMessages = [];
+    beta.on('message', (data) => betaMessages.push(JSON.parse(data.toString('utf8'))));
+    gamma.on('message', (data) => gammaMessages.push(JSON.parse(data.toString('utf8'))));
+    alpha.send(JSON.stringify({
+      type: 'pet.snapshot',
+      pet: {
+        ownerId: 'owner-alpha',
+        petId: 'pet-alpha',
+        seq: 1,
+        state: 'idle',
+        space: { u: 0.25, v: 0.5 }
+      }
+    }));
+
+    await waitUntil(() => betaMessages.some((message) =>
+      message.type === 'pet.snapshot' && message.pet.petId === 'pet-alpha'
+    ));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(gammaMessages.some((message) => message.pet?.petId === 'pet-alpha'), false);
+
+    await closeWebSocket(gamma);
+    await waitUntil(() => roomServer.registry.status().roomCount === 1);
+    assert.equal(roomServer.registry.rooms.has(roomB.roomId), false);
+
+    await Promise.all([closeWebSocket(alpha), closeWebSocket(beta)]);
+    await waitUntil(() => roomServer.registry.status().roomCount === 0);
+    assert.equal(roomServer.registry.status().connectionCount, 0);
+    assert.equal(roomServer.access.rooms.has(roomA.roomId), false);
+  } finally {
+    await Promise.all(sockets.map(closeWebSocket));
+    await roomServer.close();
+  }
+});
+
+test('password rooms require the password and owners can remove it', async () => {
+  const roomServer = createEphemeralRoomServer({
+    host: '127.0.0.1',
+    port: 0,
+    secret: 'password-test-secret-that-is-at-least-32-bytes'
+  });
+  try {
+    const address = await roomServer.listen();
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const room = await issueRoom(baseUrl, 'owl-secret');
+    assert.equal(room.hasPassword, true);
+    assert.equal(typeof room.ownerToken, 'string');
+
+    const wrongPassword = await fetch(
+      `${baseUrl}/v1/rooms/${room.roomId}/connection-ticket`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ password: 'wrong-secret' })
+      }
+    );
+    assert.equal(wrongPassword.status, 403);
+
+    const correctPassword = await fetch(
+      `${baseUrl}/v1/rooms/${room.roomId}/connection-ticket`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ password: 'owl-secret' })
+      }
+    );
+    assert.equal(correctPassword.status, 200);
+    assert.match((await correctPassword.json()).websocketPath, /\?ticket=/);
+
+    const invalidOwner = await fetch(
+      `${baseUrl}/v1/rooms/${room.roomId}/password`,
+      { method: 'DELETE', headers: { authorization: 'Bearer invalid' } }
+    );
+    assert.equal(invalidOwner.status, 401);
+
+    const removed = await fetch(`${baseUrl}/v1/rooms/${room.roomId}/password`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${room.ownerToken}` }
+    });
+    assert.equal(removed.status, 200);
+    assert.equal((await removed.json()).hasPassword, false);
+
+    const passwordlessTicket = await fetch(
+      `${baseUrl}/v1/rooms/${room.roomId}/connection-ticket`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}'
+      }
+    );
+    assert.equal(passwordlessTicket.status, 200);
+  } finally {
+    await roomServer.close();
+  }
+});
+
+test('ephemeral room server rejects an invalid room token', async () => {
+  const roomServer = createEphemeralRoomServer({
+    host: '127.0.0.1',
+    port: 0,
+    secret: 'another-test-secret-that-is-at-least-32-bytes'
+  });
+  try {
+    const address = await roomServer.listen();
+    const roomId = `room_${randomUUID().replaceAll('-', '')}`;
+    const statusCode = await new Promise((resolve, reject) => {
+      const socket = new WebSocket(
+        `ws://127.0.0.1:${address.port}/v1/rooms/${roomId}?token=invalid`
+      );
+      socket.once('unexpected-response', (_request, response) => resolve(response.statusCode));
+      socket.once('open', () => reject(new Error('invalid token was accepted')));
+      socket.once('error', () => {});
+    });
+    assert.equal(statusCode, 401);
+    assert.equal(roomServer.registry.status().roomCount, 0);
+  } finally {
+    await roomServer.close();
+  }
+});
