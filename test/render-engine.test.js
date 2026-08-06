@@ -177,6 +177,29 @@ test('canvas renderer draws the development boundary inside the selected display
   assert.deepEqual(rectangles, []);
 });
 
+test('canvas renderer draws a clickable local update prompt above the display name', () => {
+  const labels = [];
+  const noop = () => {};
+  const context = {
+    save: noop,
+    restore: noop,
+    beginPath: noop,
+    roundRect: noop,
+    fill: noop,
+    fillText: (label) => labels.push(label),
+    measureText: (label) => ({ width: String(label).length * 6 })
+  };
+  const renderer = new PetCanvasRenderer({ context, petSize: 88 });
+
+  const bounds = renderer.drawLocalUpdatePrompt('2.0.126', 120, 180);
+
+  assert.deepEqual(labels, ['发现新版本 v2.0.126 · 点击更新']);
+  assert.equal(bounds.y, 84);
+  assert.equal(bounds.height, 22);
+  assert.equal(bounds.x + bounds.width / 2, 120);
+  assert.equal(renderer.drawLocalUpdatePrompt('', 120, 180), null);
+});
+
 test('canvas renderer draws the active collision ellipse only in development mode', () => {
   const ellipses = [];
   const calls = [];

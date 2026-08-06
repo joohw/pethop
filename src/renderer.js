@@ -9,6 +9,8 @@
   const remoteFallbackSprite = new Image();
   remoteFallbackSprite.src = '../assets/pet.png';
   let localDisplayName = '我的宠物';
+  let desktopUpdateStatus = { available: false, latestVersion: null, installing: false };
+  let updatePromptBounds = null;
   let localAnimations = new Map();
   let localPetStates = {};
   let canvasPhysics = null;
@@ -164,6 +166,7 @@
   let previousPointer = { x: 0, y: 0 };
   let settleTime = 0;
   let petHovered = false;
+  let updatePromptHovered = false;
   let remoteHovered = null;
   let networkSequence = 0;
   let receivedDesktopBounds = false;
@@ -1206,7 +1209,14 @@
   }
 
   function hitTest(x, y) {
-    return petHitTest(x, y) || Boolean(remotePetAt(x, y));
+    return updatePromptHitTest(x, y) || petHitTest(x, y) || Boolean(remotePetAt(x, y));
+  }
+
+  function updatePromptHitTest(x, y) {
+    const bounds = updatePromptBounds;
+    return Boolean(bounds &&
+      x >= bounds.x && x <= bounds.x + bounds.width &&
+      y >= bounds.y && y <= bounds.y + bounds.height);
   }
 
   function setInteractive(value) {
@@ -1302,13 +1312,18 @@
       setInteractive(true);
       return;
     }
+    updatePromptHovered = updatePromptHitTest(event.clientX, event.clientY);
     petHovered = petHitTest(event.clientX, event.clientY);
     remoteHovered = remotePetAt(event.clientX, event.clientY)?.petId || null;
     if (pointerMode) updatePointer(event);
-    else setInteractive(petHovered || Boolean(remoteHovered));
+    else setInteractive(updatePromptHovered || petHovered || Boolean(remoteHovered));
   });
 
   window.addEventListener('mousedown', (event) => {
+    if (event.button === 0 && updatePromptHitTest(event.clientX, event.clientY)) {
+      window.desktopPet.openDesktopUpdate();
+      return;
+    }
     if (isKeyboardGameActive()) {
       if (event.button === 0) {
         gameRuntime.input({ control: 'jump', phase: 'trigger' });
@@ -1896,6 +1911,14 @@
 
   function drawLocalDisplayName(x, y, renderHeight = PET_SIZE) {
     petCanvasRenderer.drawLocalDisplayName(localDisplayName, x, y, renderHeight);
+    updatePromptBounds = desktopUpdateStatus.available
+      ? petCanvasRenderer.drawLocalUpdatePrompt(
+          desktopUpdateStatus.latestVersion,
+          x,
+          y,
+          renderHeight
+        )
+      : null;
   }
 
   function drawPet(now) {
@@ -1912,6 +1935,15 @@
       displayName: localDisplayName,
       showName: gameRuntime.active?.gameId === 'default'
     });
+    if (gameRuntime.active?.gameId === 'default') {
+      updatePromptBounds = desktopUpdateStatus.available
+        ? petCanvasRenderer.drawLocalUpdatePrompt(
+            desktopUpdateStatus.latestVersion,
+            pet.x,
+            pet.y + pose.bob
+          )
+        : null;
+    }
   }
 
   function drawRemotePets(now) {
@@ -1949,6 +1981,7 @@
     window.__petDebug.petCollisionEngine = true;
     window.__petDebug.collisionEngineSelfTestPassed = collisionEngineSelfTestPassed;
     window.__petDebug.petCollisionCount = canvasPhysics.collisionCount;
+    window.__petDebug.desktopUpdatePromptVisible = Boolean(updatePromptBounds);
   }
 
   function drawDevelopmentDisplayBoundary() {
@@ -2031,6 +2064,14 @@
   });
   window.desktopPet.onDisplayName((value) => {
     if (typeof value === 'string' && value.trim()) localDisplayName = value.trim();
+  });
+  window.desktopPet.getDesktopUpdateStatus().then((status) => {
+    if (status && typeof status === 'object') desktopUpdateStatus = status;
+  });
+  window.desktopPet.onDesktopUpdateStatus((status) => {
+    if (!status || typeof status !== 'object') return;
+    desktopUpdateStatus = status;
+    if (!status.available) updatePromptBounds = null;
   });
   window.desktopPet.onCommand((command) => {
     if (command === 'default:slingshot:start') {

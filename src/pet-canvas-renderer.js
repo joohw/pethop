@@ -32,7 +32,7 @@
 
     drawBadge(label, x, y, colors = {}) {
       const text = String(label || '').trim();
-      if (!text) return;
+      if (!text) return null;
       const ctx = this.context;
       ctx.save();
       ctx.font = '600 12px "Segoe UI", sans-serif';
@@ -47,12 +47,22 @@
       ctx.fillStyle = colors.foreground || '#f4f8ff';
       ctx.fillText(text, x, y + 0.5);
       ctx.restore();
+      return { x: x - width / 2, y: y - height / 2, width, height };
     }
 
     drawLocalDisplayName(displayName, x, y, renderHeight = this.petSize) {
-      this.drawBadge(displayName, x, y - renderHeight / 2 - 15, {
+      return this.drawBadge(displayName, x, y - renderHeight / 2 - 15, {
         background: 'rgba(84, 48, 18, 0.88)',
         foreground: '#fff1d5'
+      });
+    }
+
+    drawLocalUpdatePrompt(latestVersion, x, y, renderHeight = this.petSize) {
+      const version = String(latestVersion || '').trim();
+      if (!version) return null;
+      return this.drawBadge(`发现新版本 v${version} · 点击更新`, x, y - renderHeight / 2 - 41, {
+        background: 'rgba(174, 65, 31, 0.94)',
+        foreground: '#fff7e8'
       });
     }
 

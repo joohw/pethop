@@ -123,4 +123,5 @@ export interface Result<T = undefined> {
 export interface NavigatePayload {
   route: string;
   focusDisplayName?: boolean;
+  confirmDesktopUpdate?: boolean;
 }

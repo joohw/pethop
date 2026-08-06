@@ -185,8 +185,13 @@ function desktopUpdateStatus() {
 }
 
 function sendDesktopUpdateStatus() {
-  if (!managementWindow || managementWindow.isDestroyed()) return;
-  managementWindow.webContents.send('update:status', desktopUpdateStatus());
+  const status = desktopUpdateStatus();
+  if (managementWindow && !managementWindow.isDestroyed()) {
+    managementWindow.webContents.send('update:status', status);
+  }
+  if (overlay && !overlay.isDestroyed()) {
+    overlay.webContents.send('desktop-update:status', status);
+  }
 }
 
 function selectDisplay(displayId) {
@@ -903,9 +908,12 @@ function managementRoute(value) {
   return '/petnet';
 }
 
-function showManagementWindow(route = '/petnet', { focusDisplayName = false } = {}) {
+function showManagementWindow(
+  route = '/petnet',
+  { focusDisplayName = false, confirmDesktopUpdate = false } = {}
+) {
   const targetRoute = managementRoute(route);
-  const navigation = { route: targetRoute, focusDisplayName };
+  const navigation = { route: targetRoute, focusDisplayName, confirmDesktopUpdate };
   if (managementWindow && !managementWindow.isDestroyed()) {
     managementWindow.show();
     managementWindow.focus();
@@ -1005,6 +1013,7 @@ function createOverlay() {
   overlay.webContents.on('did-finish-load', () => {
     sendDesktopBounds();
     sendPetProfile();
+    sendDesktopUpdateStatus();
     if (smokeTest) {
       setTimeout(async () => {
         try {
@@ -1348,21 +1357,23 @@ function createOverlay() {
   overlay.on('hide', refreshTrayMenu);
 }
 
-async function installAvailableDesktopUpdate() {
+async function installAvailableDesktopUpdate({ confirmed = false } = {}) {
   const update = availableDesktopUpdate;
   if (!update || desktopUpdateDialogOpen || desktopUpdateInstallInProgress) return;
   desktopUpdateDialogOpen = true;
   try {
-    const choice = await dialog.showMessageBox(overlay, {
-      type: 'info',
-      buttons: ['下载并安装', '稍后'],
-      defaultId: 0,
-      cancelId: 1,
-      title: '发现桌宠更新',
-      message: `发现 v${update.latestVersion}，当前版本为 v${update.currentVersion}。`,
-      detail: '安装包会先下载并校验 SHA-256；校验成功后，应用将退出并完成更新。',
-    });
-    if (choice.response !== 0) return;
+    if (!confirmed) {
+      const choice = await dialog.showMessageBox(overlay, {
+        type: 'info',
+        buttons: ['下载并安装', '稍后'],
+        defaultId: 0,
+        cancelId: 1,
+        title: '发现桌宠更新',
+        message: `发现 v${update.latestVersion}，当前版本为 v${update.currentVersion}。`,
+        detail: '安装包会先下载并校验 SHA-256；校验成功后，应用将退出并完成更新。',
+      });
+      if (choice.response !== 0) return;
+    }
 
     desktopUpdateInstallInProgress = true;
     refreshTrayMenu();
@@ -1406,7 +1417,7 @@ async function discoverDesktopUpdate({ offer = false } = {}) {
 function maybeOfferDesktopUpdate() {
   if (smokeTest || !app.isPackaged || process.mas) return;
   setTimeout(() => {
-    void discoverDesktopUpdate({ offer: true }).catch((error) => {
+    void discoverDesktopUpdate().catch((error) => {
       console.error(`UPDATE_OFFER_FAILED ${error.message}`);
     });
   }, 5_000);
@@ -1534,6 +1545,12 @@ ipcMain.on('pointer-mode', (_event, interactive) => {
   overlay.setIgnoreMouseEvents(!Boolean(interactive), { forward: true });
 });
 
+ipcMain.on('update:open-management', (event) => {
+  if (!overlay || overlay.isDestroyed() || event.sender !== overlay.webContents) return;
+  if (!availableDesktopUpdate) return;
+  showManagementWindow('/settings', { confirmDesktopUpdate: true });
+});
+
 ipcMain.on('game-input-mode', (_event, active) => {
   if (!overlay || overlay.isDestroyed()) return;
   if (Boolean(active)) overlay.focus();
@@ -1606,11 +1623,11 @@ ipcMain.on('network:send-game-event', (_event, gameEvent) => {
 
 ipcMain.handle('app:get-version', () => app.getVersion());
 ipcMain.handle('update:get-status', () => desktopUpdateStatus());
-ipcMain.handle('update:install', async () => {
+ipcMain.handle('update:install', async (_event, options) => {
   if (!availableDesktopUpdate) {
     return { ok: false, error: '当前没有可用更新' };
   }
-  await installAvailableDesktopUpdate();
+  await installAvailableDesktopUpdate({ confirmed: options?.confirmed === true });
   return { ok: true };
 });
 ipcMain.handle('pets:list', () => petManagementEntries());

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Dialog } from 'bits-ui';
   import DownloadSimpleIcon from 'phosphor-svelte/lib/DownloadSimpleIcon';
   import GearSixIcon from 'phosphor-svelte/lib/GearSixIcon';
   import GlobeHemisphereEastIcon from 'phosphor-svelte/lib/GlobeHemisphereEastIcon';
@@ -6,6 +7,7 @@
   import PawPrintIcon from 'phosphor-svelte/lib/PawPrintIcon';
   import UserCircleIcon from 'phosphor-svelte/lib/UserCircleIcon';
   import WifiHighIcon from 'phosphor-svelte/lib/WifiHighIcon';
+  import XIcon from 'phosphor-svelte/lib/XIcon';
   import { onMount } from 'svelte';
   import ToastHost from './components/ToastHost.svelte';
   import NetworkPage from './routes/NetworkPage.svelte';
@@ -15,6 +17,7 @@
   import SettingsPage from './routes/SettingsPage.svelte';
   import { headerAction } from './lib/header-action';
   import { navigate, parseRoute } from './lib/router';
+  import { showToast } from './lib/toast';
   import type { DesktopUpdateStatus } from './types';
 
   let route = $state(parseRoute());
@@ -24,6 +27,7 @@
     latestVersion: null,
     installing: false
   });
+  let updateDialogOpen = $state(false);
 
   function syncRoute() {
     route = parseRoute();
@@ -33,6 +37,7 @@
     window.addEventListener('hashchange', syncRoute);
     const removeNavigation = window.pethopAdmin.onNavigate((payload) => {
       navigate(payload.route);
+      if (payload.confirmDesktopUpdate) updateDialogOpen = true;
       if (payload.focusDisplayName) {
         setTimeout(() => document.getElementById('display-name')?.focus(), 50);
       }
@@ -55,7 +60,13 @@
   });
 
   function installUpdate() {
-    void window.pethopAdmin.installDesktopUpdate();
+    updateDialogOpen = true;
+  }
+
+  async function confirmInstallUpdate() {
+    updateDialogOpen = false;
+    const result = await window.pethopAdmin.installDesktopUpdate();
+    if (!result.ok) showToast(result.error || '无法开始下载安装更新', 'error');
   }
 
   const pageTitle = $derived(
@@ -201,5 +212,50 @@
     </div>
   </main>
 </div>
+
+<Dialog.Root bind:open={updateDialogOpen}>
+  <Dialog.Portal>
+    <Dialog.Overlay class="dialog-overlay" />
+    <Dialog.Content
+      class="dialog-content"
+      escapeKeydownBehavior={updateStatus.installing ? 'ignore' : 'close'}
+      interactOutsideBehavior={updateStatus.installing ? 'ignore' : 'close'}
+    >
+      <div class="dialog-heading">
+        <div>
+          <Dialog.Title>更新 pethop</Dialog.Title>
+          <Dialog.Description>
+            发现新版本 v{updateStatus.latestVersion || '—'}。是否现在开始下载并自动安装？
+          </Dialog.Description>
+        </div>
+        <Dialog.Close
+          class="dialog-close"
+          aria-label="关闭更新确认弹窗"
+          disabled={updateStatus.installing}
+        >
+          <XIcon size={17} weight="bold" aria-hidden="true" />
+        </Dialog.Close>
+      </div>
+      <div class="dialog-form">
+        <p class="dialog-note">
+          安装包会先进行 SHA-256 校验；校验成功后应用将退出并自动完成安装。
+        </p>
+        <div class="dialog-actions">
+          <Dialog.Close class="button" type="button" disabled={updateStatus.installing}>
+            稍后
+          </Dialog.Close>
+          <button
+            class="button primary"
+            type="button"
+            disabled={updateStatus.installing || !updateStatus.available}
+            onclick={() => void confirmInstallUpdate()}
+          >
+            {updateStatus.installing ? '下载中…' : '下载并安装'}
+          </button>
+        </div>
+      </div>
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
 
 <ToastHost />

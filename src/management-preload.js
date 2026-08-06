@@ -9,7 +9,7 @@ function subscribe(channel, callback) {
 contextBridge.exposeInMainWorld('pethopAdmin', {
   getVersion: () => ipcRenderer.invoke('app:get-version'),
   getDesktopUpdateStatus: () => ipcRenderer.invoke('update:get-status'),
-  installDesktopUpdate: () => ipcRenderer.invoke('update:install'),
+  installDesktopUpdate: () => ipcRenderer.invoke('update:install', { confirmed: true }),
   onDesktopUpdateStatus: (callback) => subscribe('update:status', callback),
   getNetworkStatus: () => ipcRenderer.invoke('network:get-status'),
   setLanDiscoveryEnabled: (enabled) =>

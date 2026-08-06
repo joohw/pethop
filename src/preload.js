@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('desktopPet', {
   setInteractive: (value) => ipcRenderer.send('pointer-mode', Boolean(value)),
   setGameInputMode: (value) => ipcRenderer.send('game-input-mode', Boolean(value)),
+  getDesktopUpdateStatus: () => ipcRenderer.invoke('update:get-status'),
+  openDesktopUpdate: () => ipcRenderer.send('update:open-management'),
   showMenu: () => ipcRenderer.send('show-pet-menu'),
   showRemoteMenu: (target) => ipcRenderer.send('show-remote-pet-menu', target),
   publishSnapshot: (snapshot) => ipcRenderer.send('network:pet-snapshot', snapshot),
@@ -14,6 +16,9 @@ contextBridge.exposeInMainWorld('desktopPet', {
   getDisplayName: () => ipcRenderer.invoke('identity:get-display-name'),
   onDisplayName: (callback) => {
     ipcRenderer.on('identity:display-name', (_event, value) => callback(value));
+  },
+  onDesktopUpdateStatus: (callback) => {
+    ipcRenderer.on('desktop-update:status', (_event, value) => callback(value));
   },
   onDesktopBounds: (callback) => ipcRenderer.on('desktop-bounds', (_event, value) => callback(value)),
   onPetProfile: (callback) => ipcRenderer.on('pet-profile', (_event, value) => callback(value)),
