@@ -1148,11 +1148,7 @@
     if (!isKeyboardGameActive()) return;
     if (event.code === 'Space' || event.code === 'ArrowUp') {
       event.preventDefault();
-      if (gameRuntime.active?.gameId === 'ski-adventure') {
-        if (!event.repeat) gameRuntime.input({ control: 'jump', phase: 'start' });
-      } else {
-        gameRuntime.input({ control: 'jump', phase: 'trigger' });
-      }
+      if (!event.repeat) gameRuntime.input({ control: 'jump', phase: 'start' });
     } else if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
       event.preventDefault();
       if (!event.repeat) gameRuntime.input({ control: 'move-left', phase: 'start' });
@@ -1172,9 +1168,7 @@
     if (!isKeyboardGameActive()) return;
     if (event.code === 'Space' || event.code === 'ArrowUp') {
       event.preventDefault();
-      if (gameRuntime.active?.gameId === 'ski-adventure') {
-        gameRuntime.input({ control: 'jump', phase: 'stop' });
-      }
+      gameRuntime.input({ control: 'jump', phase: 'stop' });
     } else if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
       event.preventDefault();
       gameRuntime.input({ control: 'move-left', phase: 'stop' });

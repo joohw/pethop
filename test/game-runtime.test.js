@@ -8,6 +8,7 @@ const {
   isSameSceneSession,
   normalizeSceneInput
 } = require('../src/game-runtime');
+const GamePhysics = require('../src/game-physics');
 const { RunnerGame, seededRandom } = require('../src/runner-game');
 const {
   GameState: SkiGameState,
@@ -310,6 +311,37 @@ test('scene pet registry tracks held controls by petId', () => {
   assert.equal(pets.get('pet-a').controls.has('move-left'), false);
 });
 
+test('game physics arcade body advances deterministically under gravity', () => {
+  const body = new GamePhysics.ArcadeBody({
+    gravity: 1200,
+    x: 10,
+    y: 20,
+    width: 40,
+    height: 30
+  });
+  body.setVelocity(0, -300);
+  for (let index = 0; index < 30; index += 1) body.step(1 / 120);
+  const position = body.topLeft();
+  const velocity = body.velocity();
+
+  assert.equal(position.x, 10);
+  assert.ok(position.y < 20);
+  assert.ok(velocity.vy > -20 && velocity.vy < 20);
+});
+
+test('game physics detects rotated rectangle obstacle overlaps', () => {
+  assert.equal(GamePhysics.rectanglesOverlap(
+    { x: 100, y: 100, width: 60, height: 60 },
+    { x: 140, y: 120, width: 80, height: 28 },
+    { rotationB: Math.PI / 7 }
+  ), true);
+  assert.equal(GamePhysics.rectanglesOverlap(
+    { x: 100, y: 100, width: 60, height: 60 },
+    { x: 260, y: 120, width: 80, height: 28 },
+    { rotationB: Math.PI / 7 }
+  ), false);
+});
+
 test('runtime routes remote input to a scene with actor context', () => {
   const received = [];
   const registry = new GameRegistry();
@@ -421,6 +453,56 @@ test('runner is deterministic for a shared seed and fixed input', () => {
     .includes(alpha.publicPose().basePose));
   assert.equal(alpha.publicPose().transform.width, 62);
   assert.equal(alpha.publicPose().transform.height, 68);
+});
+
+test('runner keyboard release cuts jump height compared with trigger jump', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const shortHop = new RunnerGame({ seed: 42, sessionId: 'short-hop', viewport });
+  const fullHop = new RunnerGame({ seed: 42, sessionId: 'full-hop', viewport });
+  shortHop.start();
+  fullHop.start();
+  shortHop.spawnDistance = 100000;
+  fullHop.spawnDistance = 100000;
+
+  assert.equal(localInput(shortHop, 'jump', 'start'), true);
+  assert.equal(localInput(fullHop, 'jump', 'trigger'), true);
+  for (let index = 0; index < 8; index += 1) shortHop.step(1 / 120);
+  assert.equal(localInput(shortHop, 'jump', 'stop'), true);
+
+  let shortMinY = Infinity;
+  let fullMinY = Infinity;
+  for (let index = 0; index < 220; index += 1) {
+    shortHop.step(1 / 120);
+    fullHop.step(1 / 120);
+    shortMinY = Math.min(shortMinY, shortHop.player.y);
+    fullMinY = Math.min(fullMinY, fullHop.player.y);
+  }
+
+  assert.ok(shortMinY > fullMinY + 55);
+  assert.equal(shortHop.player.grounded, true);
+  assert.equal(fullHop.player.grounded, true);
+});
+
+test('runner buffers jump inputs just before landing', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const game = new RunnerGame({ seed: 42, sessionId: 'runner-buffer', viewport });
+  game.start();
+  game.state = 'playing';
+  game.spawnDistance = 100000;
+  const groundTop = game.groundY() - game.player.height;
+  game.player.grounded = false;
+  game.player.y = groundTop - 1;
+  game.player.vy = 280;
+  game.coyoteTimer = 0;
+  game.syncPhysicsFromPlayer();
+
+  assert.equal(localInput(game, 'jump', 'start'), true);
+  assert.ok(game.jumpBufferTimer > 0);
+  game.step(1 / 120);
+
+  assert.equal(game.player.grounded, false);
+  assert.ok(game.player.vy < -800);
+  assert.equal(game.jumpBufferTimer, 0);
 });
 
 test('runner supports ducking under airborne obstacles', () => {
@@ -821,6 +903,37 @@ test('ski accepts coyote jumps and buffers early jump inputs', () => {
   assert.equal(buffered.jumpBufferTimer, 0);
 });
 
+test('ski slope takeoff adds pop and landing compression feedback', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1200, height: 700 });
+  const game = new SkiAdventureGame({
+    seed: 9,
+    sessionId: 'ski-pop',
+    viewport
+  });
+  game.start();
+  game.state = SkiGameState.PLAYING;
+  game.nextObstacleX = 100000;
+  game.step(1 / 120);
+  const area = viewport();
+  const playerWorldX = game.distance + game.player.screenX - area.x;
+  const takeoffSlope = game.terrainSlope(playerWorldX, game.player.screenX);
+  assert.ok(takeoffSlope > 0.2);
+
+  assert.equal(localInput(game, 'jump', 'trigger'), true);
+  assert.ok(game.player.vy < -820);
+  assert.ok(game.speedPulse > 0);
+
+  for (let index = 0; index < 360; index += 1) {
+    game.step(1 / 120);
+    if (game.player.grounded && index > 5) break;
+  }
+
+  assert.equal(game.player.grounded, true);
+  assert.ok(game.landingCompression > 0);
+  assert.ok(game.landingCompressionTimer > 0);
+  assert.equal(game.exportSceneState().landingCompression, undefined);
+});
+
 test('ski terrain does not locally climb upward across the playfield', () => {
   const game = new SkiAdventureGame({
     seed: 9,
@@ -841,8 +954,10 @@ test('ski terrain exposes deterministic jump-drop and scene feature rules', () =
     viewport: () => ({ x: 0, y: 0, width: 1200, height: 700 })
   });
   const rules = game.rules();
-  assert.equal(rules.version, 3);
+  assert.equal(rules.version, 4);
   assert.equal(rules.terrainVersion, 3);
+  assert.equal(rules.slopeJumpBoost, 180);
+  assert.equal(rules.gravityProfile.apex, 1120);
   assert.ok(rules.features.includes('jump-drop'));
   assert.ok(rules.features.includes('cave'));
   assert.ok(rules.features.includes('bridge'));
