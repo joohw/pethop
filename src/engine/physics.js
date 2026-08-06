@@ -26,7 +26,29 @@
   }
 
   function normalizeCollider(collider) {
+    if (collider?.type === 'polygon' && Array.isArray(collider.points) &&
+        collider.points.length >= 3) {
+      const points = collider.points.map((point) => ({
+        x: finiteNumber(point?.x),
+        y: finiteNumber(point?.y)
+      }));
+      const xs = points.map((point) => point.x);
+      const ys = points.map((point) => point.y);
+      const left = Math.min(...xs);
+      const right = Math.max(...xs);
+      const top = Math.min(...ys);
+      const bottom = Math.max(...ys);
+      return {
+        type: 'polygon',
+        points,
+        offsetX: (left + right) / 2,
+        offsetY: (top + bottom) / 2,
+        radiusX: Math.max(0.001, (right - left) / 2),
+        radiusY: Math.max(0.001, (bottom - top) / 2)
+      };
+    }
     return {
+      type: 'ellipse',
       radiusX: Math.max(0.001, finiteNumber(collider?.radiusX, 1)),
       radiusY: Math.max(0.001, finiteNumber(collider?.radiusY, 1)),
       offsetX: finiteNumber(collider?.offsetX),
@@ -45,11 +67,102 @@
     const localOffsetX = shape.offsetX * scaleX * directionX;
     const localOffsetY = shape.offsetY * scaleY;
     return {
+      type: 'ellipse',
       x: body.x + localOffsetX * cos - localOffsetY * sin,
       y: body.y + finiteNumber(transform.bob) + localOffsetX * sin + localOffsetY * cos,
       radiusX: Math.hypot(shape.radiusX * scaleX * cos, shape.radiusY * scaleY * sin),
       radiusY: Math.hypot(shape.radiusX * scaleX * sin, shape.radiusY * scaleY * cos)
     };
+  }
+
+  function transformPolygon(body, collider, transform = {}) {
+    const shape = normalizeCollider(collider);
+    const rotation = finiteNumber(transform.rotation);
+    const cos = Math.cos(rotation);
+    const sin = Math.sin(rotation);
+    const scaleX = Math.abs(finiteNumber(transform.sx ?? transform.scaleX, 1));
+    const scaleY = Math.abs(finiteNumber(transform.sy ?? transform.scaleY, 1));
+    const directionX = transform.flip ? -1 : 1;
+    const centerY = body.y + finiteNumber(transform.bob);
+    const points = shape.points.map((point) => {
+      const x = point.x * scaleX * directionX;
+      const y = point.y * scaleY;
+      return {
+        x: body.x + x * cos - y * sin,
+        y: centerY + x * sin + y * cos
+      };
+    });
+    const xs = points.map((point) => point.x);
+    const ys = points.map((point) => point.y);
+    const left = Math.min(...xs);
+    const right = Math.max(...xs);
+    const top = Math.min(...ys);
+    const bottom = Math.max(...ys);
+    return {
+      type: 'polygon',
+      points,
+      x: (left + right) / 2,
+      y: (top + bottom) / 2,
+      radiusX: (right - left) / 2,
+      radiusY: (bottom - top) / 2,
+      rotation
+    };
+  }
+
+  function transformCollider(body, collider, transform = {}) {
+    return collider?.type === 'polygon'
+      ? transformPolygon(body, collider, transform)
+      : transformEllipse(body, collider, transform);
+  }
+
+  function shapeVertices(shape, segments = 16) {
+    if (shape?.type === 'polygon') return shape.points;
+    const vertices = [];
+    for (let index = 0; index < segments; index += 1) {
+      const angle = index / segments * Math.PI * 2;
+      vertices.push({
+        x: shape.x + Math.cos(angle) * shape.radiusX,
+        y: shape.y + Math.sin(angle) * shape.radiusY
+      });
+    }
+    return vertices;
+  }
+
+  function collisionBetweenShapes(first, second) {
+    const firstVertices = shapeVertices(first);
+    const secondVertices = shapeVertices(second);
+    const axes = [];
+    for (const vertices of [firstVertices, secondVertices]) {
+      for (let index = 0; index < vertices.length; index += 1) {
+        const a = vertices[index];
+        const b = vertices[(index + 1) % vertices.length];
+        const edgeX = b.x - a.x;
+        const edgeY = b.y - a.y;
+        const length = Math.hypot(edgeX, edgeY);
+        if (length > 1e-9) axes.push({ x: -edgeY / length, y: edgeX / length });
+      }
+    }
+    let minimumOverlap = Infinity;
+    let normal = null;
+    for (const axis of axes) {
+      const firstProjection = firstVertices.map((point) => point.x * axis.x + point.y * axis.y);
+      const secondProjection = secondVertices.map((point) => point.x * axis.x + point.y * axis.y);
+      const overlap = Math.min(Math.max(...firstProjection), Math.max(...secondProjection)) -
+        Math.max(Math.min(...firstProjection), Math.min(...secondProjection));
+      if (overlap <= 0) return null;
+      if (overlap < minimumOverlap) {
+        minimumOverlap = overlap;
+        normal = { ...axis };
+      }
+    }
+    if (!normal) return null;
+    const centerX = first.x - second.x;
+    const centerY = first.y - second.y;
+    if (centerX * normal.x + centerY * normal.y < 0) {
+      normal.x *= -1;
+      normal.y *= -1;
+    }
+    return { nx: normal.x, ny: normal.y, depth: minimumOverlap };
   }
 
   class FixedStepClock {
@@ -132,7 +245,7 @@
 
     shapeFor(body) {
       if (this.getShape) return this.getShape(body);
-      return transformEllipse(body, this.collider, this.getTransform(body));
+      return transformCollider(body, this.collider, this.getTransform(body));
     }
 
     integrate(body, dt, {
@@ -202,41 +315,19 @@
       const contacts = [];
       for (const obstacle of obstacles.values()) {
         const localShape = this.shapeFor(body);
-        const obstacleCollider = normalizeCollider(
-          obstacle.activeCollider || obstacle.collider || this.collider
+        const obstacleCollider = obstacle.activeCollider || obstacle.collider || this.collider;
+        const obstacleShape = transformCollider(
+          obstacle,
+          obstacleCollider,
+          {
+            flip: Number(obstacle.direction) < 0,
+            rotation: Number(obstacle.publicRotation) || 0
+          }
         );
-        const minimumDistanceX = localShape.radiusX + obstacleCollider.radiusX;
-        const minimumDistanceY = localShape.radiusY + obstacleCollider.radiusY;
-        const obstacleX = obstacle.x + obstacleCollider.offsetX;
-        const obstacleY = obstacle.y + obstacleCollider.offsetY;
-        let dx = localShape.x - obstacleX;
-        let dy = localShape.y - obstacleY;
-        let normalizedDistance = Math.hypot(
-          dx / minimumDistanceX,
-          dy / minimumDistanceY
-        );
-        if (normalizedDistance >= 1) continue;
-
-        if (normalizedDistance < 0.001) {
-          dx = body.direction < 0 ? -1 : 1;
-          dy = 0;
-          normalizedDistance = Math.abs(dx / minimumDistanceX);
-        }
-
-        const distance = Math.hypot(dx, dy);
-        const directionX = dx / distance;
-        const directionY = dy / distance;
-        const contactDistance = 1 / Math.hypot(
-          directionX / minimumDistanceX,
-          directionY / minimumDistanceY
-        );
-        const overlap = contactDistance - distance;
-        let nx = dx / (minimumDistanceX * minimumDistanceX);
-        let ny = dy / (minimumDistanceY * minimumDistanceY);
-        const normalLength = Math.hypot(nx, ny);
-        nx /= normalLength;
-        ny /= normalLength;
-        const correction = Math.max(0, overlap - 0.4) * 0.92 + Math.min(overlap, 0.4);
+        const collision = collisionBetweenShapes(localShape, obstacleShape);
+        if (!collision) continue;
+        const { nx, ny, depth } = collision;
+        const correction = Math.max(0, depth - 0.4) * 0.92 + Math.min(depth, 0.4);
         body.x += nx * correction;
         body.y += ny * correction;
 
@@ -291,7 +382,11 @@
   return {
     CanvasPhysicsEngine,
     FixedStepClock,
+    collisionBetweenShapes,
     normalizeBounds,
-    transformEllipse
+    normalizeCollider,
+    transformCollider,
+    transformEllipse,
+    transformPolygon
   };
 });

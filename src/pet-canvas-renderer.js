@@ -129,6 +129,30 @@
       return true;
     }
 
+    drawDevelopmentCollisionShape(shape, enabled) {
+      if (shape?.type !== 'polygon') {
+        return this.drawDevelopmentCollisionEllipse(shape, enabled);
+      }
+      if (!enabled || !Array.isArray(shape.points) || shape.points.length < 3 ||
+          shape.points.some((point) =>
+            !Number.isFinite(point?.x) || !Number.isFinite(point?.y)
+          )) return false;
+      const ctx = this.context;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(shape.points[0].x, shape.points[0].y);
+      for (const point of shape.points.slice(1)) ctx.lineTo(point.x, point.y);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(0, 229, 255, 0.1)';
+      ctx.fill();
+      ctx.strokeStyle = '#00e5ff';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.restore();
+      return true;
+    }
+
     drawLocalPet({ image, pet, pose, displayName, showName }) {
       if (!(image?.naturalWidth || image?.width)) return false;
       const ctx = this.context;

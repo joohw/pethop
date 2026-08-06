@@ -199,25 +199,22 @@ handleInput(input, {
 
 ## 一级动画解析
 
-pethop 宠物包 v4 使用目录式独立帧，并用 `states` 将一级动画、转换图和归一化椭圆碰撞体绑定；旧 v3 atlas 包在加载时生成默认状态图：
+pethop 宠物包 v4 使用目录式独立帧，并让每帧绑定归一化 ellipse 或凸 polygon；`states` 只组织一级动画和转换图。旧 v3 atlas 包在加载时生成默认状态图：
 
 ```json
 {
   "formatVersion": 4,
   "states": {
     "idle": {
-      "animation": { "frames": ["./states/idle/000.webp"], "fps": 4, "playback": "loop" },
-      "collider": { "type": "ellipse", "radiusX": 0.34, "radiusY": 0.41, "offsetX": 0, "offsetY": 0.04 },
+      "animation": { "frames": [{ "image": "./states/idle/000.webp", "collider": { "type": "ellipse", "radiusX": 0.34, "radiusY": 0.41, "offsetX": 0, "offsetY": 0.04 } }], "fps": 4, "playback": "loop" },
       "transitions": ["move-right", "move-left"]
     },
     "move-right": {
-      "animation": { "frames": ["./states/move-right/000.webp"], "fps": 10, "playback": "loop" },
-      "collider": { "type": "ellipse", "radiusX": 0.38, "radiusY": 0.36, "offsetX": 0, "offsetY": 0.08 },
+      "animation": { "frames": [{ "image": "./states/move-right/000.webp", "collider": { "type": "ellipse", "radiusX": 0.38, "radiusY": 0.36, "offsetX": 0, "offsetY": 0.08 } }], "fps": 10, "playback": "loop" },
       "transitions": ["idle", "move-left"]
     },
     "move-left": {
-      "animation": { "frames": ["./states/move-left/000.webp"], "fps": 10, "playback": "loop" },
-      "collider": { "type": "ellipse", "radiusX": 0.38, "radiusY": 0.36, "offsetX": 0, "offsetY": 0.08 },
+      "animation": { "frames": [{ "image": "./states/move-left/000.webp", "collider": { "type": "polygon", "points": [{ "x": -0.3, "y": -0.4 }, { "x": 0.3, "y": -0.4 }, { "x": 0.35, "y": 0.4 }, { "x": -0.35, "y": 0.4 }] } }], "fps": 10, "playback": "loop" },
       "transitions": ["idle", "move-right"]
     }
   }

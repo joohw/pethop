@@ -99,18 +99,46 @@ async function main() {
     defaultAnimation: 'idle',
     states: {
       idle: {
-        animation: { frames: ['./states/idle/000.webp'], fps: 4, playback: 'loop' },
-        collider: { type: 'ellipse', radiusX: 0.34, radiusY: 0.41, offsetX: 0, offsetY: 0.04 },
+        animation: {
+          frames: [{
+            image: './states/idle/000.webp',
+            collider: { type: 'ellipse', radiusX: 0.34, radiusY: 0.41, offsetX: 0, offsetY: 0.04 }
+          }],
+          fps: 4,
+          playback: 'loop'
+        },
         transitions: ['move-right', 'move-up']
       },
       'move-right': {
-        animation: { frames: ['./states/move-right/000.webp'], fps: 10, playback: 'loop' },
-        collider: { type: 'ellipse', radiusX: 0.38, radiusY: 0.36, offsetX: 0, offsetY: 0.08 },
+        animation: {
+          frames: [{
+            image: './states/move-right/000.webp',
+            collider: { type: 'ellipse', radiusX: 0.38, radiusY: 0.36, offsetX: 0, offsetY: 0.08 }
+          }],
+          fps: 10,
+          playback: 'loop'
+        },
         transitions: ['idle', 'move-up']
       },
       'move-up': {
-        animation: { frames: ['./states/move-up/000.webp'], fps: 10, playback: 'loop' },
-        collider: { type: 'ellipse', radiusX: 0.33, radiusY: 0.43, offsetX: 0, offsetY: 0.02 },
+        animation: {
+          frames: [{
+            image: './states/move-up/000.webp',
+            collider: {
+              type: 'polygon',
+              points: [
+                { x: -0.28, y: -0.42 },
+                { x: 0.28, y: -0.42 },
+                { x: 0.36, y: 0.24 },
+                { x: 0.2, y: 0.45 },
+                { x: -0.2, y: 0.45 },
+                { x: -0.36, y: 0.24 }
+              ]
+            }
+          }],
+          fps: 10,
+          playback: 'loop'
+        },
         transitions: ['idle', 'move-right']
       }
     }
@@ -156,9 +184,13 @@ async function main() {
     assert.equal(initialBeta.asset.profile.defaultAnimation, 'idle');
     assert.deepEqual(
       initialBeta.asset.profile.states['move-up'].animation.frames,
-      ['./states/move-up/000.webp']
+      profile.states['move-up'].animation.frames
     );
-    assert.equal(initialBeta.asset.profile.states['move-up'].collider.radiusY, 0.43);
+    assert.equal(
+      initialBeta.asset.profile.states['move-up'].animation.frames[0].collider.type,
+      'polygon'
+    );
+    assert.equal('collider' in initialBeta.asset.profile.states['move-up'], false);
     assert.equal('launcher' in initialBeta.asset.profile, false);
     assert.equal(initialBeta.assetHash, asset.hash);
 
@@ -297,7 +329,7 @@ async function main() {
     assert.equal(latePose.assetHash, asset.hash);
     assert.deepEqual(
       latePose.asset.profile.states['move-up'].animation.frames,
-      ['./states/move-up/000.webp']
+      profile.states['move-up'].animation.frames
     );
     assert.equal(lateSession.kind, 'session.start');
     assert.equal(lateSession.payload.seed, 20260729);

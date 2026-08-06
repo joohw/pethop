@@ -88,7 +88,7 @@ fsm.tick(dt)
 
 爬行速度为 36 DIP/s。进入 `idle`、`walk-*` 或 `landing` 会清零速度；进入 `idle`/`landing` 还会复位旋转。
 
-`sleep` 和 `dizzy` 是物理状态，也是 pethop v4 的一级状态名称。一级状态再绑定动画和归一化椭圆碰撞体；宠物包缺少对应状态或动画时，分别回退到 `idle` 和 `hit/idle`。
+`sleep` 和 `dizzy` 是物理状态，也是 pethop v4 的一级状态名称。一级状态绑定动画，动画的每一帧再绑定归一化 ellipse 或凸 polygon；宠物包缺少对应状态或动画时，分别回退到 `idle` 和 `hit/idle`。
 
 ### 场景游玩状态
 

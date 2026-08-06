@@ -24,6 +24,12 @@
 - 跳跃模式开始和复活后有 3 秒无敌时间；撞击会播放受击动画并自动复活，不会阻塞共享场景。
 - 桌面安装版启动后会检查新版本；发现更新时在本机宠物名称上方显示可点击提示。点击后打开管理中心，由用户确认开始下载；安装包通过 SHA-256 校验后会自动启动安装并退出当前应用。
 
+## 房间邀请链接
+
+安装版会注册 `pethop://` 深链协议。进入房间后可点击“复制邀请链接”生成 `https://pet-hop.online/join/room_xxx`；接收方打开官网邀请页后会尝试唤醒已有的 pethop 实例（或启动应用），再打开宠联网页面并预填加入房间对话框。未安装时邀请页会保留 Windows 和 macOS 下载入口。应用不会自动加入，用户仍需确认；密码房的密码必须在本机输入，不得放进分享链接。
+
+深链只接受单个合法 `roomId`，不会接受密码、连接票据、控制面地址或任意 WebSocket 地址。开发模式可用 `npx electron . "pethop://join?roomId=room_xxx"` 模拟冷启动；macOS 需要使用打包后的应用验证系统协议关联。
+
 ## 快速开始
 
 需要 Node.js 20+。首次运行：
@@ -67,7 +73,7 @@ PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 - 托盘或宠物右键菜单“宠联网”会打开宠联网临时房间页；主服务器创建/加入与完整房间 WebSocket 地址直连都位于该页。“局域网连接”顶级页签只负责自动发现和连接附近设备。
 - 托盘“设置”会打开统一管理中心的设置页；宠物包导入位于管理中心的“宠物包”页面。管理中心采用 Svelte/Vite 单页应用，并通过 `#/petnet`、`#/lan`、`#/pet`、`#/pets`、`#/pets/:key`、`#/settings` 路由管理宠联网、局域网连接、宠物身份、宠物包详情和设置；未来管理能力可继续按页面扩展。
 - “宠物属性”页面可编辑显示名称；联机使用的宠物 ID 由应用内部生成并管理。
-- “宠物包”页面可以导入、启用和删除已安装的宠物包。内置宠物不可删除；删除当前正在使用的已安装宠物时会自动切回默认宠物。
+- “宠物包”页面可以导入、启用和删除已安装的宠物包。内置宠物不可删除；删除当前正在使用的已安装宠物时会自动切回默认宠物。宠物卡片悬停时会播放默认动画；开发模式的详情页可以切换显示各帧与 Canvas 引擎一致的 ellipse/polygon，生产构建不显示碰撞体调试控件。
 - “局域网连接”标题下方会显示本机可用于连接的局域网 IPv4 地址；存在多个有效网卡时会全部列出，并排除 `198.18.0.0/15` 基准测试/虚拟隧道保留网段。
 - 管理中心把“宠联网”和“局域网连接”作为两个独立的顶级页签；“局域网连接”页内的自动发现开关默认开启，只控制 UDP 局域网发现。关闭后不会停止本机监听、断开现有连接或影响宠联网。选择会在下次启动时保留，旧版总网络开关设置会自动迁移。
 - 宠联网页点击“加入房间”后，会在 Dialog 中填写房间 ID 和可选密码；加入成功后 Dialog 自动关闭。
@@ -75,6 +81,7 @@ PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 - 宠联网房间连接成功后，页面会隐藏直连、创建和加入入口并显示“退出房间”；退出后恢复这些入口，局域网连接不受影响。
 - 管理中心的成功和错误反馈使用应用级 toast，在页面切换时仍由顶层统一展示；toast 使用深色背景与亮色文字，不显示图标。
 - 宠联网连接使用双向 WebSocket 心跳检测半断开连接；无密码房间使用裸 WebSocket 地址直接重连，带密码房间重新签发短期票据，主动点击“退出房间”会停止重连。
+- 宠联网页会记住并显示最近一次成功连接的房间 ID；从创建或加入流程连接时，也会把密码写入 Electron `userData` 下的最近房间配置，以便一键再次加入。连接票据和房主凭据不会保存，该配置写入不属于开发重启监听范围。
 - 联机时会在加入房间和切换宠物时同步当前宠物 bundle 引用与动画描述；其他设备按稳定的宠物实例 ID 分别显示素材，切换进度会显示在对应玩家上方，位置快照不会重复传输图片。
 - “锤一下”会让目标宠物水平击退，不附加重力坠落；短暂受击后目标会使用走路动画返回受击位置。
 - 局域网页只连接自动发现的设备，不接受手动服务器地址；宠联网页接受无密码房间的裸 `ws://` / `wss://` 地址，带密码房间地址必须包含短期票据。
@@ -90,7 +97,7 @@ PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 
 ## 自定义宠物
 
-默认角色“橘团”使用目录式 pethop 宠物包 v4。每个状态直接列出独立图片帧，不再从 8×9 atlas 裁剪；固定一级状态为 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。每个 `states` 条目同时描述动画、允许的状态转换和与 Canvas 引擎对齐的椭圆碰撞体。
+默认角色“橘团”使用目录式 pethop 宠物包 v4。每个状态直接列出独立图片帧，不再从 8×9 atlas 裁剪；固定一级状态为 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。每一帧都同时声明图片和与 Canvas 引擎对齐的 ellipse 或凸 polygon，状态只描述动画播放和允许的转换。
 
 内置角色还包括“卡皮巴拉”、“烟花兔”和快递企鹅“闪送”。这些角色分别使用暖棕动物、节庆星火和活力快递主题，拥有完整且相互独立的九组一级动画。应用启动时会自动扫描 `assets/pets/*/*.pet.json`；新增或移除一个完整宠物目录即可同步更新内置宠物，无需修改代码。托盘菜单“切换宠物”会同时列出内置宠物和已导入宠物；选择会自动保存。导入操作只把宠物安装到本地宠物库，不改变当前宠物，也不与切换操作混在一起。
 
@@ -104,29 +111,33 @@ PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
   "states": {
     "idle": {
       "animation": {
-        "frames": ["./states/idle/000.webp", "./states/idle/001.webp"],
+        "frames": [{
+          "image": "./states/idle/000.webp",
+          "collider": { "type": "ellipse", "radiusX": 0.34, "radiusY": 0.41, "offsetX": 0, "offsetY": 0.04 }
+        }],
         "fps": 4,
         "playback": "loop"
       },
-      "collider": { "type": "ellipse", "radiusX": 0.34, "radiusY": 0.41, "offsetX": 0, "offsetY": 0.04 },
       "transitions": "*"
     },
     "move-right": {
       "animation": {
-        "frames": ["./states/move-right/000.webp", "./states/move-right/001.webp"],
+        "frames": [{
+          "image": "./states/move-right/000.webp",
+          "collider": { "type": "polygon", "points": [{ "x": -0.3, "y": -0.4 }, { "x": 0.3, "y": -0.4 }, { "x": 0.35, "y": 0.4 }, { "x": -0.35, "y": 0.4 }] }
+        }],
         "fps": 10,
         "playback": "loop"
       },
-      "collider": { "type": "ellipse", "radiusX": 0.38, "radiusY": 0.36, "offsetX": 0, "offsetY": 0.08 },
       "transitions": ["idle"]
     }
   }
 }
 ```
 
-`idle` 和 `move-right` 状态必需；每个动画可包含 1–64 张 PNG、JPEG 或 WebP 静态帧。碰撞体数值相对于宠物绘制宽高归一化，运行时转换为引擎 DIP 椭圆。`transitions: "*"` 可用于允许当前包内全部状态。飞行、落地、抓墙和弹弓瞄准仍由运行时语义状态控制，再映射到包内状态。v1/v2 清单和裸图片不再加载。完整规范与可复制示例见 [`docs/PET_PACKAGE_V4.md`](docs/PET_PACKAGE_V4.md) 和 [`examples/orange-owl/orange-owl.pet.json`](examples/orange-owl/orange-owl.pet.json)。
+`idle` 和 `move-right` 状态必需；每个动画可包含 1–64 张 PNG、JPEG 或 WebP 静态帧，每帧必须提供 `{ image, collider }`。碰撞体数值相对于宠物绘制宽高归一化，运行时按当前帧转换为引擎 DIP ellipse 或凸 polygon。`transitions: "*"` 可用于允许当前包内全部状态。飞行、落地、抓墙和弹弓瞄准仍由运行时语义状态控制，再映射到包内状态。v1/v2、旧的状态级 v4 collider 草案和裸图片不再加载。完整规范与可复制示例见 [`docs/PET_PACKAGE_V4.md`](docs/PET_PACKAGE_V4.md) 和 [`examples/orange-owl/orange-owl.pet.json`](examples/orange-owl/orange-owl.pet.json)。
 
-ZIP 包必须且只能包含一个 `*.pet.json`，图片由各状态的 `animation.frames` 相对引用。导入 JSON 或 ZIP 时只安装 manifest 和被引用的图片，不会执行包内脚本，也不会自动启用新宠物；导入成功后可从“切换宠物”选择。ZIP 最大 10 MiB、解压后最大 10 MiB、文件数最多 256、单帧最大 2 MiB。安装完成后即使删除原文件，已导入宠物仍可继续使用。
+ZIP 包必须且只能包含一个 `*.pet.json`，图片由各状态的 `animation.frames[*].image` 相对引用。导入 JSON 或 ZIP 时只安装 manifest 和被引用的图片，不会执行包内脚本，也不会自动启用新宠物；导入成功后可从“切换宠物”选择。ZIP 最大 10 MiB、解压后最大 10 MiB、文件数最多 256、单帧最大 2 MiB。安装完成后即使删除原文件，已导入宠物仍可继续使用。
 
 ## 当前联网模型
 

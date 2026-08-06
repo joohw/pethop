@@ -58,6 +58,16 @@ export interface PetnetJoinRequest extends PetnetRoomRequest {
   roomId: string;
 }
 
+export interface RoomInvite {
+  roomId: string;
+}
+
+export interface RecentPetnetRoom {
+  roomId: string;
+  hasPassword: boolean;
+  connectedAt: string;
+}
+
 export interface PetnetRemovePasswordRequest {
   roomId: string;
   ownerToken: string;
@@ -71,13 +81,51 @@ export interface DesktopUpdateStatus {
 
 export type PetKind = 'built-in' | 'installed' | 'external';
 
+export interface PetEllipseColliderPreview {
+  type: 'ellipse';
+  radiusX: number;
+  radiusY: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface PetPolygonColliderPreview {
+  type: 'polygon';
+  points: Array<{ x: number; y: number }>;
+}
+
+export type PetColliderPreview = PetEllipseColliderPreview | PetPolygonColliderPreview;
+
 export interface PetAnimationPreview {
   name: string;
   row: number;
   frames: number[];
   fps: number;
+  playback: 'loop' | 'once' | 'once-hold';
   flipX: boolean;
   dataUrl?: string;
+  frameDataUrls?: string[];
+  frameColliders?: PetColliderPreview[];
+}
+
+export interface SpritePreviewFrame {
+  dataUrl: string;
+  frameIndex: number;
+  column: number;
+  row: number;
+  columns: number;
+  rows: number;
+  flipX: boolean;
+  collider: null | ({
+    type: 'ellipse';
+    centerX: number;
+    centerY: number;
+    radiusX: number;
+    radiusY: number;
+  } | {
+    type: 'polygon';
+    points: Array<{ x: number; y: number }>;
+  });
 }
 
 export interface PetEntry {
@@ -92,13 +140,7 @@ export interface PetEntry {
   animations: string[];
   hash: string;
   previewDataUrl: string;
-  previewAnimation: {
-    row: number;
-    frames: number[];
-    fps: number;
-    flipX: boolean;
-    dataUrl?: string;
-  };
+  previewAnimation: PetAnimationPreview;
   animationPreviews: PetAnimationPreview[];
   sprite: {
     cellWidth: number;

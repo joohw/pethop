@@ -42,48 +42,65 @@ hit / dizzy / sleep / interact
     "idle": {
       "animation": {
         "frames": [
-          "./states/idle/000.webp",
-          "./states/idle/001.webp"
+          {
+            "image": "./states/idle/000.webp",
+            "collider": {
+              "type": "ellipse",
+              "radiusX": 0.34,
+              "radiusY": 0.41,
+              "offsetX": 0,
+              "offsetY": 0.04
+            }
+          },
+          {
+            "image": "./states/idle/001.webp",
+            "collider": {
+              "type": "polygon",
+              "points": [
+                { "x": -0.28, "y": -0.3 },
+                { "x": 0.28, "y": -0.3 },
+                { "x": 0.34, "y": 0.35 },
+                { "x": -0.34, "y": 0.35 }
+              ]
+            }
+          }
         ],
         "fps": 4,
         "playback": "loop"
-      },
-      "collider": {
-        "type": "ellipse",
-        "radiusX": 0.34,
-        "radiusY": 0.41,
-        "offsetX": 0,
-        "offsetY": 0.04
       },
       "transitions": ["move-right", "hit"]
     },
     "move-right": {
       "animation": {
-        "frames": ["./states/move-right/000.webp"],
+        "frames": [{
+          "image": "./states/move-right/000.webp",
+          "collider": {
+            "type": "ellipse",
+            "radiusX": 0.38,
+            "radiusY": 0.36,
+            "offsetX": 0,
+            "offsetY": 0.08
+          }
+        }],
         "fps": 10,
         "playback": "loop"
-      },
-      "collider": {
-        "type": "ellipse",
-        "radiusX": 0.38,
-        "radiusY": 0.36,
-        "offsetX": 0,
-        "offsetY": 0.08
       },
       "transitions": "*"
     },
     "hit": {
       "animation": {
-        "frames": ["./states/hit/000.webp"],
+        "frames": [{
+          "image": "./states/hit/000.webp",
+          "collider": {
+            "type": "ellipse",
+            "radiusX": 0.42,
+            "radiusY": 0.3,
+            "offsetX": 0,
+            "offsetY": 0.1
+          }
+        }],
         "fps": 12,
         "playback": "once-hold"
-      },
-      "collider": {
-        "type": "ellipse",
-        "radiusX": 0.42,
-        "radiusY": 0.3,
-        "offsetX": 0,
-        "offsetY": 0.1
       },
       "transitions": ["idle"]
     }
@@ -91,7 +108,7 @@ hit / dizzy / sleep / interact
 }
 ```
 
-`animation.frames` 按播放顺序直接引用图片，无需裁剪。`fps` 范围为大于 0 且不超过 30；`playback` 可为 `loop`、`once` 或 `once-hold`。
+`animation.frames` 按播放顺序提供 `{ image, collider }`。每帧都必须独立声明图片和碰撞体；v4 不提供状态级碰撞体，也不接受仅包含路径字符串的旧草案。`fps` 范围为大于 0 且不超过 30；`playback` 可为 `loop`、`once` 或 `once-hold`。
 
 ## 状态转换
 
@@ -106,11 +123,13 @@ heart           → interact
 
 一级状态变化时，`transitions` 决定转换是否允许；写成 `"*"` 表示允许转到包内任意已声明状态。宠物包只声明边，不声明触发条件或执行代码。
 
-目前 v4 已支持状态动画、状态转换约束和状态碰撞体。专用的“过渡动画/派生状态自动插入”仍属于后续状态机能力，不能仅靠添加未登记的状态名实现。
+目前 v4 已支持状态动画、状态转换约束和逐帧碰撞体。专用的“过渡动画/派生状态自动插入”仍属于后续状态机能力，不能仅靠添加未登记的状态名实现。
 
-## 状态碰撞体
+## 逐帧碰撞体
 
-当前碰撞体类型固定为 `ellipse`，与 Canvas 物理引擎和调试 overlay 使用同一种结构：
+碰撞体可为 `ellipse` 或 `polygon`。坐标以图片中心为原点并相对帧宽高归一化；运行时按当前动画帧选择碰撞体。
+
+`ellipse`：
 
 | 字段 | 范围 | 含义 |
 | --- | --- | --- |
@@ -119,7 +138,9 @@ heart           → interact
 | `offsetX` | `-0.5–0.5` | 相对绘制宽度的中心水平偏移 |
 | `offsetY` | `-0.5–0.5` | 相对绘制高度的中心垂直偏移 |
 
-运行时把归一化数值转换为 DIP，并叠加旋转、缩放、翻转和 bob transform。显示器切换与网络 `u/v` 仍使用全部姿态透明轮廓的合并外包络，不会因当前状态的小碰撞体而跳动。
+`polygon` 使用 3–16 个 `{ x, y }` 点；每个坐标范围为 `-0.5–0.5`。点必须沿顺时针或逆时针顺序组成严格凸多边形，不能自交、凹陷或包含共线转角。
+
+运行时把归一化数值转换为 DIP，并叠加旋转、缩放、翻转和 bob transform。polygon/ellipse 组合通过 SAT 求解；ellipse 在 SAT 中使用固定分段的凸近似。碰撞体 overlay 仅在开发模式显示，生产构建不会暴露调试开关。显示器切换与网络 `u/v` 仍使用全部姿态透明轮廓的合并外包络，不会因逐帧碰撞体变化而跳动。
 
 ## 导入、ZIP 与联网
 

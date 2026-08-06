@@ -6,13 +6,25 @@ import type {
   PetnetRemovePasswordRequest,
   PetnetRoomConnection,
   PetnetRoomRequest,
+  RecentPetnetRoom,
+  PetAnimationPreview,
   PetEntry,
   PetKind,
-  Result
+  RoomInvite,
+  Result,
+  SpritePreviewFrame
 } from './types';
 
 declare global {
   interface Window {
+    PetAnimation: {
+      previewFrameFromAnimation(
+        animation: PetAnimationPreview,
+        sprite: PetEntry['sprite'],
+        elapsed?: number,
+        options?: { fallbackDataUrl?: string; showCollider?: boolean }
+      ): SpritePreviewFrame;
+    };
     pethopAdmin: {
       getVersion(): Promise<string>;
       getDesktopUpdateStatus(): Promise<DesktopUpdateStatus>;
@@ -23,10 +35,15 @@ declare global {
       setDisplayName(value: string): Promise<Result>;
       connectLanPeer(userId: string): Promise<Result>;
       disconnectLanPeer(userId: string): Promise<Result>;
-      connectPetnetUrl(value: string): Promise<Result>;
+      connectPetnetUrl(value: string): Promise<Result<RecentPetnetRoom>>;
+      getRecentPetnetRoom(): Promise<RecentPetnetRoom | null>;
+      rejoinRecentPetnetRoom(): Promise<Result<PetnetRoomConnection>>;
       disconnectPetnet(): Promise<Result>;
       createPetnetRoom(options: PetnetRoomRequest): Promise<Result<PetnetRoomConnection>>;
       joinPetnetRoom(options: PetnetJoinRequest): Promise<Result<PetnetRoomConnection>>;
+      copyRoomInvite(roomId: string): Promise<Result>;
+      consumeRoomInvite(): Promise<RoomInvite | null>;
+      onRoomInvite(callback: () => void): () => void;
       removePetnetRoomPassword(
         options: PetnetRemovePasswordRequest
       ): Promise<Result<{ ok: boolean; roomId: string; hasPassword: boolean }>>;

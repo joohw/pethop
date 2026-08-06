@@ -16,3 +16,11 @@ test('room dialog cancel buttons never submit their forms', () => {
     assert.match(networkPage, cancelButton);
   }
 });
+
+test('petnet page displays the most recently connected room', () => {
+  assert.match(networkPage, /getRecentPetnetRoom\(\)/);
+  assert.match(networkPage, /\{#if recentRoom && !petnetRoomVisible\}/);
+  assert.match(networkPage, />最近连接</);
+  assert.match(networkPage, /再次加入/);
+  assert.match(networkPage, /rejoinRecentPetnetRoom\(\)/);
+});

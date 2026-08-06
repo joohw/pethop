@@ -6,7 +6,8 @@ const {
   ipcMain,
   screen,
   nativeImage,
-  dialog
+  dialog,
+  clipboard
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -33,6 +34,12 @@ const {
   normalizePetStates
 } = require('./pet-state-profile');
 const { checkDesktopUpdate, downloadAndLaunchDesktopUpdate } = require('./desktop-update');
+const {
+  ROOM_DEEP_LINK_SCHEME,
+  findRoomDeepLink,
+  parseRoomDeepLink,
+  roomInviteUrl
+} = require('./deep-link');
 const { gameLabel, isNetworkGame } = require('./game-catalog');
 const {
   MAX_ATLAS_BYTES,
@@ -45,6 +52,11 @@ const {
   removeInstalledPet
 } = require('./pet-library');
 const { discoverBuiltInPets } = require('./built-in-pets');
+const {
+  loadRecentPetnetRoom,
+  recentPetnetRoomSummary,
+  saveRecentPetnetRoom
+} = require('./recent-petnet-room');
 
 const isWindows = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
@@ -83,9 +95,21 @@ let isQuitting = false;
 let availableDesktopUpdate = null;
 let desktopUpdateDialogOpen = false;
 let desktopUpdateInstallInProgress = false;
+let pendingRoomInvite = null;
 const smokeTest = process.argv.includes('--smoke-test');
 if (smokeTest) {
   app.setPath('userData', path.join(app.getPath('temp'), 'pethop-smoke'));
+}
+if (!smokeTest) {
+  if (process.defaultApp && process.argv[1]) {
+    app.setAsDefaultProtocolClient(
+      ROOM_DEEP_LINK_SCHEME,
+      process.execPath,
+      [path.resolve(process.argv[1])]
+    );
+  } else {
+    app.setAsDefaultProtocolClient(ROOM_DEEP_LINK_SCHEME);
+  }
 }
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
@@ -104,9 +128,30 @@ function showPrimaryInstance() {
   }
 }
 
-if (hasSingleInstanceLock) {
-  app.on('second-instance', showPrimaryInstance);
+function notifyRoomInviteAvailable() {
+  if (!pendingRoomInvite || !managementWindow || managementWindow.isDestroyed() ||
+      managementWindow.webContents.isLoadingMainFrame()) return;
+  managementWindow.webContents.send('petnet:room-invite-available');
 }
+
+function queueRoomInvite(invite) {
+  if (!invite) return false;
+  pendingRoomInvite = invite;
+  if (app.isReady()) showManagementWindow('/petnet');
+  return true;
+}
+
+if (hasSingleInstanceLock) {
+  app.on('open-url', (event, value) => {
+    event.preventDefault();
+    queueRoomInvite(parseRoomDeepLink(value));
+  });
+  app.on('second-instance', (_event, commandLine) => {
+    if (!queueRoomInvite(findRoomDeepLink(commandLine))) showPrimaryInstance();
+  });
+}
+
+queueRoomInvite(findRoomDeepLink(process.argv));
 
 function virtualDesktopBounds() {
   const displays = screen.getAllDisplays();
@@ -241,6 +286,29 @@ function networkIdentityPath() {
 
 function networkSettingsPath() {
   return path.join(app.getPath('userData'), 'network-settings.json');
+}
+
+function recentPetnetRoomPath() {
+  return path.join(app.getPath('userData'), 'recent-petnet-room.json');
+}
+
+function rememberPetnetRoom(roomId, hasPassword, password) {
+  const previousRoom = loadRecentPetnetRoom(recentPetnetRoomPath());
+  const savedPassword = hasPassword && password === undefined && previousRoom?.roomId === roomId
+    ? previousRoom.password
+    : hasPassword ? password : null;
+  const recentRoom = {
+    roomId,
+    hasPassword: hasPassword === true,
+    password: savedPassword,
+    connectedAt: new Date().toISOString()
+  };
+  try {
+    return recentPetnetRoomSummary(saveRecentPetnetRoom(recentPetnetRoomPath(), recentRoom));
+  } catch (error) {
+    console.error(`RECENT_PETNET_ROOM_SAVE_FAILED ${error.message}`);
+    return recentPetnetRoomSummary(recentRoom);
+  }
 }
 
 function loadLanDiscoveryEnabled() {
@@ -527,10 +595,15 @@ function petManagementEntry(profile, kind, selected, removable = false) {
       return {
         name,
         row: 0,
-        frames: [0],
+        frames: definition.frames.slice(),
         fps: definition.fps,
+        playback: definition.playback,
         flipX: false,
-        dataUrl: definition.frameDataUrls[0]
+        dataUrl: definition.frameDataUrls[0],
+        frameDataUrls: definition.frameDataUrls.slice(),
+        frameColliders: definition.frameColliders.map((collider) =>
+          JSON.parse(JSON.stringify(collider))
+        )
       };
     }
     let resolved = definition;
@@ -551,9 +624,13 @@ function petManagementEntry(profile, kind, selected, removable = false) {
       row: resolved.row,
       frames: resolved.frames.slice(),
       fps: resolved.fps,
+      playback: resolved.playback,
       flipX
     };
   });
+  const defaultPreview = animationPreviews.find(({ name }) =>
+    name === profile.pet.defaultAnimation
+  );
   return {
     key: `${kind}:${profile.id}`,
     id: profile.id,
@@ -568,13 +645,7 @@ function petManagementEntry(profile, kind, selected, removable = false) {
     previewDataUrl: directoryFormat
       ? previewAnimation.frameDataUrls[0]
       : profile.pet.dataUrl,
-    previewAnimation: {
-      row: directoryFormat ? 0 : previewAnimation.row,
-      frames: directoryFormat ? [0] : previewAnimation.frames.slice(),
-      fps: previewAnimation.fps,
-      flipX: false,
-      ...(directoryFormat ? { dataUrl: previewAnimation.frameDataUrls[0] } : {})
-    },
+    previewAnimation: defaultPreview,
     animationPreviews,
     sprite: {
       cellWidth: profile.pet.sprite.cellWidth,
@@ -918,6 +989,7 @@ function showManagementWindow(
     managementWindow.show();
     managementWindow.focus();
     managementWindow.webContents.send('management:navigate', navigation);
+    notifyRoomInviteAvailable();
     return;
   }
   managementWindow = new BrowserWindow({
@@ -958,6 +1030,7 @@ function showManagementWindow(
     sendPetLibraryChanged();
     sendDesktopUpdateStatus();
     managementWindow.webContents.send('management:navigate', navigation);
+    notifyRoomInviteAvailable();
   });
   managementWindow.on('closed', () => { managementWindow = null; });
 }
@@ -1237,9 +1310,20 @@ function createOverlay() {
             });
           }
           const managementState = await managementWindow.webContents.executeJavaScript(`(async () => {
+            const developmentUi = ${JSON.stringify(Boolean(process.env.PETHOP_UI_DEV_URL))};
             const headerHeight = () =>
               document.querySelector('.page-header')?.getBoundingClientRect().height;
             const headerHeights = [headerHeight()];
+            const expectedRoomInvite = ${JSON.stringify(findRoomDeepLink(process.argv)?.roomId || null)};
+            let roomInviteReady = !expectedRoomInvite;
+            if (expectedRoomInvite) {
+              await new Promise((resolve) => setTimeout(resolve, 100));
+              roomInviteReady =
+                Boolean(document.querySelector('[data-dialog-content]')) &&
+                document.querySelector('#join-room-id')?.value === expectedRoomInvite;
+              document.querySelector('[data-dialog-close]')?.click();
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
             const petnetPageReady =
               window.location.hash === '#/petnet' &&
               Boolean(document.querySelector('a[href="#/petnet"]')) &&
@@ -1284,21 +1368,54 @@ function createOverlay() {
             window.location.hash = '/pets';
             await new Promise((resolve) => setTimeout(resolve, 300));
             headerHeights.push(headerHeight());
+            const listedPets = await window.pethopAdmin.listPets();
+            const listedDefaultPet = listedPets.find((pet) => pet.key === 'built-in:orange-owl');
+            const previewPayloadReady =
+              listedDefaultPet?.previewAnimation?.frameDataUrls?.length > 1 &&
+              listedDefaultPet.previewAnimation.frameColliders?.length ===
+                listedDefaultPet.previewAnimation.frameDataUrls.length;
+            const firstPetCard = document.querySelector('.pet-card');
+            const firstPetPreview = firstPetCard?.querySelector('.pet-preview');
+            const initialPreviewFrame = firstPetPreview?.style.backgroundImage;
+            firstPetCard?.dispatchEvent(new MouseEvent('mouseenter'));
+            for (let attempt = 0; attempt < 20 &&
+                firstPetPreview?.style.backgroundImage === initialPreviewFrame; attempt += 1) {
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+            const hoverAnimationReady =
+              Boolean(initialPreviewFrame) &&
+              firstPetPreview?.style.backgroundImage !== initialPreviewFrame;
+            firstPetCard?.dispatchEvent(new MouseEvent('mouseleave'));
             const petsReady =
               window.location.hash === '#/pets' &&
               document.querySelector('.page-header .button')?.textContent.includes('导入宠物包') &&
               !document.body.innerText.includes('管理你的桌面伙伴') &&
-              document.body.innerText.includes('橘团');
+              document.body.innerText.includes('橘团') &&
+              previewPayloadReady &&
+              hoverAnimationReady;
             window.location.hash = '/pets/built-in%3Aorange-owl';
             await new Promise((resolve) => setTimeout(resolve, 400));
             headerHeights.push(headerHeight());
+            const colliderToggle = document.querySelector('.detail-actions button[aria-pressed]');
+            if (developmentUi) {
+              colliderToggle?.click();
+              await new Promise((resolve) => setTimeout(resolve, 150));
+            }
+            const colliderPreviewCount =
+              document.querySelectorAll('.pet-preview-collider, .pet-preview-polygon').length;
+            const colliderDebugReady = developmentUi
+              ? Boolean(colliderToggle) && colliderToggle.getAttribute('aria-pressed') === 'true' &&
+                colliderPreviewCount === 10 &&
+                document.querySelectorAll('.pet-preview-polygon').length > 0
+              : !colliderToggle && colliderPreviewCount === 0;
             const detailReady =
               window.location.hash === '#/pets/built-in%3Aorange-owl' &&
               document.body.innerText.includes('动作一览') &&
               document.body.innerText.includes('和你互动') &&
               !document.body.innerText.includes('包信息') &&
               !document.body.innerText.includes('内容哈希') &&
-              document.querySelectorAll('.animation-card').length === 9;
+              document.querySelectorAll('.animation-card').length === 9 &&
+              colliderDebugReady;
             window.location.hash = '/settings';
             await new Promise((resolve) => setTimeout(resolve, 200));
             headerHeights.push(headerHeight());
@@ -1307,6 +1424,7 @@ function createOverlay() {
               !document.body.innerText.includes('宠联网主服务器');
             return {
               networkReady: petnetReady && petnetDirectReady && lanReady,
+              roomInviteReady,
               petProfileReady,
               petsReady,
               detailReady,
@@ -1318,11 +1436,15 @@ function createOverlay() {
                 typeof window.pethopAdmin?.listPets === 'function' &&
                 typeof window.pethopAdmin?.setLanDiscoveryEnabled === 'function' &&
                 typeof window.pethopAdmin?.disconnectPetnet === 'function' &&
+                typeof window.pethopAdmin?.copyRoomInvite === 'function' &&
+                typeof window.pethopAdmin?.consumeRoomInvite === 'function' &&
+                typeof window.pethopAdmin?.onRoomInvite === 'function' &&
                 typeof window.pethopAdmin?.getDesktopUpdateStatus === 'function' &&
                 typeof window.pethopAdmin?.installDesktopUpdate === 'function'
             };
           })()`);
           if (!managementState.networkReady ||
+              !managementState.roomInviteReady ||
               !managementState.petProfileReady ||
               !managementState.petsReady ||
               !managementState.detailReady ||
@@ -1334,6 +1456,7 @@ function createOverlay() {
               `Management UI routes or preload API did not initialize: ${JSON.stringify(managementState)}`
             );
           }
+          state.deepLinkInvitePassed = managementState.roomInviteReady;
           state.managementUiPassed = true;
           console.log(`SMOKE_OK ${JSON.stringify(state)}`);
           isQuitting = true;
@@ -1918,7 +2041,8 @@ function normalizeDirectoryPetProfile(manifest, manifestLabel, loadResource, bun
       fps: animation.fps,
       playback: animation.playback,
       frames: frameDataUrls.map((_, index) => index),
-      frameDataUrls
+      frameDataUrls,
+      frameColliders: animation.frameColliders
     };
   }
   const data = bundleData || deterministicPetBundle(manifest, resources);
@@ -1961,12 +2085,71 @@ ipcMain.handle('petnet:connect-url', async (_event, value) => {
     }
     const connection = roomConnectionFromWebSocketUrl(value);
     await preparePetnetAsset();
+    const url = await connectToPetnetServer(connection.websocketUrl, {
+      refreshUrl: directPetnetRefreshUrl(connection)
+    });
     return {
       ok: true,
-      url: await connectToPetnetServer(connection.websocketUrl, {
-        refreshUrl: directPetnetRefreshUrl(connection)
-      })
+      url,
+      value: rememberPetnetRoom(connection.roomId, connection.hasTicket)
     };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle('petnet:get-recent-room', () =>
+  recentPetnetRoomSummary(loadRecentPetnetRoom(recentPetnetRoomPath()))
+);
+
+ipcMain.handle('petnet:rejoin-recent-room', async () => {
+  try {
+    if (!networkManager) throw new Error('网络服务尚未初始化');
+    const recentRoom = loadRecentPetnetRoom(recentPetnetRoomPath());
+    if (!recentRoom) throw new Error('没有可再次加入的房间');
+    if (recentRoom.hasPassword && !recentRoom.password) {
+      throw new Error('旧的最近房间记录没有保存密码，请手动加入一次');
+    }
+    const session = await preparePetnetAsset(await loginToPetnet());
+    const room = await joinPetnetRoom({
+      roomId: recentRoom.roomId,
+      password: recentRoom.password || undefined,
+      serverUrl: petnetControlServerUrl,
+      accessToken: session.accessToken
+    });
+    await connectToPetnetServer(room.websocketUrl, {
+      refreshUrl: managedPetnetRefreshUrl({
+        roomId: room.roomId,
+        password: recentRoom.password || undefined
+      })
+    });
+    rememberPetnetRoom(room.roomId, room.hasPassword, recentRoom.password);
+    return {
+      ok: true,
+      value: {
+        serverUrl: room.serverUrl,
+        roomServerUrl: room.roomServerUrl,
+        roomId: room.roomId,
+        hasPassword: room.hasPassword,
+        websocketUrl: room.websocketUrl
+      }
+    };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle('petnet:consume-room-invite', () => {
+  const invite = pendingRoomInvite;
+  pendingRoomInvite = null;
+  return invite;
+});
+
+ipcMain.handle('petnet:copy-room-invite', (_event, roomId) => {
+  try {
+    const url = roomInviteUrl(roomId);
+    clipboard.writeText(url);
+    return { ok: true, url };
   } catch (error) {
     return { ok: false, error: error.message };
   }
@@ -1997,6 +2180,7 @@ ipcMain.handle('petnet:create-room', async (_event, options) => {
         password: options?.password
       })
     });
+    rememberPetnetRoom(room.roomId, room.hasPassword, options?.password);
     return {
       ok: true,
       value: {
@@ -2029,6 +2213,7 @@ ipcMain.handle('petnet:join-room', async (_event, options) => {
         password: options?.password
       })
     });
+    rememberPetnetRoom(room.roomId, room.hasPassword, options?.password);
     return {
       ok: true,
       value: {
@@ -2068,6 +2253,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   createOverlay();
   if (!smokeTest) createTray();
   maybeOfferDesktopUpdate();
+  if (pendingRoomInvite) showManagementWindow('/petnet');
   if (!smokeTest) {
     try {
       await networkManager.startServer();

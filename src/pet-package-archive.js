@@ -55,9 +55,10 @@ function normalizeV4Manifest(manifest) {
   const installed = JSON.parse(JSON.stringify(manifest));
   normalizeDirectoryPetStates(installed.states);
   for (const state of Object.values(installed.states)) {
-    state.animation.frames = state.animation.frames.map((frame) =>
-      `./${normalizeEntryName(frame)}`
-    );
+    state.animation.frames = state.animation.frames.map((frame) => ({
+      ...frame,
+      image: `./${normalizeEntryName(frame.image)}`
+    }));
   }
   return installed;
 }
@@ -84,7 +85,9 @@ function packageFromFiles(manifest, sourceFiles) {
     installedManifest = normalizeV4Manifest(manifest);
     const references = new Set();
     for (const state of Object.values(installedManifest.states)) {
-      for (const frame of state.animation.frames) references.add(normalizeEntryName(frame));
+      for (const frame of state.animation.frames) {
+        references.add(normalizeEntryName(frame.image));
+      }
     }
     for (const resourceName of [...references].sort((a, b) => a.localeCompare(b, 'en'))) {
       const data = sourceFiles.get(resourceName);
@@ -147,11 +150,11 @@ function readPetArchive(archivePath) {
   const sourceFiles = new Map();
   if (Number(manifest.formatVersion) === 4) {
     for (const state of Object.values(resolvedManifest.states || {})) {
-      state.animation.frames = (state?.animation?.frames || []).map((reference) => {
-        const archiveName = resolveArchiveReference(base, reference);
+      state.animation.frames = (state?.animation?.frames || []).map((frame) => {
+        const archiveName = resolveArchiveReference(base, frame?.image);
         const data = archiveFiles.get(archiveName);
         if (data) sourceFiles.set(archiveName, data);
-        return archiveName;
+        return { ...frame, image: archiveName };
       });
     }
   } else {
@@ -180,7 +183,9 @@ function readPetManifest(manifestPath) {
   const base = path.dirname(manifestPath);
   const sourceFiles = new Map();
   const references = Number(manifest.formatVersion) === 4
-    ? Object.values(manifest.states || {}).flatMap((state) => state?.animation?.frames || [])
+    ? Object.values(manifest.states || {})
+      .flatMap((state) => state?.animation?.frames || [])
+      .map((frame) => frame?.image)
     : [manifest?.sprite?.image];
   for (const reference of references) {
     const normalized = normalizeEntryName(reference);

@@ -64,9 +64,10 @@ function assertDirectoryPet(manifest, root) {
     assert.ok(state.animation.frames.length > 0, `${stateName} must contain frames`);
     assert.ok(state.animation.fps > 0);
     assert.ok(['loop', 'once', 'once-hold'].includes(state.animation.playback));
-    assert.equal(state.collider.type, 'ellipse');
     for (const frame of state.animation.frames) {
-      const framePath = path.resolve(root, frame);
+      assert.equal(typeof frame.image, 'string');
+      assert.ok(['ellipse', 'polygon'].includes(frame.collider?.type));
+      const framePath = path.resolve(root, frame.image);
       assert.equal(path.relative(root, framePath).startsWith('..'), false);
       assert.deepEqual(readWebpSize(framePath), { width: 192, height: 208 });
       assert.ok(fs.statSync(framePath).size <= 2 * 1024 * 1024);
@@ -84,7 +85,12 @@ test('default pet is a portable pethop v4 directory package', () => {
     exampleManifest.states['move-down'].animation.frames,
     manifest.states['move-down'].animation.frames
   );
-  assert.ok(manifest.states.sleep.collider.radiusY < manifest.states.idle.collider.radiusY);
+  assert.ok(
+    manifest.states.sleep.animation.frames[0].collider.radiusY <
+      manifest.states.idle.animation.frames[0].collider.radiusY
+  );
+  assert.equal(manifest.states.idle.animation.frames[0].collider.type, 'ellipse');
+  assert.equal(manifest.states.idle.animation.frames[1].collider.type, 'polygon');
 });
 
 test('built-in pet discovery keeps the default pet first', () => {

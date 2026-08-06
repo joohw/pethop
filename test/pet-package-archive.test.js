@@ -40,16 +40,28 @@ function manifest(image = './spritesheet.webp') {
 function directoryManifest() {
   const state = (name) => ({
     animation: {
-      frames: [`./states/${name}/000.webp`],
+      frames: [{
+        image: `./states/${name}/000.webp`,
+        collider: name === 'idle'
+          ? {
+              type: 'polygon',
+              points: [
+                { x: -0.3, y: -0.4 },
+                { x: 0.3, y: -0.4 },
+                { x: 0.35, y: 0.4 },
+                { x: -0.35, y: 0.4 }
+              ]
+            }
+          : {
+              type: 'ellipse',
+              radiusX: 0.36,
+              radiusY: 0.42,
+              offsetX: 0,
+              offsetY: 0.04
+            }
+      }],
       fps: name === 'idle' ? 4 : 10,
       playback: 'loop'
-    },
-    collider: {
-      type: 'ellipse',
-      radiusX: 0.36,
-      radiusY: 0.42,
-      offsetX: 0,
-      offsetY: 0.04
     },
     transitions: '*'
   });
@@ -132,6 +144,8 @@ test('v4 JSON import copies every referenced frame and creates a bundle', (t) =>
     'states/idle/000.webp',
     'states/move-right/000.webp'
   ]);
+  const packagedManifest = JSON.parse(petPackage.manifestData.toString('utf8'));
+  assert.equal(packagedManifest.states.idle.animation.frames[0].collider.type, 'polygon');
   const bundle = bundlePetPackage(petPackage);
   assert.ok(bundle.length > 0);
   const installed = installPetManifest(

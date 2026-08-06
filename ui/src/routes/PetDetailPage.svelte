@@ -18,6 +18,7 @@
     sleep: { title: '睡觉', description: '困了就原地打个盹' },
     interact: { title: '和你互动', description: '回应你的点击和陪伴' }
   };
+  const developmentMode = import.meta.env.DEV;
 
   function animationText(name: string) {
     return animationCopy[name] || { title: '特别动作', description: '这个伙伴的专属动作' };
@@ -27,6 +28,7 @@
   let pet = $state<PetEntry | null>(null);
   let loading = $state(true);
   let pending = $state(false);
+  let showColliders = $state(false);
 
   async function loadPet() {
     loading = true;
@@ -78,7 +80,9 @@
   <div class="loading-state">正在加载宠物详情…</div>
 {:else if pet}
   <section class="detail-hero">
-    <div class="detail-preview"><PetPreview {pet} size={184} /></div>
+    <div class="detail-preview">
+      <PetPreview {pet} size={184} showCollider={developmentMode && showColliders} />
+    </div>
     <div class="detail-copy">
       <div class="detail-title">
         <div>
@@ -89,6 +93,16 @@
         {#if pet.selected}<span class="tag success">使用中</span>{/if}
       </div>
       <div class="detail-actions">
+        {#if developmentMode}
+          <button
+            class:active={showColliders}
+            class="button"
+            aria-pressed={showColliders}
+            onclick={() => showColliders = !showColliders}
+          >
+            {showColliders ? '隐藏碰撞体' : '显示碰撞体'}
+          </button>
+        {/if}
         <button class="button primary" disabled={pet.selected || pending} onclick={() => void activate()}>
           <CheckCircleIcon
             size={17}
@@ -125,6 +139,7 @@
               {animation}
               size={132}
               playing={true}
+              showCollider={developmentMode && showColliders}
               label={`${pet.name}的${copy.title}动画`}
             />
           </div>

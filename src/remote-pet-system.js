@@ -12,6 +12,28 @@
       : null;
   }
 
+  const SWITCHING_PET_STATUS = '正在切换宠物…';
+
+  function completeRemoteAssetStatus(remote, { changedExistingAsset, skinName, now }) {
+    if (changedExistingAsset) {
+      remote.statusLabel = `已切换为 ${skinName || '新宠物'}`;
+      remote.statusExpiresAt = now + 2800;
+      return;
+    }
+    if (remote.statusLabel === SWITCHING_PET_STATUS && remote.statusExpiresAt === null) {
+      remote.statusLabel = null;
+      remote.statusExpiresAt = null;
+    }
+  }
+
+  function failRemoteAssetStatus(remote, { changedExistingAsset, now }) {
+    if (changedExistingAsset ||
+        (remote.statusLabel === SWITCHING_PET_STATUS && remote.statusExpiresAt === null)) {
+      remote.statusLabel = '新宠物素材加载失败';
+      remote.statusExpiresAt = now + 2800;
+    }
+  }
+
   class RemotePetPresentationSystem {
     constructor({
       poseBuffer,
@@ -76,7 +98,7 @@
           expectedAssetHash !== existing.pendingAssetHash &&
           !snapshot.asset) {
         existing.pendingAssetHash = expectedAssetHash;
-        existing.statusLabel = '正在切换宠物…';
+        existing.statusLabel = SWITCHING_PET_STATUS;
         existing.statusExpiresAt = null;
       }
       if (existing) this.applyAsset(existing, snapshot.asset);
@@ -359,5 +381,9 @@
     }
   }
 
-  return { RemotePetPresentationSystem };
+  return {
+    RemotePetPresentationSystem,
+    completeRemoteAssetStatus,
+    failRemoteAssetStatus
+  };
 });

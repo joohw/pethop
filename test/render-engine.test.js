@@ -3,11 +3,18 @@ const assert = require('node:assert/strict');
 const { CanvasRenderEngine } = require('../src/engine/render');
 const {
   SpriteEngine,
+  animationFrameIndex,
+  colliderFromAnimation,
   colliderFromSprite,
   fallbackAnimationName,
-  frameFromAnimation
+  frameFromAnimation,
+  previewFrameFromAnimation
 } = require('../src/engine/sprite');
-const { RemotePetPresentationSystem } = require('../src/remote-pet-system');
+const {
+  RemotePetPresentationSystem,
+  completeRemoteAssetStatus,
+  failRemoteAssetStatus
+} = require('../src/remote-pet-system');
 const { PetCanvasRenderer } = require('../src/pet-canvas-renderer');
 
 test('render engine runs global systems before the active scene and selects one branch', () => {
@@ -120,7 +127,7 @@ test('sprite engine derives and draws scene colliders independently of game mode
   assert.equal(shapes[0].rotation, Math.PI / 2);
   assert.deepEqual(colliderFromSprite({
     transform: { x: 10, y: 20, width: 50, height: 30 }
-  }), { x: 10, y: 20, radiusX: 25, radiusY: 15, rotation: 0 });
+  }), { type: 'ellipse', x: 10, y: 20, radiusX: 25, radiusY: 15, rotation: 0 });
 });
 
 test('animation runtime resolves stable fallbacks and playback frames', () => {
@@ -136,6 +143,81 @@ test('animation runtime resolves stable fallbacks and playback frames', () => {
   assert.equal(frameFromAnimation(animations, 'move-right', 0.6), 'walk-1');
   assert.equal(frameFromAnimation(animations, 'hit', 10), 'hit-1');
   assert.equal(frameFromAnimation(new Map(), 'idle', 0, 1, 'fallback'), 'fallback');
+});
+
+test('sprite preview resolves atlas and independent frames with optional collider geometry', () => {
+  const directoryAnimation = {
+    fps: 4,
+    playback: 'loop',
+    frames: [0, 1, 2],
+    frameDataUrls: ['frame-0', 'frame-1', 'frame-2'],
+    frameColliders: [
+      {
+        type: 'ellipse',
+        radiusX: 0.3,
+        radiusY: 0.4,
+        offsetX: 0.1,
+        offsetY: -0.05
+      },
+      {
+        type: 'polygon',
+        points: [
+          { x: -0.3, y: -0.4 },
+          { x: 0.3, y: -0.4 },
+          { x: 0.35, y: 0.4 },
+          { x: -0.35, y: 0.4 }
+        ]
+      },
+      {
+        type: 'ellipse',
+        radiusX: 0.4,
+        radiusY: 0.3,
+        offsetX: 0,
+        offsetY: 0
+      }
+    ]
+  };
+  assert.equal(animationFrameIndex(directoryAnimation, 0.3), 1);
+  assert.deepEqual(
+    previewFrameFromAnimation(directoryAnimation, { columns: 1, rows: 1 }, 0.3),
+    {
+      dataUrl: 'frame-1',
+      frameIndex: 1,
+      column: 0,
+      row: 0,
+      columns: 1,
+      rows: 1,
+      flipX: false,
+      collider: null
+    }
+  );
+
+  const directoryFrame = previewFrameFromAnimation(
+    directoryAnimation,
+    { columns: 1, rows: 1 },
+    0.3,
+    { showCollider: true }
+  );
+  assert.equal(directoryFrame.collider.type, 'polygon');
+  assert.ok(Math.abs(directoryFrame.collider.points[0].x - 0.2) < 1e-9);
+  assert.ok(Math.abs(directoryFrame.collider.points[0].y - 0.1) < 1e-9);
+  assert.equal(
+    colliderFromAnimation(new Map([['idle', directoryAnimation]]), 'idle', 0.3).type,
+    'polygon'
+  );
+
+  const atlasFrame = previewFrameFromAnimation({
+    fps: 2,
+    playback: 'loop',
+    frames: [0, 2],
+    row: 3,
+    flipX: true,
+    dataUrl: 'atlas'
+  }, { columns: 8, rows: 9 }, 0.6, { showCollider: true });
+  assert.equal(atlasFrame.dataUrl, 'atlas');
+  assert.equal(atlasFrame.column, 2);
+  assert.equal(atlasFrame.row, 3);
+  assert.equal(atlasFrame.collider, null);
 });
 
 test('canvas renderer draws the development boundary inside the selected display', () => {
@@ -202,12 +284,16 @@ test('canvas renderer draws a clickable local update prompt above the display na
 
 test('canvas renderer draws the active collision ellipse only in development mode', () => {
   const ellipses = [];
+  const polygonPath = [];
   const calls = [];
   const context = {
     save: () => calls.push('save'),
     restore: () => calls.push('restore'),
     beginPath: () => calls.push('begin'),
     ellipse: (...args) => ellipses.push(args),
+    moveTo: (...args) => polygonPath.push(['move', ...args]),
+    lineTo: (...args) => polygonPath.push(['line', ...args]),
+    closePath: () => polygonPath.push(['close']),
     fill: () => calls.push('fill'),
     stroke: () => calls.push('stroke'),
     setLineDash: (value) => calls.push(['dash', value])
@@ -231,6 +317,17 @@ test('canvas renderer draws the active collision ellipse only in development mod
   assert.equal(renderer.drawDevelopmentCollisionEllipse(shape, false), false);
   assert.equal(renderer.drawDevelopmentCollisionEllipse({ ...shape, radiusX: 0 }, true), false);
   assert.equal(ellipses.length, 1);
+
+  assert.equal(renderer.drawDevelopmentCollisionShape({
+    type: 'polygon',
+    points: [{ x: 1, y: 2 }, { x: 5, y: 2 }, { x: 3, y: 6 }]
+  }, true), true);
+  assert.deepEqual(polygonPath, [
+    ['move', 1, 2],
+    ['line', 5, 2],
+    ['line', 3, 6],
+    ['close']
+  ]);
 });
 
 test('remote presentation switches the same cached pose from desktop to scene space', () => {
@@ -321,6 +418,43 @@ test('remote presentation switches the same cached pose from desktop to scene sp
   }), true);
   assert.equal(system.pets.get('pet-b').statusLabel, '正在切换宠物…');
   assert.equal(system.pets.get('pet-b').statusExpiresAt, null);
+});
+
+test('initial remote asset completion clears a delayed switching status', () => {
+  const remote = {
+    assetHash: null,
+    statusLabel: '正在切换宠物…',
+    statusExpiresAt: null
+  };
+
+  completeRemoteAssetStatus(remote, {
+    changedExistingAsset: false,
+    skinName: '橘团',
+    now: 1000
+  });
+  assert.equal(remote.statusLabel, null);
+  assert.equal(remote.statusExpiresAt, null);
+
+  remote.statusLabel = '正在切换宠物…';
+  failRemoteAssetStatus(remote, { changedExistingAsset: false, now: 2000 });
+  assert.equal(remote.statusLabel, '新宠物素材加载失败');
+  assert.equal(remote.statusExpiresAt, 4800);
+});
+
+test('existing remote asset completion keeps the short switched confirmation', () => {
+  const remote = {
+    assetHash: 'old-asset',
+    statusLabel: '正在切换宠物…',
+    statusExpiresAt: null
+  };
+
+  completeRemoteAssetStatus(remote, {
+    changedExistingAsset: true,
+    skinName: '烟花兔',
+    now: 1000
+  });
+  assert.equal(remote.statusLabel, '已切换为 烟花兔');
+  assert.equal(remote.statusExpiresAt, 3800);
 });
 
 test('remote pet switch status is drawn above the player and stacks with playing status', () => {

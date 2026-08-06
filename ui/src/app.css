@@ -537,7 +537,6 @@ input:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 18px;
-  background: radial-gradient(circle at 94% 20%, rgba(90, 213, 148, 0.1), transparent 34%);
 }
 
 .network-overview p {
@@ -683,6 +682,13 @@ input:disabled {
   gap: 4px;
 }
 
+.room-summary > .room-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .room-summary span,
 .room-summary small {
   color: var(--muted);
@@ -690,10 +696,6 @@ input:disabled {
 
 .room-summary strong {
   overflow-wrap: anywhere;
-}
-
-.current-room-summary {
-  background: radial-gradient(circle at 8% 50%, rgba(243, 154, 64, 0.1), transparent 34%);
 }
 
 @media (max-width: 760px) {
@@ -717,6 +719,10 @@ input:disabled {
   .room-summary {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .room-summary > .room-summary-actions {
+    justify-content: flex-start;
   }
 }
 
@@ -845,11 +851,45 @@ input:disabled {
     rgba(15, 11, 8, 0.35);
 }
 
-.pet-preview {
+.pet-preview-shell {
+  position: relative;
   border-radius: 13px;
+}
+
+.pet-preview {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background-position: left top;
   background-repeat: no-repeat;
   filter: drop-shadow(0 10px 12px rgba(0, 0, 0, 0.25));
+}
+
+.pet-preview-collider {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  border: 2px solid rgba(255, 78, 78, 0.92);
+  border-radius: 50%;
+  background: rgba(255, 78, 78, 0.08);
+  box-shadow: 0 0 0 1px rgba(26, 7, 4, 0.62), 0 0 10px rgba(255, 78, 78, 0.2);
+  pointer-events: none;
+}
+
+.pet-preview-polygon {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.pet-preview-polygon polygon {
+  fill: rgba(255, 78, 78, 0.08);
+  stroke: rgba(255, 78, 78, 0.92);
+  stroke-width: 0.018;
 }
 
 .pet-card-copy {
@@ -893,6 +933,12 @@ input:disabled {
   display: flex;
   align-items: center;
   gap: 7px;
+}
+
+.detail-actions .button.active {
+  border-color: rgba(255, 92, 92, 0.4);
+  background: rgba(157, 41, 41, 0.24);
+  color: #ffb0aa;
 }
 
 .icon-button {

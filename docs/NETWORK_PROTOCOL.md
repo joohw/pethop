@@ -101,20 +101,30 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
       "states": {
         "idle": {
           "animation": {
-            "frames": ["./states/idle/000.webp", "./states/idle/001.webp"],
+            "frames": [
+              {
+                "image": "./states/idle/000.webp",
+                "collider": { "type": "ellipse", "radiusX": 0.34, "radiusY": 0.41, "offsetX": 0, "offsetY": 0.04 }
+              },
+              {
+                "image": "./states/idle/001.webp",
+                "collider": { "type": "polygon", "points": [{ "x": -0.3, "y": -0.4 }, { "x": 0.3, "y": -0.4 }, { "x": 0.35, "y": 0.4 }, { "x": -0.35, "y": 0.4 }] }
+              }
+            ],
             "fps": 4,
             "playback": "loop"
           },
-          "collider": { "type": "ellipse", "radiusX": 0.34, "radiusY": 0.41, "offsetX": 0, "offsetY": 0.04 },
           "transitions": ["move-right"]
         },
         "move-right": {
           "animation": {
-            "frames": ["./states/move-right/000.webp"],
+            "frames": [{
+              "image": "./states/move-right/000.webp",
+              "collider": { "type": "ellipse", "radiusX": 0.38, "radiusY": 0.36, "offsetX": 0, "offsetY": 0.08 }
+            }],
             "fps": 10,
             "playback": "loop"
           },
-          "collider": { "type": "ellipse", "radiusX": 0.38, "radiusY": 0.36, "offsetX": 0, "offsetY": 0.08 },
           "transitions": ["idle"]
         }
       }
@@ -138,7 +148,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 
 - 局域网内联素材：`hash` 和 `dataUrl` 是字符串。v4 使用 `application/zip`，上限 10 MiB；兼容的 v3 atlas 使用 `image/png`、`image/jpeg` 或 `image/webp`，上限 2 MiB。
 - 宠联网 CDN 素材：`hash` 是 64 位小写 SHA-256，`mimeType` 为上述类型，`assetId` 必须严格等于由哈希和 MIME 派生的 `pet-assets/sha256/{前两位}/{hash}.{ext}`，并且不得携带 `dataUrl`。
-- 可选 `profile` 必须是合法 pethop v3/v4 配置。v4 的 `states[*].animation.frames` 只能引用 bundle 内图片，并要求合法转换目标和归一化 ellipse collider。
+- 可选 `profile` 必须是合法 pethop v3/v4 配置。v4 的 `states[*].animation.frames[*]` 必须提供 bundle 内 `image` 和归一化逐帧 `collider`；碰撞体仅允许 ellipse 或 3–16 点的严格凸 polygon。
 
 Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，不接受对端提交的任意下载 URL。下载结果按 MIME 限制为 2 MiB 或 10 MiB，并复核 SHA-256；v4 bundle 还会在主进程校验 ZIP 路径、manifest 与帧引用，再把已物化的图片 Data URL 交给隔离 renderer 解码。
 
@@ -256,7 +266,7 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 
 `room.frame` 只允许由中继发送，客户端提交该类型会被忽略。`seq` 是正安全整数；`snapshots` 与 `poses` 必须是数组，接收端分别按 `pet.snapshot` 和 `pet.pose` 的现有规则校验数组元素，每个数组最多接受 256 项。携带 `asset` 的快照不会进入批次，而是继续作为独立 `pet.snapshot` 可靠发送；离散互动、移除通知和游戏事件也不会等待房间刷新窗口。
 
-pethop v4 的 `asset.profile` 携带各状态的帧路径、播放参数、允许转换和归一化 ellipse collider；图片字节位于同一个 ZIP bundle。v3 profile 仍携带 192×208 单格、8 列 atlas 定义。接收方按 `basePose → v4 状态动画 → v3/v4 回退 → idle` 解析并在本地按 `fps` 播放。当前状态碰撞体转换为本地 DIP 后参与物理和点击测试，但不会作为高频字段重复发送。更换任意帧都会改变 bundle 哈希并触发 R2 上传和远端缓存更新。
+pethop v4 的 `asset.profile` 携带各状态的逐帧图片路径、逐帧 ellipse/凸 polygon、播放参数和允许转换；图片字节位于同一个 ZIP bundle。v3 profile 仍携带 192×208 单格、8 列 atlas 定义。接收方按 `basePose → v4 状态动画 → v3/v4 回退 → idle` 解析并在本地按 `fps` 播放，同时让当前帧碰撞体参与本地物理和点击测试。碰撞数据不会作为高频字段重复发送；更换任意帧或碰撞体都会改变 bundle 哈希并触发 R2 上传和远端缓存更新。旧的状态级 v4 collider 草案不再接受。
 
 `assetHash` 是可选字段：发送端在每个网络状态帧中提供它。它不是完整素材，也不随 Canvas 的本地渲染帧发送。
 

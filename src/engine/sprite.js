@@ -1,3 +1,4 @@
+// @ts-nocheck -- shared CommonJS/browser UMD runtime; consumers provide boundary types.
 (function universalPetAnimation(root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -40,6 +41,9 @@
       animations.set(name, {
         fps: Number(definition.fps) || 1,
         playback: definition.playback || 'loop',
+        colliders: Array.isArray(definition.frameColliders)
+          ? definition.frameColliders.slice()
+          : [],
         frames: definition.frames.map((column) =>
           animationCell(image, profile.sprite, definition.row, column, false, createCanvas)
         )
@@ -52,6 +56,7 @@
       animations.set(name, {
         fps: source.fps,
         playback: source.playback,
+        colliders: source.colliders.slice(),
         frames: source.frames.map((frame) =>
           animationCell(frame, {
             cellWidth: frame.width,
@@ -65,6 +70,7 @@
       animations.set('move-left', {
         fps: source.fps,
         playback: source.playback,
+        colliders: source.colliders.slice(),
         frames: source.frames.map((frame) =>
           animationCell(frame, {
             cellWidth: frame.width,
@@ -85,6 +91,9 @@
       animations.set(name, {
         fps: Number(definition.fps) || 1,
         playback: definition.playback || 'loop',
+        colliders: Array.isArray(definition.frameColliders)
+          ? definition.frameColliders.slice()
+          : [],
         frames
       });
     }
@@ -105,6 +114,67 @@
     return animations.has('idle') ? 'idle' : null;
   }
 
+  function animationFrameIndex(animation, elapsed = 0) {
+    const frameCount = Array.isArray(animation?.frameDataUrls) && animation.frameDataUrls.length > 0
+      ? animation.frameDataUrls.length
+      : Array.isArray(animation?.frames) ? animation.frames.length : 0;
+    if (frameCount < 1) return 0;
+    const fps = Math.max(0, Number(animation?.fps) || 0);
+    const rawIndex = Math.floor(Math.max(0, Number(elapsed) || 0) * fps);
+    return animation?.playback === 'loop'
+      ? rawIndex % frameCount
+      : Math.min(frameCount - 1, rawIndex);
+  }
+
+  function previewFrameFromAnimation(
+    animation,
+    spriteProfile,
+    elapsed = 0,
+    { fallbackDataUrl = '', showCollider = false } = {}
+  ) {
+    const frameDataUrls = Array.isArray(animation?.frameDataUrls)
+      ? animation.frameDataUrls
+      : [];
+    const frames = Array.isArray(animation?.frames) ? animation.frames : [];
+    const frameIndex = animationFrameIndex(animation, elapsed);
+    const independentFrames = frameDataUrls.length > 0;
+    const columns = independentFrames ? 1 : Math.max(1, Number(spriteProfile?.columns) || 1);
+    const rows = independentFrames ? 1 : Math.max(1, Number(spriteProfile?.rows) || 1);
+    const flipX = Boolean(animation?.flipX);
+    let collider = null;
+    const definition = animation?.frameColliders?.[frameIndex];
+    if (showCollider && definition?.type === 'ellipse') {
+      const offsetX = Number(definition.offsetX) || 0;
+      collider = {
+        type: 'ellipse',
+        centerX: 0.5 + (flipX ? -offsetX : offsetX),
+        centerY: 0.5 + (Number(definition.offsetY) || 0),
+        radiusX: Math.max(0, Number(definition.radiusX) || 0),
+        radiusY: Math.max(0, Number(definition.radiusY) || 0)
+      };
+    } else if (showCollider && definition?.type === 'polygon') {
+      collider = {
+        type: 'polygon',
+        points: definition.points.map((point) => ({
+          x: 0.5 + (flipX ? -point.x : point.x),
+          y: 0.5 + point.y
+        }))
+      };
+    }
+    return {
+      dataUrl: independentFrames
+        ? String(frameDataUrls[frameIndex] || frameDataUrls[0] || fallbackDataUrl)
+        : String(animation?.dataUrl || fallbackDataUrl),
+      frameIndex,
+      column: independentFrames ? 0 : Number(frames[frameIndex]) || 0,
+      row: independentFrames ? 0 : Number(animation?.row) || 0,
+      columns,
+      rows,
+      flipX,
+      collider
+    };
+  }
+
   function frameFromAnimation(
     animations,
     name,
@@ -115,11 +185,22 @@
     const resolved = fallbackAnimationName(name, animations, direction);
     const animation = resolved ? animations.get(resolved) : null;
     if (!animation?.frames.length) return fallbackImage;
-    const rawIndex = Math.floor(Math.max(0, elapsed) * animation.fps);
-    const index = animation.playback === 'loop'
-      ? rawIndex % animation.frames.length
-      : Math.min(animation.frames.length - 1, rawIndex);
+    const index = animationFrameIndex(animation, elapsed);
     return animation.frames[index];
+  }
+
+  function colliderFromAnimation(
+    animations,
+    name,
+    elapsed = 0,
+    direction = 1,
+    fallbackCollider = null
+  ) {
+    const resolved = fallbackAnimationName(name, animations, direction);
+    const animation = resolved ? animations.get(resolved) : null;
+    if (!animation) return fallbackCollider;
+    const index = animationFrameIndex(animation, elapsed);
+    return animation.colliders?.[index] || animation.frameColliders?.[index] || fallbackCollider;
   }
 
   function colliderFromSprite(sprite) {
@@ -135,7 +216,19 @@
     const offsetY = (Number(collider.offsetY) || 0) * scaleY;
     const cos = Math.cos(rotation);
     const sin = Math.sin(rotation);
+    if (collider.type === 'polygon' && Array.isArray(collider.points)) {
+      const points = collider.points.map((point) => {
+        const localX = (Number(point.x) || 0) * scaleX;
+        const localY = (Number(point.y) || 0) * scaleY;
+        return {
+          x: (Number(transform.x) || 0) + localX * cos - localY * sin,
+          y: (Number(transform.y) || 0) + localX * sin + localY * cos
+        };
+      });
+      return { type: 'polygon', points, rotation };
+    }
     return {
+      type: 'ellipse',
       x: (Number(transform.x) || 0) + offsetX * cos - offsetY * sin,
       y: (Number(transform.y) || 0) + offsetX * sin + offsetY * cos,
       radiusX: Math.max(0, Number(collider.radiusX) || width / 2) * scaleX,
@@ -148,10 +241,11 @@
     constructor({
       getSprites = () => [],
       drawCollisionEllipse = () => false,
+      drawCollisionShape = drawCollisionEllipse,
       isDebugEnabled = () => false
     } = {}) {
       this.getSprites = getSprites;
-      this.drawCollisionEllipse = drawCollisionEllipse;
+      this.drawCollisionShape = drawCollisionShape;
       this.isDebugEnabled = isDebugEnabled;
     }
 
@@ -159,7 +253,7 @@
       if (!this.isDebugEnabled(frame)) return 0;
       let count = 0;
       for (const sprite of this.getSprites(frame) || []) {
-        if (this.drawCollisionEllipse(colliderFromSprite(sprite), true)) count += 1;
+        if (this.drawCollisionShape(colliderFromSprite(sprite), true)) count += 1;
       }
       return count;
     }
@@ -171,7 +265,10 @@
     buildAnimationSet,
     loadAnimationSet,
     colliderFromSprite,
+    colliderFromAnimation,
+    animationFrameIndex,
     fallbackAnimationName,
-    frameFromAnimation
+    frameFromAnimation,
+    previewFrameFromAnimation
   };
 });

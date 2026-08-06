@@ -283,6 +283,7 @@ module.exports = {
   issuePetnetRoomTicket,
   joinPetnetRoom,
   loginPetnet,
+  normalizeRoomId,
   normalizePetnetServerUrl,
   removePetnetRoomPassword,
   roomConnectionFromWebSocketUrl,

@@ -3,6 +3,8 @@ const test = require('node:test');
 const {
   CanvasPhysicsEngine,
   FixedStepClock,
+  collisionBetweenShapes,
+  transformCollider,
   transformEllipse
 } = require('../src/engine/physics');
 
@@ -77,6 +79,34 @@ test('ellipse collider follows entity-local offset, scale and rotation', () => {
   assert.ok(Math.abs(shape.y - 213) < 1e-9);
   assert.ok(Math.abs(shape.radiusX - 10) < 1e-9);
   assert.ok(Math.abs(shape.radiusY - 40) < 1e-9);
+});
+
+test('polygon collider follows entity transform and collides with ellipses through SAT', () => {
+  const polygon = transformCollider(
+    { x: 50, y: 50 },
+    {
+      type: 'polygon',
+      points: [
+        { x: -10, y: -8 },
+        { x: 10, y: -8 },
+        { x: 12, y: 8 },
+        { x: -12, y: 8 }
+      ]
+    },
+    { flip: true, rotation: Math.PI / 2 }
+  );
+  assert.equal(polygon.type, 'polygon');
+  assert.equal(polygon.points.length, 4);
+  const contact = collisionBetweenShapes(
+    { type: 'ellipse', x: 50, y: 50, radiusX: 8, radiusY: 8 },
+    polygon
+  );
+  assert.ok(contact);
+  assert.ok(contact.depth > 0);
+  assert.equal(collisionBetweenShapes(
+    { type: 'ellipse', x: 100, y: 100, radiusX: 8, radiusY: 8 },
+    polygon
+  ), null);
 });
 
 test('obstacle collision moves only the authoritative local body', () => {

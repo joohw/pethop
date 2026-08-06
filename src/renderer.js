@@ -424,8 +424,8 @@
       const pose = gameRuntime.publicPose();
       return pose?.transform ? [{ transform: pose.transform, collider: pose.collider }] : [];
     },
-    drawCollisionEllipse: (shape, enabled) =>
-      petCanvasRenderer.drawDevelopmentCollisionEllipse(shape, enabled)
+    drawCollisionShape: (shape, enabled) =>
+      petCanvasRenderer.drawDevelopmentCollisionShape(shape, enabled)
   });
 
   function isSpecialSceneActive() {
@@ -687,9 +687,20 @@
   function syncActivePetCollider() {
     if (!canvasPhysics) return;
     const profileState = basePoseForState(fsm.state);
-    canvasPhysics.setCollider(window.PetStateProfile.colliderForPetState(
+    const animationName = window.PetStateProfile.animationForPetState(
       localPetStates,
       profileState,
+      profileState || 'idle'
+    );
+    const normalizedCollider = window.PetAnimation.colliderFromAnimation(
+      localAnimations,
+      animationName,
+      fsm.age,
+      pet.direction,
+      localPetStates?.[profileState]?.collider || window.PetStateProfile.DEFAULT_COLLIDER
+    );
+    canvasPhysics.setCollider(window.PetStateProfile.scalePetCollider(
+      normalizedCollider,
       PET_SIZE,
       PET_SIZE
     ));
@@ -703,12 +714,19 @@
       profileState,
       profileState || 'idle'
     );
-    remote.activeCollider = window.PetStateProfile.colliderForPetState(
-      remote.profileStates,
-      profileState,
+    const animationElapsed = remote.animationElapsedOffset +
+      (performance.now() - remote.animationStartedAt) / 1000;
+    const normalizedCollider = window.PetAnimation.colliderFromAnimation(
+      remote.animations,
+      remote.animationName,
+      animationElapsed,
+      remote.direction,
+      remote.profileStates?.[profileState]?.collider || window.PetStateProfile.DEFAULT_COLLIDER
+    );
+    remote.activeCollider = window.PetStateProfile.scalePetCollider(
+      normalizedCollider,
       PET_SIZE,
-      PET_SIZE,
-      window.PetStateProfile.DEFAULT_COLLIDER
+      PET_SIZE
     );
   }
 
@@ -897,18 +915,18 @@
       remote.targetY = corrected.y;
       remote.vx = corrected.vx;
       remote.vy = corrected.vy;
-      if (changedExistingAsset) {
-        const skinName = asset.profile?.name || '新宠物';
-        remote.statusLabel = `已切换为 ${skinName}`;
-        remote.statusExpiresAt = performance.now() + 2800;
-      }
+      window.PetRemoteSystem.completeRemoteAssetStatus(remote, {
+        changedExistingAsset,
+        skinName: asset.profile?.name,
+        now: performance.now()
+      });
     }).catch(() => {
       if (remote.pendingAssetHash !== assetHash) return;
       remote.pendingAssetHash = null;
-      if (changedExistingAsset) {
-        remote.statusLabel = '新宠物素材加载失败';
-        remote.statusExpiresAt = performance.now() + 2800;
-      }
+      window.PetRemoteSystem.failRemoteAssetStatus(remote, {
+        changedExistingAsset,
+        now: performance.now()
+      });
     });
     return true;
   }
@@ -1654,6 +1672,8 @@
     const walkingDirection = pet.direction;
     const punchRecoveringBeforeUpdate = Boolean(punchReturnTarget);
     fsm.tick(dt);
+    syncActivePetCollider();
+    for (const remote of remotePets.values()) syncRemoteActiveCollider(remote);
     pet.squish = Math.max(0, pet.squish - dt * 4.7);
     if (fsm.state === State.PUNCHED_LEFT || fsm.state === State.PUNCHED_RIGHT) {
       updatePunchReaction(dt);

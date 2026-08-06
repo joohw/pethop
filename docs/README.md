@@ -1,6 +1,6 @@
 # 文档索引
 
-- [pethop 宠物包 v4](PET_PACKAGE_V4.md)：目录式独立帧、声明式状态转换和状态碰撞体；兼容 v3 atlas。
+- [pethop 宠物包 v4](PET_PACKAGE_V4.md)：目录式独立帧、声明式状态转换和逐帧 ellipse/凸 polygon；兼容 v3 atlas。
 - [pethop 宠物包 v3](PET_PACKAGE_V3.md)：旧版 atlas 与一级动画清单协议。
 
 - [宠物状态机](STATE_MACHINE.md)：状态枚举、状态组、转换来源、渲染及网络语义。

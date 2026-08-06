@@ -152,7 +152,7 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 
 ### 宠物包与握手
 
-网络协议版本 8 在宠联网的 `hello.asset` 中传递 pethop v4 ZIP bundle 或兼容 v3 atlas 的 R2 内容引用。v4 `profile` 描述独立动画帧、声明式状态转换与归一化椭圆碰撞体；可信局域网仍可内联 Data URL。v7 及更早连接会在 `hello` 阶段被拒绝。弹弓视觉由 `default` 根据一级动画、状态和位置派生，不属于角色素材：
+网络协议版本 8 在宠联网的 `hello.asset` 中传递 pethop v4 ZIP bundle 或兼容 v3 atlas 的 R2 内容引用。v4 `profile` 描述带逐帧 ellipse/凸 polygon 的独立动画帧与声明式状态转换；可信局域网仍可内联 Data URL。v7 及更早连接会在 `hello` 阶段被拒绝。弹弓视觉由 `default` 根据一级动画、状态和位置派生，不属于角色素材：
 
 ```json
 {
@@ -172,13 +172,11 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
       "defaultAnimation": "idle",
       "states": {
         "idle": {
-          "animation": { "frames": ["./states/idle/000.webp"], "fps": 4, "playback": "loop" },
-          "collider": { "type": "ellipse", "radiusX": 0.34, "radiusY": 0.41, "offsetX": 0, "offsetY": 0.04 },
+          "animation": { "frames": [{ "image": "./states/idle/000.webp", "collider": { "type": "ellipse", "radiusX": 0.34, "radiusY": 0.41, "offsetX": 0, "offsetY": 0.04 } }], "fps": 4, "playback": "loop" },
           "transitions": ["move-right"]
         },
         "move-right": {
-          "animation": { "frames": ["./states/move-right/000.webp"], "fps": 10, "playback": "loop" },
-          "collider": { "type": "ellipse", "radiusX": 0.38, "radiusY": 0.36, "offsetX": 0, "offsetY": 0.08 },
+          "animation": { "frames": [{ "image": "./states/move-right/000.webp", "collider": { "type": "polygon", "points": [{ "x": -0.3, "y": -0.4 }, { "x": 0.3, "y": -0.4 }, { "x": 0.35, "y": 0.4 }, { "x": -0.35, "y": 0.4 }] } }], "fps": 10, "playback": "loop" },
           "transitions": ["idle"]
         }
       }

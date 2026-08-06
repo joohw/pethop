@@ -5,7 +5,12 @@
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { onMount } from 'svelte';
   import { showToast } from '../lib/toast';
-  import type { NetworkStatus, PetnetRoomConnection } from '../types';
+  import type {
+    NetworkStatus,
+    PetnetRoomConnection,
+    RecentPetnetRoom,
+    RoomInvite
+  } from '../types';
 
   let { mode }: { mode: 'lan' | 'petnet' } = $props();
   let status = $state<NetworkStatus | null>(null);
@@ -18,6 +23,7 @@
   let joinDialogOpen = $state(false);
   let joinError = $state('');
   let currentRoom = $state<PetnetRoomConnection | null>(null);
+  let recentRoom = $state<RecentPetnetRoom | null>(null);
   let togglingDiscovery = $state(false);
   let pendingAction = $state('');
   let pendingPeer = $state('');
@@ -58,10 +64,38 @@
     }
   }
 
+  function openRoomInvite(invite: RoomInvite | null) {
+    if (!invite || mode !== 'petnet') return;
+    joinRoomId = invite.roomId;
+    joinPassword = '';
+    joinError = '';
+    joinDialogOpen = true;
+    if (petnetRoomVisible) {
+      showToast('已载入房间邀请，请先退出当前房间再加入', 'error');
+    }
+  }
+
+  async function consumeRoomInvite() {
+    openRoomInvite(await window.pethopAdmin.consumeRoomInvite());
+  }
+
   onMount(() => {
     const removeStatus = window.pethopAdmin.onNetworkStatus(acceptStatus);
+    let removeRoomInvite = () => {};
+    if (mode === 'petnet') {
+      removeRoomInvite = window.pethopAdmin.onRoomInvite(() => {
+        void consumeRoomInvite();
+      });
+      void consumeRoomInvite();
+      void window.pethopAdmin.getRecentPetnetRoom().then((value) => {
+        recentRoom = value;
+      });
+    }
     void window.pethopAdmin.getNetworkStatus().then(acceptStatus);
-    return removeStatus;
+    return () => {
+      removeStatus();
+      removeRoomInvite();
+    };
   });
 
   async function toggleLanDiscovery(enabled: boolean) {
@@ -82,6 +116,7 @@
       return;
     }
     petnetAddress = result.url || petnetAddress;
+    if (result.value) recentRoom = result.value;
   }
 
   async function disconnectPetnet() {
@@ -94,6 +129,15 @@
     }
     currentRoom = null;
     showToast('已退出房间');
+  }
+
+  async function copyRoomInvite() {
+    if (!currentRoom) return;
+    const result = await window.pethopAdmin.copyRoomInvite(currentRoom.roomId);
+    showToast(
+      result.ok ? '邀请链接已复制' : result.error || '无法复制邀请链接',
+      result.ok ? 'success' : 'error'
+    );
   }
 
   async function togglePeer(userId: string, connected: boolean) {
@@ -120,6 +164,11 @@
       return;
     }
     currentRoom = result.value;
+    recentRoom = {
+      roomId: result.value.roomId,
+      hasPassword: result.value.hasPassword,
+      connectedAt: new Date().toISOString()
+    };
     joinRoomId = result.value.roomId;
     createPassword = '';
     createDialogOpen = false;
@@ -146,6 +195,11 @@
       return;
     }
     currentRoom = result.value;
+    recentRoom = {
+      roomId: result.value.roomId,
+      hasPassword: result.value.hasPassword,
+      connectedAt: new Date().toISOString()
+    };
     joinPassword = '';
     joinDialogOpen = false;
   }
@@ -155,6 +209,18 @@
       joinPassword = '';
     }
     joinError = '';
+  }
+
+  async function rejoinRecentRoom() {
+    if (!recentRoom || petnetRoomVisible) return;
+    pendingAction = 'rejoin-recent-room';
+    const result = await window.pethopAdmin.rejoinRecentPetnetRoom();
+    pendingAction = '';
+    if (!result.ok || !result.value) {
+      showToast(result.error || '无法再次加入最近房间', 'error');
+      return;
+    }
+    currentRoom = result.value;
   }
 
   async function removeRoomPassword() {
@@ -259,6 +325,14 @@
             <strong>{currentRoom.roomId}</strong>
             <small>{currentRoom.hasPassword ? '已设置密码' : '无密码'}</small>
           </div>
+          <div class="room-summary-actions">
+            <button
+              class="button"
+              type="button"
+              onclick={() => void copyRoomInvite()}
+            >
+              复制邀请链接
+            </button>
           {#if currentRoom.ownerToken && currentRoom.hasPassword}
             <button
               class="button danger"
@@ -269,6 +343,7 @@
               {pendingAction === 'remove-password' ? '删除中…' : '删除房间密码'}
             </button>
           {/if}
+          </div>
         </div>
       {/if}
 
@@ -289,6 +364,26 @@
           <p>房间临时存在，最后一名成员离开后会自动注销。</p>
         </div>
       </div>
+
+      {#if recentRoom && !petnetRoomVisible}
+        <div class="network-card-section room-summary recent-room-summary">
+          <div>
+            <span>最近连接</span>
+            <strong>{recentRoom.roomId}</strong>
+            <small>{recentRoom.hasPassword ? '密码房间 · 密码不会被保存' : '无密码房间'}</small>
+          </div>
+          <div class="room-summary-actions">
+            <button
+              class="button"
+              type="button"
+              disabled={pendingAction === 'rejoin-recent-room'}
+              onclick={() => void rejoinRecentRoom()}
+            >
+              {pendingAction === 'rejoin-recent-room' ? '加入中…' : '再次加入'}
+            </button>
+          </div>
+        </div>
+      {/if}
 
       <div class="network-card-section">
         <div class="panel-heading">

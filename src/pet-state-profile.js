@@ -35,18 +35,45 @@
     return number;
   }
 
-  function normalizeStateCollider(value, stateName) {
-    if (!value || typeof value !== 'object' || Array.isArray(value) ||
-        String(value.type || 'ellipse') !== 'ellipse') {
-      throw new Error(`状态 ${stateName} 必须提供 ellipse 碰撞体`);
+  function normalizePetCollider(value, label = 'collider') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error(`${label} 必须是碰撞体对象`);
     }
-    return {
-      type: 'ellipse',
-      radiusX: finiteInRange(value.radiusX, 0.01, 0.5, `状态 ${stateName} collider.radiusX`),
-      radiusY: finiteInRange(value.radiusY, 0.01, 0.5, `状态 ${stateName} collider.radiusY`),
-      offsetX: finiteInRange(value.offsetX ?? 0, -0.5, 0.5, `状态 ${stateName} collider.offsetX`),
-      offsetY: finiteInRange(value.offsetY ?? 0, -0.5, 0.5, `状态 ${stateName} collider.offsetY`)
-    };
+    const type = String(value.type || '');
+    if (type === 'ellipse') {
+      return {
+        type,
+        radiusX: finiteInRange(value.radiusX, 0.01, 0.5, `${label}.radiusX`),
+        radiusY: finiteInRange(value.radiusY, 0.01, 0.5, `${label}.radiusY`),
+        offsetX: finiteInRange(value.offsetX ?? 0, -0.5, 0.5, `${label}.offsetX`),
+        offsetY: finiteInRange(value.offsetY ?? 0, -0.5, 0.5, `${label}.offsetY`)
+      };
+    }
+    if (type !== 'polygon' || !Array.isArray(value.points) ||
+        value.points.length < 3 || value.points.length > 16) {
+      throw new Error(`${label} 必须是 ellipse 或包含 3–16 个点的 polygon`);
+    }
+    const points = value.points.map((point, index) => {
+      if (!point || typeof point !== 'object' || Array.isArray(point)) {
+        throw new Error(`${label}.points[${index}] 无效`);
+      }
+      return {
+        x: finiteInRange(point.x, -0.5, 0.5, `${label}.points[${index}].x`),
+        y: finiteInRange(point.y, -0.5, 0.5, `${label}.points[${index}].y`)
+      };
+    });
+    let winding = 0;
+    for (let index = 0; index < points.length; index += 1) {
+      const a = points[index];
+      const b = points[(index + 1) % points.length];
+      const c = points[(index + 2) % points.length];
+      const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+      if (Math.abs(cross) < 1e-6) throw new Error(`${label} 必须是严格凸多边形`);
+      const direction = Math.sign(cross);
+      if (winding && direction !== winding) throw new Error(`${label} 必须是凸多边形`);
+      winding = direction;
+    }
+    return { type, points };
   }
 
   function legacyStates(animations) {
@@ -88,8 +115,10 @@
       }
       states[stateName] = {
         animation,
-        collider: normalizeStateCollider(definition.collider, stateName),
-        transitions
+        transitions,
+        ...(Number(formatVersion) === LEGACY_PET_PACKAGE_FORMAT_VERSION
+          ? { collider: normalizePetCollider(definition.collider || DEFAULT_COLLIDER, `状态 ${stateName} collider`) }
+          : {})
       };
     }
     if (!states.idle || !states['move-right']) {
@@ -116,10 +145,22 @@
       const animation = definition.animation;
       if (!animation || typeof animation !== 'object' || Array.isArray(animation) ||
           !Array.isArray(animation.frames) || animation.frames.length < 1 ||
-          animation.frames.length > 64 ||
-          animation.frames.some((frame) => typeof frame !== 'string' || !frame.trim())) {
+          animation.frames.length > 64) {
         throw new Error(`状态 ${stateName} 的 animation.frames 无效`);
       }
+      const frames = animation.frames.map((frame, index) => {
+        if (!frame || typeof frame !== 'object' || Array.isArray(frame) ||
+            typeof frame.image !== 'string' || !frame.image.trim()) {
+          throw new Error(`状态 ${stateName} 的 animation.frames[${index}] 无效`);
+        }
+        return {
+          image: frame.image.trim(),
+          collider: normalizePetCollider(
+            frame.collider,
+            `状态 ${stateName} animation.frames[${index}].collider`
+          )
+        };
+      });
       const fps = Number(animation.fps);
       if (!Number.isFinite(fps) || fps <= 0 || fps > 30) {
         throw new Error(`状态 ${stateName} 的 animation.fps 无效`);
@@ -129,13 +170,13 @@
         throw new Error(`状态 ${stateName} 的 animation.playback 无效`);
       }
       animations[stateName] = {
-        framePaths: animation.frames.map((frame) => frame.trim()),
+        framePaths: frames.map((frame) => frame.image),
+        frameColliders: frames.map((frame) => frame.collider),
         fps,
         playback
       };
       stateDefinitions[stateName] = {
         animation: stateName,
-        collider: definition.collider,
         transitions: definition.transitions
       };
     }
@@ -155,16 +196,40 @@
     return states?.[state]?.animation || states?.[fallback]?.animation || fallback;
   }
 
-  function colliderForPetState(states, state, width, height, fallback = DEFAULT_COLLIDER) {
-    const collider = states?.[state]?.collider || fallback;
+  function scalePetCollider(collider, width, height) {
     const renderWidth = Math.max(0, Number(width) || 0);
     const renderHeight = Math.max(0, Number(height) || 0);
+    if (collider?.type === 'polygon') {
+      const points = collider.points.map((point) => ({
+        x: point.x * renderWidth,
+        y: point.y * renderHeight
+      }));
+      const xs = points.map((point) => point.x);
+      const ys = points.map((point) => point.y);
+      const left = Math.min(...xs);
+      const right = Math.max(...xs);
+      const top = Math.min(...ys);
+      const bottom = Math.max(...ys);
+      return {
+        type: 'polygon',
+        points,
+        radiusX: (right - left) / 2,
+        radiusY: (bottom - top) / 2,
+        offsetX: (left + right) / 2,
+        offsetY: (top + bottom) / 2
+      };
+    }
     return {
+      type: 'ellipse',
       radiusX: collider.radiusX * renderWidth,
       radiusY: collider.radiusY * renderHeight,
-      offsetX: collider.offsetX * renderWidth,
-      offsetY: collider.offsetY * renderHeight
+      offsetX: (Number(collider.offsetX) || 0) * renderWidth,
+      offsetY: (Number(collider.offsetY) || 0) * renderHeight
     };
+  }
+
+  function colliderForPetState(states, state, width, height, fallback = DEFAULT_COLLIDER) {
+    return scalePetCollider(states?.[state]?.collider || fallback, width, height);
   }
 
   return {
@@ -178,6 +243,7 @@
     legacyStates,
     normalizePetStates,
     normalizeDirectoryPetStates,
-    normalizeStateCollider
+    normalizePetCollider,
+    scalePetCollider
   };
 });
