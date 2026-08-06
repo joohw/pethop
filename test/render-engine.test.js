@@ -1,10 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { DesktopPetEngine } = require('../src/render-engine');
+const { CanvasRenderEngine } = require('../src/engine/render');
 const {
+  SpriteEngine,
+  colliderFromSprite,
   fallbackAnimationName,
   frameFromAnimation
-} = require('../src/pet-animation');
+} = require('../src/engine/sprite');
 const { RemotePetPresentationSystem } = require('../src/remote-pet-system');
 const { PetCanvasRenderer } = require('../src/pet-canvas-renderer');
 
@@ -19,7 +21,7 @@ test('render engine runs global systems before the active scene and selects one 
     draw: () => calls.push(['scene-draw'])
   };
   const branches = [];
-  const engine = new DesktopPetEngine({
+  const engine = new CanvasRenderEngine({
     context,
     runtime,
     getBounds: () => ({ width: 800, height: 600 }),
@@ -52,6 +54,73 @@ test('render engine runs global systems before the active scene and selects one 
   ]);
   assert.equal(calls[0][1], 0.001);
   assert.equal(calls.at(-6)[1], 0.032);
+});
+
+test('render engine draws the scene and composition branch through the canvas camera', () => {
+  const calls = [];
+  const engine = new CanvasRenderEngine({
+    context: { clearRect: () => calls.push('clear') },
+    canvas: {
+      draw(_context, drawWorld) {
+        calls.push('camera-begin');
+        drawWorld();
+        calls.push('camera-end');
+      }
+    },
+    runtime: {
+      active: { gameId: 'default' },
+      update: () => {},
+      draw: () => calls.push('scene-draw')
+    },
+    getBounds: () => ({ width: 800, height: 600 }),
+    requestFrame: () => assert.fail('direct frame tests must not schedule another frame')
+  });
+  engine.registerBranch({
+    id: 'desktop',
+    matches: () => true,
+    afterDraw: () => calls.push('compose')
+  });
+  engine.registerOverlay({
+    id: 'sprite-debug',
+    draw: () => calls.push('sprite-debug')
+  });
+
+  engine.frame(1000);
+
+  assert.deepEqual(calls, [
+    'clear',
+    'camera-begin',
+    'scene-draw',
+    'compose',
+    'sprite-debug',
+    'camera-end'
+  ]);
+});
+
+test('sprite engine derives and draws scene colliders independently of game mode', () => {
+  const shapes = [];
+  const spriteEngine = new SpriteEngine({
+    isDebugEnabled: () => true,
+    getSprites: ({ activeScene }) => [{
+      transform: { x: 100, y: 80, width: 60, height: 40, rotation: Math.PI / 2 },
+      collider: { radiusX: 20, radiusY: 12, offsetX: 4, offsetY: 0 },
+      sceneId: activeScene.gameId
+    }],
+    drawCollisionEllipse: (shape) => {
+      shapes.push(shape);
+      return true;
+    }
+  });
+
+  assert.equal(spriteEngine.drawDebug({ activeScene: { gameId: 'runner' } }), 1);
+  assert.ok(Math.abs(shapes[0].x - 100) < 1e-9);
+  assert.ok(Math.abs(shapes[0].y - 84) < 1e-9);
+  assert.equal(shapes[0].radiusX, 20);
+  assert.equal(shapes[0].radiusY, 12);
+  assert.equal(shapes[0].rotation, Math.PI / 2);
+  assert.deepEqual(colliderFromSprite({
+    transform: { x: 10, y: 20, width: 50, height: 30 }
+  }), { x: 10, y: 20, radiusX: 25, radiusY: 15, rotation: 0 });
 });
 
 test('animation runtime resolves stable fallbacks and playback frames', () => {
@@ -106,6 +175,39 @@ test('canvas renderer draws the development boundary inside the selected display
     height: 600
   }, false), false);
   assert.deepEqual(rectangles, []);
+});
+
+test('canvas renderer draws the active collision ellipse only in development mode', () => {
+  const ellipses = [];
+  const calls = [];
+  const context = {
+    save: () => calls.push('save'),
+    restore: () => calls.push('restore'),
+    beginPath: () => calls.push('begin'),
+    ellipse: (...args) => ellipses.push(args),
+    fill: () => calls.push('fill'),
+    stroke: () => calls.push('stroke'),
+    setLineDash: (value) => calls.push(['dash', value])
+  };
+  const renderer = new PetCanvasRenderer({ context });
+  const shape = { x: 120, y: 90, radiusX: 38, radiusY: 42 };
+
+  assert.equal(renderer.drawDevelopmentCollisionEllipse(shape, true), true);
+  assert.deepEqual(ellipses, [[120, 90, 38, 42, 0, 0, Math.PI * 2]]);
+  assert.equal(context.strokeStyle, '#00e5ff');
+  assert.equal(context.lineWidth, 2);
+  assert.deepEqual(calls, [
+    'save',
+    'begin',
+    'fill',
+    ['dash', [6, 4]],
+    'stroke',
+    'restore'
+  ]);
+
+  assert.equal(renderer.drawDevelopmentCollisionEllipse(shape, false), false);
+  assert.equal(renderer.drawDevelopmentCollisionEllipse({ ...shape, radiusX: 0 }, true), false);
+  assert.equal(ellipses.length, 1);
 });
 
 test('remote presentation switches the same cached pose from desktop to scene space', () => {

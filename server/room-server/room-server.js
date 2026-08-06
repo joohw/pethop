@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
 const http = require('node:http');
 const { WebSocketServer } = require('ws');
-const { PetRelayServer } = require('../../src/network-manager');
+const { MAX_WEBSOCKET_PAYLOAD_BYTES, PetRelayServer } = require('../../src/network-manager');
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 17001;
@@ -415,7 +415,7 @@ function createEphemeralRoomServer({
   );
   const webSockets = new WebSocketServer({
     noServer: true,
-    maxPayload: 3 * 1024 * 1024,
+    maxPayload: MAX_WEBSOCKET_PAYLOAD_BYTES,
     perMessageDeflate: {
       threshold: 1024,
       clientNoContextTakeover: true,

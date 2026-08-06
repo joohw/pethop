@@ -10,7 +10,7 @@ SOURCE_DIR = Path(__file__).resolve().parent
 PET_DIR = SOURCE_DIR.parent
 SOURCE = SOURCE_DIR / "key-poses.png"
 WALK_SOURCE = SOURCE_DIR / "walk-cycle.png"
-ATLAS = PET_DIR / "spritesheet.webp"
+STATES_DIR = PET_DIR / "states"
 PREVIEW = SOURCE_DIR / "qa-preview.png"
 WALK_PREVIEW = SOURCE_DIR / "walk-cycle-preview.gif"
 
@@ -211,7 +211,19 @@ def main():
                 frame,
                 (column * CELL_WIDTH, row * CELL_HEIGHT),
             )
-    atlas.save(ATLAS, "WEBP", lossless=True, method=6)
+    for row, name in enumerate(ANIMATIONS):
+        state_dir = STATES_DIR / name
+        state_dir.mkdir(parents=True, exist_ok=True)
+        for column in range(COLUMNS):
+            frame = atlas.crop(
+                (
+                    column * CELL_WIDTH,
+                    row * CELL_HEIGHT,
+                    (column + 1) * CELL_WIDTH,
+                    (row + 1) * CELL_HEIGHT,
+                )
+            )
+            frame.save(state_dir / f"{column:03}.webp", "WEBP", lossless=True, method=6)
     preview_size = (atlas.width // 2, atlas.height // 2)
     preview = checkerboard(preview_size)
     preview.alpha_composite(atlas.resize(preview_size, Image.Resampling.LANCZOS))
@@ -237,7 +249,7 @@ def main():
         loop=0,
         optimize=True,
     )
-    print(ATLAS)
+    print(STATES_DIR)
     print(PREVIEW)
     print(WALK_PREVIEW)
 

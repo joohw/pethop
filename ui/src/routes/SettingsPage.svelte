@@ -18,7 +18,7 @@
     </div>
     <div>
       <dt>宠物包格式</dt>
-      <dd>pethop v3</dd>
+      <dd>pethop v4（兼容 v3）</dd>
     </div>
   </dl>
 </section>

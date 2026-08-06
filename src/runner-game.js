@@ -663,6 +663,12 @@
             Math.floor(this.invincibleTimer * 10) % 2 === 0
             ? 0.38
             : 1
+        },
+        collider: {
+          radiusX: this.player.width / 2,
+          radiusY: this.player.height / 2,
+          offsetX: 0,
+          offsetY: 0
         }
       };
     }

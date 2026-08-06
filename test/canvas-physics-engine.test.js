@@ -1,0 +1,104 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const {
+  CanvasPhysicsEngine,
+  FixedStepClock,
+  transformEllipse
+} = require('../src/engine/physics');
+
+function createEngine(overrides = {}) {
+  return new CanvasPhysicsEngine({
+    canvas: { worldBounds: () => ({ x: 0, y: 0, width: 200, height: 120 }) },
+    getShape: (body) => ({ x: body.x, y: body.y, radiusX: 10, radiusY: 10 }),
+    collider: { radiusX: 10, radiusY: 10 },
+    gravity: 120,
+    ...overrides
+  });
+}
+
+test('fixed-step clock decouples simulation ticks from render frame duration', () => {
+  const clock = new FixedStepClock({ fixedHz: 100 });
+  const ticks = [];
+
+  assert.equal(clock.advance(0.006, (dt) => ticks.push(dt)).steps, 0);
+  assert.equal(clock.advance(0.026, (dt) => ticks.push(dt)).steps, 3);
+  assert.deepEqual(ticks, [0.01, 0.01, 0.01]);
+});
+
+test('canvas physics integrates gravity and reflects against camera world bounds', () => {
+  const impacts = [];
+  const engine = createEngine({ onImpact: (speed) => impacts.push(speed) });
+  const body = { x: 100, y: 105, vx: 40, vy: 100 };
+
+  engine.integrate(body, 0.1);
+  const contacts = engine.resolveBounds(body);
+
+  assert.equal(contacts.bottom, true);
+  assert.equal(body.y, 110);
+  assert.ok(body.vy < 0);
+  assert.equal(impacts.length, 1);
+});
+
+test('canvas physics can disable gravity for a single integration step', () => {
+  const engine = createEngine();
+  const body = { x: 50, y: 50, vx: 30, vy: -20 };
+
+  engine.integrate(body, 0.5, { gravity: 0 });
+
+  assert.equal(body.vx, 30);
+  assert.equal(body.vy, -20);
+  assert.equal(body.x, 65);
+  assert.equal(body.y, 40);
+});
+
+test('canvas physics applies frame-rate-independent velocity damping', () => {
+  const engine = createEngine({ gravity: 0 });
+  const fullStep = { x: 0, y: 0, vx: 100, vy: -80 };
+  const halfSteps = { x: 0, y: 0, vx: 100, vy: -80 };
+
+  engine.integrate(fullStep, 1 / 60, { velocityDampingAt60Hz: 0.985 });
+  engine.integrate(halfSteps, 1 / 120, { velocityDampingAt60Hz: 0.985 });
+  engine.integrate(halfSteps, 1 / 120, { velocityDampingAt60Hz: 0.985 });
+
+  assert.ok(Math.abs(fullStep.vx - 98.5) < 1e-9);
+  assert.ok(Math.abs(fullStep.vy - -78.8) < 1e-9);
+  assert.ok(Math.abs(halfSteps.vx - fullStep.vx) < 1e-9);
+  assert.ok(Math.abs(halfSteps.vy - fullStep.vy) < 1e-9);
+});
+
+test('ellipse collider follows entity-local offset, scale and rotation', () => {
+  const shape = transformEllipse(
+    { x: 100, y: 200 },
+    { radiusX: 20, radiusY: 10, offsetX: 5, offsetY: -2 },
+    { rotation: Math.PI / 2, sx: 2, sy: 1, bob: 3 }
+  );
+
+  assert.ok(Math.abs(shape.x - 102) < 1e-9);
+  assert.ok(Math.abs(shape.y - 213) < 1e-9);
+  assert.ok(Math.abs(shape.radiusX - 10) < 1e-9);
+  assert.ok(Math.abs(shape.radiusY - 40) < 1e-9);
+});
+
+test('obstacle collision moves only the authoritative local body', () => {
+  const engine = createEngine();
+  const local = { x: 50, y: 50, vx: 100, vy: 0, direction: 1 };
+  const remote = {
+    petId: 'remote',
+    x: 65,
+    y: 50,
+    vx: -20,
+    vy: 0,
+    hit: 0
+  };
+  const originalRemote = { x: remote.x, y: remote.y, vx: remote.vx, vy: remote.vy };
+
+  const contacts = engine.resolveObstacles(local, new Map([[remote.petId, remote]]));
+
+  assert.equal(contacts.length, 1);
+  assert.notEqual(local.x, 50);
+  assert.deepEqual(
+    { x: remote.x, y: remote.y, vx: remote.vx, vy: remote.vy },
+    originalRemote
+  );
+  assert.ok(remote.hit > 0);
+});

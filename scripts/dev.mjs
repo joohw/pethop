@@ -91,6 +91,11 @@ function watchElectronSources() {
       directory: path.join(cwd, 'src'),
       recursive: false,
       accepts: isElectronCodeFilename
+    },
+    {
+      directory: path.join(cwd, 'src', 'engine'),
+      recursive: false,
+      accepts: isElectronCodeFilename
     }
   ];
   for (const target of targets) {

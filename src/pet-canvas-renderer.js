@@ -89,6 +89,36 @@
       return true;
     }
 
+    drawDevelopmentCollisionEllipse(shape, enabled) {
+      if (!enabled ||
+          !Number.isFinite(shape?.x) ||
+          !Number.isFinite(shape?.y) ||
+          !Number.isFinite(shape?.radiusX) ||
+          !Number.isFinite(shape?.radiusY) ||
+          shape.radiusX <= 0 ||
+          shape.radiusY <= 0) return false;
+      const ctx = this.context;
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(
+        shape.x,
+        shape.y,
+        shape.radiusX,
+        shape.radiusY,
+        Number(shape.rotation) || 0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fillStyle = 'rgba(0, 229, 255, 0.1)';
+      ctx.fill();
+      ctx.strokeStyle = '#00e5ff';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.restore();
+      return true;
+    }
+
     drawLocalPet({ image, pet, pose, displayName, showName }) {
       if (!(image?.naturalWidth || image?.width)) return false;
       const ctx = this.context;
@@ -116,7 +146,8 @@
       const ctx = this.context;
       const t = now / 1000;
       for (const remote of remotePets.values()) {
-        const animationName = remote.basePose || this.basePoseForState(remote.state);
+        const animationName = remote.animationName ||
+          remote.basePose || this.basePoseForState(remote.state);
         const animationElapsed = remote.animationElapsedOffset +
           (performance.now() - remote.animationStartedAt) / 1000;
         const image = this.frameFromAnimation(

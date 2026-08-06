@@ -46,6 +46,7 @@ registry.register('catch-ball', (options) => new CatchBallGame(options));
   stop(reason),
   update(dt),
   draw(context),
+  publicCamera(),
   handleInput(input, context),
   receive(networkEvent),
   rules()
@@ -120,19 +121,18 @@ handleInput(input, {
 - 宠物自动向前滑行；地形以固定下坡为基准，再由会话种子叠加连续雪坡和确定性跳台节奏。
 - 背景使用两层低速视差山峰，并按种子生成洞穴、桥梁和屋顶场景段；松树是无碰撞装饰，岩石和冰裂缝需要跳跃躲避，雪堆会绊倒并短暂失控。障碍按所在坡面角度贴地绘制，并通过本地 variant 呈现冰块、圆石、木桩、宽裂缝和双雪堆等外观差异。
 - 雪坡基准位于屏幕高度的 25%，使 40% 下坡的右端仍保持可见。
-- 地形规则版本 3 在长波雪坡上叠加确定性跳台节奏：跳台是更陡的下坡台阶和长落地坡，不生成反向上坡。
-- 鼠标左键可触发普通跳跃；短按空格或向上键也是普通跳跃，按住超过约 0.18 秒后才渐入后空翻，松开后角色在空中自然前倾；起跳支持约 0.10 秒 coyote time，落地前约 0.12 秒的跳跃输入会被缓冲到落地瞬间；Escape 退出。
-- 第一次跳跃开始游戏，碰撞后再次跳跃以相同种子重开。
+- 地形规则版本 4 使用真正的世界坐标：雪坡高度只由 `seed + worldX` 决定，并在长波雪坡上叠加确定性跳台节奏；相机移动不会改变已经生成的世界点高度。
+- 场景进入后立即开始滑行并累计距离，不等待第一次跳跃。鼠标左键、空格或向上键只触发普通跳跃；A/左方向键控制后翻，D/右方向键控制前翻，松键停止主动旋转。起跳支持约 0.10 秒 coyote time，落地前约 0.12 秒的跳跃输入会被缓冲到落地瞬间；Escape 退出。
 - 使用固定 120 Hz 步进；基础速度为 560 DIP/s，并按共享地形坡度在 440–760 DIP/s 内平滑变化。
-- 重力为 1500 DIP/s²，跳跃初速度为 -760 DIP/s；角色触顶会被限制在场景内，落地前会有短距离吸附到坡面的手感修正。
+- 重力为 1500 DIP/s²，跳跃初速度为 -760 DIP/s；角色在世界空间中积分，落地前会有短距离吸附到坡面的手感修正。
 - 分数由滑行距离、存活时间、空中特技和落地连击计算；特技分只影响本机玩家，不改变共享场景距离或障碍推进。
-- 空中长按旋转完整一圈并贴合坡面落地会获得更高分数；安全落地角度容错约 0.92 rad，完美落地容错约 0.32 rad，偏差过大时摔倒翻滚。完美落地会触发本机速度感脉冲、雪粉和飘字，但不写入共享检查点。左右方向键不再控制滑雪角色屏幕位移。
-- 撞到岩石或冰裂缝后场景继续滚动；宠物持续可见并翻转坠落 1.15 秒，再从屏幕左上角受重力掉落复活。
+- 空中长按旋转完整一圈并贴合坡面落地会获得更高分数；安全落地角度容错约 0.92 rad，完美落地容错约 0.32 rad，偏差过大时摔倒翻滚。完美落地会触发本机速度感脉冲、雪粉和飘字，但不写入共享检查点。左右方向键不改变滑雪角色的世界轨迹。
+- 撞到岩石或冰裂缝后世界模拟继续推进；宠物持续可见并翻转坠落 1.15 秒，再从当前相机左上区域受重力掉落复活。
 - 复活开始后的 3 秒为无敌时间，期间障碍碰撞无效，并以角色闪烁提示保护状态。
-- 雪坡是种子与世界坐标的纯函数，障碍间距由种子随机序列生成，因此可重复模拟。
+- 雪坡是种子与世界坐标的纯函数，障碍间距由种子随机序列生成，因此可重复模拟。角色持有真实 `x/y`，Canvas camera 以角色前方锚点跟随水平位置、以脚下坡面跟随垂直位置；地形、障碍和反馈粒子不做手工滚屏投影。
 - 当前不实现雪崩追逐。雪崩会让每个玩家出现独立压力结算，容易破坏同一服务器共享世界进度的联机一致性。
 
-进入同一会话的客户端共享 `sessionId`、种子、滑雪规则版本 3、坡度变速后的世界速度、地形、场景段、障碍、随机数推进状态和 `sceneTick`；各客户端仍只模拟自己的宠物，并通过 `pet.pose` 展示其他参与者。创建者客户端检查点负责共享进度，其他客户端在检查点之间继续固定步进模拟并由后续检查点纠偏。当前输入尚未携带逻辑 tick，因此这属于可信房间同步，不是严格锁步或防作弊模型；角色碰撞、空中特技、落地连击和动画仍由各宠物所有者模拟。
+进入同一会话的客户端共享 `sessionId`、种子、滑雪规则版本 5、坡度变速后的世界速度、地形、场景段、障碍、随机数推进状态和 `sceneTick`；各客户端仍只模拟自己的宠物，并通过 `pet.pose` 展示其他参与者。创建者客户端检查点负责共享进度，其他客户端在检查点之间继续固定步进模拟并由后续检查点纠偏。当前输入尚未携带逻辑 tick，因此这属于可信房间同步，不是严格锁步或防作弊模型；角色碰撞、空中特技、落地连击和动画仍由各宠物所有者模拟。
 
 ## 联网事件
 
@@ -173,6 +173,12 @@ handleInput(input, {
     width,
     height,
     opacity
+  },
+  collider: {
+    radiusX,
+    radiusY,
+    offsetX,
+    offsetY
   }
 }
 ```
@@ -182,8 +188,10 @@ handleInput(input, {
 - `transform` 是角色位置、速度和绘制变换，不携带场景资源。场景内部的 `width/height`
   使用 DIP 描述本机角色绘制尺寸；同一客户端渲染远程角色时复用当前场景的这组尺寸，
   不把它们写入 `pet.pose`。
-- `GameModeRuntime.publicPose()` 自动补充 `sceneId` 和 `sessionId`。
-- 渲染器同时发布两套归一化位置：`space` 在进入游戏时冻结，用于未进入相同场景时的桌面“游玩中”状态；`sceneSpace` 直接相对于场景 viewport，并随相同 `sceneId + sessionId` 中的角色移动。
+- `collider` 是 SpriteEngine 使用的本地椭圆碰撞体描述。开发模式的跨场景 overlay
+  用它绘制角色碰撞范围；该对象不进入 `pet.pose`，缺省时按 `width/height` 推导。
+- `GameModeRuntime.publicPose()` 自动补充 `sceneId` 和 `sessionId`；场景可通过 `publicCamera()` 让 Canvas engine 观察任意世界区域。
+- 渲染器同时发布两套归一化位置：`space` 在进入游戏时冻结，用于未进入相同场景时的桌面“游玩中”状态；世界姿态先经过当前 camera 投影到 Canvas，再编码为相对于场景 viewport 的 `sceneSpace`。相机速度会从姿态速度中扣除，因此远端插值使用画面相对速度。
 
 因此同一滑雪会话的玩家按场景 viewport 看到一致的角色坐标；未进入滑雪场景的连接用户只在宠物原桌面位置看到“游玩中”，不会看到场景内的跳跃、翻转、阵亡、复活或位置变化。
 
@@ -191,28 +199,41 @@ handleInput(input, {
 
 ## 一级动画解析
 
-pethop 宠物包 v3 使用固定 8×9 atlas：
+pethop 宠物包 v4 使用目录式独立帧，并用 `states` 将一级动画、转换图和归一化椭圆碰撞体绑定；旧 v3 atlas 包在加载时生成默认状态图：
 
 ```json
 {
-  "formatVersion": 3,
-  "animations": {
-    "idle": { "row": 0, "frames": [0, 1, 2, 3], "fps": 4, "playback": "loop" },
-    "move-right": { "row": 1, "frames": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "playback": "loop" },
-    "move-left": { "source": "move-right", "flipX": true }
+  "formatVersion": 4,
+  "states": {
+    "idle": {
+      "animation": { "frames": ["./states/idle/000.webp"], "fps": 4, "playback": "loop" },
+      "collider": { "type": "ellipse", "radiusX": 0.34, "radiusY": 0.41, "offsetX": 0, "offsetY": 0.04 },
+      "transitions": ["move-right", "move-left"]
+    },
+    "move-right": {
+      "animation": { "frames": ["./states/move-right/000.webp"], "fps": 10, "playback": "loop" },
+      "collider": { "type": "ellipse", "radiusX": 0.38, "radiusY": 0.36, "offsetX": 0, "offsetY": 0.08 },
+      "transitions": ["idle", "move-left"]
+    },
+    "move-left": {
+      "animation": { "frames": ["./states/move-left/000.webp"], "fps": 10, "playback": "loop" },
+      "collider": { "type": "ellipse", "radiusX": 0.38, "radiusY": 0.36, "offsetX": 0, "offsetY": 0.08 },
+      "transitions": ["idle", "move-right"]
+    }
   }
 }
 ```
 
-场景仍只输出 `scenePose`、固定 `basePose` 和 Transform，不获得图片路径。渲染器按以下顺序解析：
+场景仍只输出 `scenePose`、固定 `basePose`、Transform 和本地 collider，不获得图片路径。渲染器按以下顺序解析：
 
 ```text
-basePose 对应一级动画
-→ v3 回退规则
+basePose 对应 v4 状态
+→ 状态绑定的一级动画
+→ v3/v4 动画回退规则
 → idle
 ```
 
-一级动画白名单是 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。飞行、落地、瞄准和抓墙不是素材状态；它们选择一级动画并通过 Transform 表达。弹弓是 `default` 的派生视觉，雪板、山峰和障碍是游戏场景资源；这些都不进入宠物 atlas。
+一级状态和动画白名单都是 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。飞行、落地、瞄准和抓墙不是新的跨场景状态；它们映射到一级状态并通过 Transform 表达。宠物状态 collider 与场景公开 collider 都转换为同一引擎椭圆结构，但场景仍可为玩法角色尺寸声明自己的本地 collider。弹弓是 `default` 的派生视觉，雪板、山峰和障碍是游戏场景资源；这些都不进入宠物包。
 
 ## 多人扩展阶段
 

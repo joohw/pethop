@@ -3,9 +3,10 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const dgram = require('node:dgram');
 const { WebSocket, WebSocketServer } = require('ws');
-const { validCdnAsset } = require('./pet-asset-reference');
+const { MAX_NETWORK_ASSET_BYTES, validCdnAsset } = require('./pet-asset-reference');
+const { normalizeDirectoryPetStates, normalizePetStates } = require('./pet-state-profile');
 
-const PROTOCOL_VERSION = 7;
+const PROTOCOL_VERSION = 8;
 const NETWORK_PORT = 17654;
 const DISCOVERY_PORT = 17655;
 const DISCOVERY_GROUP = '239.255.176.54';
@@ -20,13 +21,13 @@ const PETNET_RECONNECT_MAX_DELAY_MS = 15000;
 const RELAY_STATE_FLUSH_INTERVAL_MS = 50;
 const SOCKET_HIGH_WATER_MARK_BYTES = 512 * 1024;
 const SOCKET_BACKPRESSURE_TIMEOUT_MS = 10 * 1000;
+const MAX_WEBSOCKET_PAYLOAD_BYTES = 14 * 1024 * 1024;
 const WEBSOCKET_COMPRESSION = Object.freeze({
   threshold: 1024,
   clientNoContextTakeover: true,
   serverNoContextTakeover: true
 });
-const MAX_NETWORK_ATLAS_BYTES = 2 * 1024 * 1024;
-const MAX_ASSET_DATA_URL_LENGTH = Math.ceil(MAX_NETWORK_ATLAS_BYTES / 3) * 4 + 64;
+const MAX_ASSET_DATA_URL_LENGTH = Math.ceil(MAX_NETWORK_ASSET_BYTES / 3) * 4 + 64;
 const ALLOWED_INTERACTIONS = new Set(['punch', 'heart']);
 const ALLOWED_GAME_EVENTS = new Set([
   'session.start',
@@ -119,7 +120,7 @@ function validAsset(asset) {
   if (!asset || typeof asset.hash !== 'string' ||
       (asset.profile && !validProfile(asset.profile))) return false;
   const inline = typeof asset.dataUrl === 'string' &&
-    /^data:image\/(?:png|jpeg|webp);base64,/i.test(asset.dataUrl) &&
+    /^data:(?:image\/(?:png|jpeg|webp)|application\/zip);base64,/i.test(asset.dataUrl) &&
     asset.dataUrl.length <= MAX_ASSET_DATA_URL_LENGTH;
   return inline || validCdnAsset(asset);
 }
@@ -132,11 +133,21 @@ function validProfile(profile) {
   } catch {
     return false;
   }
-  if (serializedLength > 12000 ||
-      Number(profile.formatVersion) !== 3 ||
+  const formatVersion = Number(profile.formatVersion);
+  if (serializedLength > 64 * 1024 ||
+      ![3, 4].includes(formatVersion) ||
       typeof profile.id !== 'string' ||
       !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(profile.id) ||
-      typeof profile.name !== 'string' ||
+      typeof profile.name !== 'string' || profile.defaultAnimation !== 'idle') return false;
+  if (formatVersion === 4) {
+    try {
+      normalizeDirectoryPetStates(profile.states);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (
       profile.sprite?.cellWidth !== 192 ||
       profile.sprite?.cellHeight !== 208 ||
       profile.sprite?.columns !== 8 ||
@@ -174,7 +185,12 @@ function validProfile(profile) {
         Number(animation.fps) > 30 ||
         !['loop', 'once', 'once-hold'].includes(animation.playback)) return false;
   }
-  return profile.defaultAnimation === 'idle';
+  try {
+    normalizePetStates(profile.states, profile.animations, formatVersion);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function validPet(pet) {
@@ -335,7 +351,7 @@ class PetRelayServer {
       const server = new WebSocketServer({
         host: '0.0.0.0',
         port: requestedPort,
-        maxPayload: 3 * 1024 * 1024,
+        maxPayload: MAX_WEBSOCKET_PAYLOAD_BYTES,
         perMessageDeflate: WEBSOCKET_COMPRESSION
       });
       this.server = server;
@@ -1298,7 +1314,7 @@ class PetNetworkManager extends EventEmitter {
     }
 
     const socket = new WebSocket(url, {
-      maxPayload: 3 * 1024 * 1024,
+      maxPayload: MAX_WEBSOCKET_PAYLOAD_BYTES,
       perMessageDeflate: WEBSOCKET_COMPRESSION
     });
     socket.meta = {
@@ -1897,6 +1913,7 @@ module.exports = {
   PetNetworkManager,
   PetRelayServer,
   PROTOCOL_VERSION,
+  MAX_WEBSOCKET_PAYLOAD_BYTES,
   NETWORK_PORT,
   DISCOVERY_PORT,
   DISCOVERY_TYPE,

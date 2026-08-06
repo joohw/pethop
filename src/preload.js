@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('desktopPet', {
   setInteractive: (value) => ipcRenderer.send('pointer-mode', Boolean(value)),
+  setGameInputMode: (value) => ipcRenderer.send('game-input-mode', Boolean(value)),
   showMenu: () => ipcRenderer.send('show-pet-menu'),
   showRemoteMenu: (target) => ipcRenderer.send('show-remote-pet-menu', target),
   publishSnapshot: (snapshot) => ipcRenderer.send('network:pet-snapshot', snapshot),

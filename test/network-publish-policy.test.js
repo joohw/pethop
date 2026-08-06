@@ -23,6 +23,7 @@ function signature(overrides = {}) {
 
 test('network publish policy uses faster ticks for active movement', () => {
   assert.equal(intervalForState('fly-rise-right'), ACTIVE_INTERVAL_MS);
+  assert.equal(intervalForState('fly-up'), ACTIVE_INTERVAL_MS);
   assert.equal(intervalForState('walk-right'), MOVING_INTERVAL_MS);
   assert.equal(intervalForState('idle') > MOVING_INTERVAL_MS, true);
 });

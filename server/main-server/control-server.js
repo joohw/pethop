@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
 const http = require('node:http');
 const {
-  MAX_NETWORK_ATLAS_BYTES,
+  maxAssetBytes,
   normalizeAssetHash,
   normalizeAssetMimeType
 } = require('../../src/pet-asset-reference');
@@ -66,17 +66,17 @@ async function readJsonBody(request) {
   }
 }
 
-async function readAssetBody(request) {
+async function readAssetBody(request, maximumBytes) {
   const declaredLength = Number(request.headers['content-length'] || 0);
   if (!Number.isFinite(declaredLength) || declaredLength < 1 ||
-      declaredLength > MAX_NETWORK_ATLAS_BYTES) {
+      declaredLength > maximumBytes) {
     throw new HttpError(413, 'asset-too-large');
   }
   const chunks = [];
   let length = 0;
   for await (const chunk of request) {
     length += chunk.length;
-    if (length > MAX_NETWORK_ATLAS_BYTES) throw new HttpError(413, 'asset-too-large');
+    if (length > maximumBytes) throw new HttpError(413, 'asset-too-large');
     chunks.push(chunk);
   }
   if (length === 0) throw new HttpError(400, 'empty-asset');
@@ -389,7 +389,7 @@ function createPetnetControlServer({
         } catch (error) {
           throw new HttpError(400, error.message);
         }
-        const data = await readAssetBody(request);
+        const data = await readAssetBody(request, maxAssetBytes(mimeType));
         const actualHash = crypto.createHash('sha256').update(data).digest('hex');
         if (actualHash !== hash) throw new HttpError(400, 'asset-hash-mismatch');
         let stored;

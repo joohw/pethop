@@ -12,6 +12,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const crypto = require('node:crypto');
+const AdmZip = require('adm-zip');
 const { alignDesktopBoundsToViewport } = require('./screen-space');
 const { PetNetworkManager } = require('./network-manager');
 const {
@@ -25,6 +26,12 @@ const {
   uploadPetnetAsset
 } = require('./petnet-client');
 const { RemoteAssetCache } = require('./remote-asset-cache');
+const {
+  LEGACY_PET_PACKAGE_FORMAT_VERSION,
+  PET_PACKAGE_FORMAT_VERSION,
+  normalizeDirectoryPetStates,
+  normalizePetStates
+} = require('./pet-state-profile');
 const { checkDesktopUpdate, downloadAndLaunchDesktopUpdate } = require('./desktop-update');
 const { gameLabel, isNetworkGame } = require('./game-catalog');
 const {
@@ -310,10 +317,22 @@ function builtInPetProfile(id) {
 
 function normalizePetProfile(manifest, manifestPath) {
   if (!manifest || typeof manifest !== 'object') throw new Error('宠物包格式无效');
-  if (Number(manifest.formatVersion) !== 3) {
-    throw new Error('pethop 只支持 formatVersion 3 宠物包');
+  const formatVersion = Number(manifest.formatVersion);
+  if (![LEGACY_PET_PACKAGE_FORMAT_VERSION, PET_PACKAGE_FORMAT_VERSION].includes(formatVersion)) {
+    throw new Error('pethop 只支持 formatVersion 3 或 4 宠物包');
   }
   const baseDirectory = path.dirname(manifestPath);
+  if (formatVersion === PET_PACKAGE_FORMAT_VERSION) {
+    return normalizeDirectoryPetProfile(manifest, manifestPath, (resourcePath) => {
+      const resolved = path.resolve(baseDirectory, ...resourcePath.split('/'));
+      const relative = path.relative(baseDirectory, resolved);
+      if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) ||
+          path.isAbsolute(relative)) {
+        throw new Error(`宠物资源路径越界：${resourcePath}`);
+      }
+      return fs.readFileSync(resolved);
+    });
+  }
   const id = String(manifest.id || '');
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error('宠物 ID 必须使用小写 kebab-case');
   const sprite = manifest.sprite;
@@ -322,11 +341,12 @@ function normalizePetProfile(manifest, manifestPath) {
     throw new Error('宠物精灵图必须使用 192×208 单格和 8 列布局');
   }
   const animations = normalizePetAnimations(manifest.animations);
+  const states = normalizePetStates(manifest.states, animations, formatVersion);
   const image = String(sprite.image || '').trim();
   if (!image) throw new Error('宠物包缺少 sprite.image');
   const asset = imageAsset(path.resolve(baseDirectory, image));
   return {
-    formatVersion: 3,
+    formatVersion,
     id,
     name: String(manifest.name || path.basename(manifestPath, path.extname(manifestPath))).slice(0, 60),
     pet: {
@@ -341,8 +361,80 @@ function normalizePetProfile(manifest, manifestPath) {
         }
       },
       animations,
+      states,
       defaultAnimation: 'idle'
     }
+  };
+}
+
+function materializeNetworkAsset(asset) {
+  if (!asset?.dataUrl || asset.mimeType !== 'application/zip') return asset;
+  const match = /^data:application\/zip;base64,([A-Za-z0-9+/=]+)$/.exec(asset.dataUrl);
+  if (!match) throw new Error('宠物 bundle Data URL 无效');
+  const bundleData = Buffer.from(match[1], 'base64');
+  if (bundleData.length < 1 || bundleData.length > 10 * 1024 * 1024) {
+    throw new Error('宠物 bundle 不能超过 10 MiB');
+  }
+  const actualHash = crypto.createHash('sha256').update(bundleData).digest('hex');
+  if (actualHash !== asset.hash) throw new Error('宠物 bundle 哈希不匹配');
+  const entries = new AdmZip(bundleData).getEntries().filter((entry) => !entry.isDirectory);
+  if (entries.length < 2 || entries.length > 256) throw new Error('宠物 bundle 文件数量无效');
+  const files = new Map();
+  let uncompressedBytes = 0;
+  for (const entry of entries) {
+    const name = String(entry.entryName || '');
+    if (!name || name.includes('\0') || name.includes('\\') || name.startsWith('/') ||
+        /^[a-z]:/i.test(name)) throw new Error('宠物 bundle 包含无效路径');
+    const normalized = path.posix.normalize(name.replace(/^\.\//, ''));
+    if (normalized === '..' || normalized.startsWith('../') || files.has(normalized)) {
+      throw new Error('宠物 bundle 包含越界或重复路径');
+    }
+    const declaredSize = Number(entry.header?.size);
+    if (!Number.isSafeInteger(declaredSize) || declaredSize < 0) {
+      throw new Error('宠物 bundle 文件大小信息无效');
+    }
+    uncompressedBytes += declaredSize;
+    if (uncompressedBytes > 10 * 1024 * 1024) {
+      throw new Error('宠物 bundle 解压后不能超过 10 MiB');
+    }
+    files.set(normalized, entry.getData());
+  }
+  const manifests = [...files.keys()].filter((name) => name.toLowerCase().endsWith('.pet.json'));
+  if (manifests.length !== 1) throw new Error('宠物 bundle 必须且只能包含一个 manifest');
+  const manifestName = manifests[0];
+  if (files.get(manifestName).length > 128 * 1024) {
+    throw new Error('宠物 manifest 不能超过 128 KiB');
+  }
+  const manifest = JSON.parse(files.get(manifestName).toString('utf8'));
+  if (Number(manifest.formatVersion) !== PET_PACKAGE_FORMAT_VERSION ||
+      manifest.id !== asset.profile?.id ||
+      Number(asset.profile?.formatVersion) !== PET_PACKAGE_FORMAT_VERSION) {
+    throw new Error('宠物 bundle 与网络 profile 不一致');
+  }
+  const manifestDirectory = path.posix.dirname(manifestName);
+  const runtime = normalizeDirectoryPetProfile(
+    manifest,
+    manifestName,
+    (resourcePath) => {
+      const entryName = path.posix.normalize(path.posix.join(manifestDirectory, resourcePath));
+      const data = files.get(entryName);
+      if (!data) throw new Error(`宠物 bundle 缺少资源：${resourcePath}`);
+      return data;
+    },
+    bundleData
+  );
+  return {
+    ...asset,
+    profile: {
+      formatVersion: runtime.formatVersion,
+      id: runtime.id,
+      name: runtime.name,
+      sprite: runtime.pet.sprite,
+      animations: runtime.pet.animations,
+      states: runtime.pet.states,
+      defaultAnimation: runtime.pet.defaultAnimation
+    },
+    materialized: true
   };
 }
 
@@ -424,7 +516,18 @@ function installedPetProfiles() {
 
 function petManagementEntry(profile, kind, selected, removable = false) {
   const previewAnimation = profile.pet.animations[profile.pet.defaultAnimation];
+  const directoryFormat = profile.formatVersion === PET_PACKAGE_FORMAT_VERSION;
   const animationPreviews = Object.entries(profile.pet.animations).map(([name, definition]) => {
+    if (directoryFormat) {
+      return {
+        name,
+        row: 0,
+        frames: [0],
+        fps: definition.fps,
+        flipX: false,
+        dataUrl: definition.frameDataUrls[0]
+      };
+    }
     let resolved = definition;
     let flipX = false;
     const visited = new Set([name]);
@@ -457,19 +560,22 @@ function petManagementEntry(profile, kind, selected, removable = false) {
     defaultAnimation: profile.pet.defaultAnimation,
     animations: Object.keys(profile.pet.animations),
     hash: profile.pet.hash,
-    previewDataUrl: profile.pet.dataUrl,
+    previewDataUrl: directoryFormat
+      ? previewAnimation.frameDataUrls[0]
+      : profile.pet.dataUrl,
     previewAnimation: {
-      row: previewAnimation.row,
-      frames: previewAnimation.frames.slice(),
+      row: directoryFormat ? 0 : previewAnimation.row,
+      frames: directoryFormat ? [0] : previewAnimation.frames.slice(),
       fps: previewAnimation.fps,
-      flipX: false
+      flipX: false,
+      ...(directoryFormat ? { dataUrl: previewAnimation.frameDataUrls[0] } : {})
     },
     animationPreviews,
     sprite: {
       cellWidth: profile.pet.sprite.cellWidth,
       cellHeight: profile.pet.sprite.cellHeight,
-      columns: profile.pet.sprite.columns,
-      rows: 9
+      columns: directoryFormat ? 1 : profile.pet.sprite.columns,
+      rows: directoryFormat ? 1 : 9
     }
   };
 }
@@ -534,7 +640,7 @@ function loadPetProfile() {
 
 function loadPetProfileFromPath(filePath) {
   if (path.extname(filePath).toLowerCase() !== '.json') {
-    throw new Error('请选择 pethop formatVersion 3 的 .pet.json 文件');
+    throw new Error('请选择 pethop formatVersion 3 或 4 的 .pet.json 文件');
   }
   const manifest = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   return normalizePetProfile(manifest, filePath);
@@ -561,18 +667,20 @@ function importPetProfileFromPath(filePath) {
 }
 
 function profileNetworkAsset(profile = petProfile) {
+  const wireProfile = profile.pet.wireProfile || {
+    formatVersion: profile.formatVersion,
+    id: profile.id,
+    name: profile.name,
+    sprite: profile.pet.sprite,
+    animations: profile.pet.animations,
+    states: profile.pet.states,
+    defaultAnimation: profile.pet.defaultAnimation
+  };
   return {
     hash: profile.pet.hash,
     mimeType: profile.pet.mimeType,
     dataUrl: profile.pet.dataUrl,
-    profile: {
-      formatVersion: profile.formatVersion,
-      id: profile.id,
-      name: profile.name,
-      sprite: profile.pet.sprite,
-      animations: profile.pet.animations,
-      defaultAnimation: profile.pet.defaultAnimation
-    }
+    profile: wireProfile
   };
 }
 
@@ -722,7 +830,16 @@ function createNetworkManager() {
     remoteDisplayAssignments.set(pet.petId, assignedDisplay.id);
     if (overlay && !overlay.isDestroyed()) {
       const wirePet = { ...pet };
-      if (wirePet.asset?.assetId && !wirePet.asset.dataUrl) delete wirePet.asset;
+      if (wirePet.asset?.dataUrl) {
+        try {
+          wirePet.asset = materializeNetworkAsset(wirePet.asset);
+        } catch (error) {
+          console.error(`PET_ASSET_MATERIALIZE_FAILED ${pet.petId} ${error.message}`);
+          delete wirePet.asset;
+        }
+      } else if (wirePet.asset?.assetId) {
+        delete wirePet.asset;
+      }
       overlay.webContents.send(channel, {
         ...wirePet,
         targetDisplayId: assignedDisplay.id
@@ -734,9 +851,10 @@ function createNetworkManager() {
         if (remoteAssetRequests.get(pet.petId) === asset.hash &&
             networkManager.remoteRoutes.has(pet.petId) &&
             overlay && !overlay.isDestroyed()) {
+          const materialized = materializeNetworkAsset(asset);
           overlay.webContents.send(channel, {
             ...pet,
-            asset,
+            asset: materialized,
             targetDisplayId: assignedDisplay.id
           });
         }
@@ -933,9 +1051,16 @@ function createOverlay() {
               initialState: ${JSON.stringify(initialState)},
               launchVisibleBefore,
               stateActionTriggered: window.__petDebug.state !== 'sling-ready',
+              directionalSlingshotState: [
+                'fly-left',
+                'fly-right',
+                'fly-up',
+                'fly-down'
+              ].includes(window.__petDebug.state),
               remainedInDefaultScene: window.__petDebug.sceneId === 'default',
               ballisticFlight:
                 window.__petDebug.slingshotFlightModel === 'ballistic' &&
+                window.__petDebug.slingshotReturnMode === 'teleport' &&
                 window.__petDebug.trajectoryGuideVisible === false &&
                 window.__petDebug.ballisticSelfTestPassed,
               skillPromptPresent: Boolean(document.getElementById('skill')) ||
@@ -947,7 +1072,7 @@ function createOverlay() {
           if (!state.canvas || !state.painted || !state.debug ||
               state.debug.frames < 1 || !state.debug.spriteLoaded ||
               !state.debug.stateMachine || !state.debug.state ||
-              !state.debug.selfTestPassed || state.debug.stateCount < 19 ||
+              !state.debug.selfTestPassed || state.debug.stateCount < 31 ||
               !state.debug.coordinateMappingSelfTestPassed ||
               state.debug.launchObjectVisible || !state.debug.stateActionLaunch ||
               !state.debug.petCollisionEngine ||
@@ -957,6 +1082,7 @@ function createOverlay() {
               state.initialState.launchObjectVisible ||
               !state.launchVisibleBefore ||
               !state.stateActionTriggered ||
+              !state.directionalSlingshotState ||
               !state.remainedInDefaultScene ||
               !state.ballisticFlight ||
               state.skillPromptPresent) {
@@ -1408,6 +1534,12 @@ ipcMain.on('pointer-mode', (_event, interactive) => {
   overlay.setIgnoreMouseEvents(!Boolean(interactive), { forward: true });
 });
 
+ipcMain.on('game-input-mode', (_event, active) => {
+  if (!overlay || overlay.isDestroyed()) return;
+  if (Boolean(active)) overlay.focus();
+  else overlay.blur();
+});
+
 ipcMain.on('show-pet-menu', () => {
   const menu = Menu.buildFromTemplate(petContextMenuItems());
   menu.popup({ window: overlay });
@@ -1697,6 +1829,111 @@ function managedPetnetRefreshUrl({ roomId, password }) {
       accessToken: session.accessToken
     });
     return room.websocketUrl;
+  };
+}
+
+const FRAME_MIME_TYPES = Object.freeze({
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp'
+});
+
+function normalizePetResourcePath(value) {
+  const reference = String(value || '').trim();
+  if (!reference || reference.includes('\0') || reference.includes('\\') ||
+      reference.startsWith('/') || /^[a-z]:/i.test(reference)) {
+    throw new Error(`宠物资源路径无效：${reference}`);
+  }
+  const normalized = path.posix.normalize(reference.replace(/^\.\//, ''));
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    throw new Error(`宠物资源路径越界：${reference}`);
+  }
+  if (!FRAME_MIME_TYPES[path.posix.extname(normalized).toLowerCase()]) {
+    throw new Error(`宠物帧仅支持 PNG、JPEG 或 WebP：${reference}`);
+  }
+  return normalized;
+}
+
+function frameDataUrl(data, resourcePath) {
+  const mimeType = FRAME_MIME_TYPES[path.posix.extname(resourcePath).toLowerCase()];
+  if (!Buffer.isBuffer(data) || data.length < 1 || data.length > MAX_ATLAS_BYTES) {
+    throw new Error(`宠物帧大小无效：${resourcePath}`);
+  }
+  return `data:${mimeType};base64,${data.toString('base64')}`;
+}
+
+function deterministicPetBundle(manifest, resources) {
+  const zip = new AdmZip();
+  const fixedTime = new Date('1980-01-01T00:00:00.000Z');
+  zip.addFile(
+    `${manifest.id}.pet.json`,
+    Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+  );
+  for (const [resourcePath, data] of [...resources.entries()].sort(([a], [b]) =>
+    a.localeCompare(b, 'en')
+  )) {
+    zip.addFile(resourcePath, data);
+  }
+  for (const entry of zip.getEntries()) entry.header.time = fixedTime;
+  return zip.toBuffer();
+}
+
+function normalizeDirectoryPetProfile(manifest, manifestLabel, loadResource, bundleData = null) {
+  const id = String(manifest.id || '');
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
+    throw new Error('宠物 ID 必须使用小写 kebab-case');
+  }
+  const normalized = normalizeDirectoryPetStates(manifest.states);
+  const resources = new Map();
+  const animations = {};
+  for (const [name, animation] of Object.entries(normalized.animations)) {
+    const frameDataUrls = animation.framePaths.map((reference) => {
+      const resourcePath = normalizePetResourcePath(reference);
+      let data = resources.get(resourcePath);
+      if (!data) {
+        data = loadResource(resourcePath);
+        resources.set(resourcePath, data);
+      }
+      return frameDataUrl(data, resourcePath);
+    });
+    animations[name] = {
+      fps: animation.fps,
+      playback: animation.playback,
+      frames: frameDataUrls.map((_, index) => index),
+      frameDataUrls
+    };
+  }
+  const data = bundleData || deterministicPetBundle(manifest, resources);
+  if (data.length > 10 * 1024 * 1024) throw new Error('宠物 bundle 不能超过 10 MiB');
+  const name = String(
+    manifest.name || path.basename(manifestLabel, path.extname(manifestLabel))
+  ).slice(0, 60);
+  return {
+    formatVersion: PET_PACKAGE_FORMAT_VERSION,
+    id,
+    name,
+    pet: {
+      hash: crypto.createHash('sha256').update(data).digest('hex'),
+      mimeType: 'application/zip',
+      dataUrl: `data:application/zip;base64,${data.toString('base64')}`,
+      sprite: {
+        cellWidth: 192,
+        cellHeight: 208,
+        columns: 1,
+        anchor: { x: 0.5, y: 0.9 }
+      },
+      animations,
+      states: normalized.states,
+      defaultAnimation: 'idle',
+      wireProfile: {
+        formatVersion: PET_PACKAGE_FORMAT_VERSION,
+        id,
+        name,
+        states: manifest.states,
+        defaultAnimation: 'idle'
+      }
+    }
   };
 }
 

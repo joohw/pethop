@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
 const {
-  MAX_NETWORK_ATLAS_BYTES,
   assetObjectKey,
+  maxAssetBytes,
   normalizeAssetMimeType,
   normalizeAssetPublicBaseUrl
 } = require('./pet-asset-reference');
@@ -132,14 +132,14 @@ async function uploadPetnetAsset({
 } = {}) {
   const serverUrl = normalizePetnetServerUrl(value);
   if (!accessToken) throw new Error('请先登录宠联网');
-  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(
+  const match = /^data:(image\/(?:png|jpeg|webp)|application\/zip);base64,([A-Za-z0-9+/=]+)$/i.exec(
     String(asset?.dataUrl || '')
   );
   if (!match) throw new Error('宠物素材格式无效');
   const mimeType = normalizeAssetMimeType(match[1]);
   const data = Buffer.from(match[2], 'base64');
-  if (data.length < 1 || data.length > MAX_NETWORK_ATLAS_BYTES) {
-    throw new Error('宠物素材不能超过 2 MiB');
+  if (data.length < 1 || data.length > maxAssetBytes(mimeType)) {
+    throw new Error('宠物素材超过格式大小限制');
   }
   const hash = crypto.createHash('sha256').update(data).digest('hex');
   if (hash !== asset.hash) throw new Error('宠物素材校验失败');

@@ -10,14 +10,14 @@
 | 是否已经存在可确认的公网房间服务器 | 有。桌面端通过 `https://api.pet-hop.online` 控制面发现房间节点；当前节点由控制面健康探测与调度，不由客户端静态配置。 |
 | 桌面端是否依赖 Room Service 才能联机 | 否。局域网模式仍可通过每个 Electron 实例自带的 `17654` WebSocket 中继直接联机。 |
 | 当前 Room Service 技术栈 | Node.js CommonJS、原生 `http`、`ws`，状态保存在单进程内存中。 |
-| 是否适合用 Go | 适合，尤其适合高并发 WebSocket 房间数据面；但应保持 HTTP API 和协议 v7 兼容，按节点灰度替换，而不是同时重写客户端和协议。 |
+| 是否适合用 Go | 适合，尤其适合高并发 WebSocket 房间数据面；但应保持 HTTP API 和协议 v8 兼容，按节点灰度替换，而不是同时重写客户端和协议。 |
 
 ## 两种联机模式
 
 ```mermaid
 flowchart LR
   subgraph LAN["局域网模式"]
-    A["Electron A\n本机中继 :17654"] <-->|"WebSocket 协议 v7"| B["Electron B\n本机中继 :17654"]
+    A["Electron A\n本机中继 :17654"] <-->|"WebSocket 协议 v8"| B["Electron B\n本机中继 :17654"]
   end
 
   subgraph Petnet["宠联网房间模式"]
@@ -25,13 +25,13 @@ flowchart LR
     CP -->|"atlas"| R2["Cloudflare R2"]
     CP -->|"分配低荷载节点"| RN["房间节点 :17001"]
     CP -->|"返回房间 wss 地址"| C
-    C <-->|"WebSocket 协议 v7（仅素材引用）"| RN
+    C <-->|"WebSocket 协议 v8（仅素材引用）"| RN
   end
 ```
 
 局域网模式中，每个应用同时具备监听端和连接端。UDP `17655` 用于发现，WebSocket `17654` 用于 `hello` 握手、宠物快照、公开姿态、互动和游戏事件。宠物所有者始终是本机权威端；中继只校验、缓存和转发，不模拟远程宠物的桌面物理。
 
-宠联网模式中，桌面端先调用控制面获取会话，把当前 atlas 上传到 R2，再创建或加入临时房间。控制面随后把具体房间节点的 WebSocket 地址交给客户端。无密码房间返回裸地址，带密码房间额外返回短期票据。高频实时消息直接流向房间节点，不经过控制面；每个 `roomId` 对应一个隔离的 `PetRelayServer`，复用协议 v7，并由中继通过 `room.frame` 批量下发高频状态。
+宠联网模式中，桌面端先调用控制面获取会话，把当前 v4 bundle 或兼容 v3 atlas 上传到 R2，再创建或加入临时房间。控制面随后把具体房间节点的 WebSocket 地址交给客户端。无密码房间返回裸地址，带密码房间额外返回短期票据。高频实时消息直接流向房间节点，不经过控制面；每个 `roomId` 对应一个隔离的 `PetRelayServer`，复用协议 v8，并由中继通过 `room.frame` 批量下发高频状态。
 
 `server/main-server/` 是宠联网主服务器控制面，负责登录、房间目录、节点状态采集和房间调度；`server/room-server/` 是可独立部署的房间节点，负责公开房间裸连、密码校验、受保护房间连接票据、实际 WebSocket 中继和荷载状态输出。两者当前都使用内存状态，用于验证分布式部署边界，不代表正式账号、持久房间或故障恢复已经实现。
 
@@ -40,7 +40,7 @@ flowchart LR
 ## 生命周期
 
 - 桌面端通过控制面 `POST /v1/auth/login` 换取短期签名会话。
-- 桌面端通过控制面 `PUT /v1/assets/{sha256}` 上传 atlas；控制面校验大小、MIME 与内容哈希后写入 R2。进入房间后只同步内容寻址引用。
+- 桌面端通过控制面 `PUT /v1/assets/{sha256}` 上传宠物素材对象；控制面校验大小、MIME 与内容哈希后写入 R2。进入房间后只同步内容寻址引用。
 - 控制面 `POST /v1/rooms` 从节点池分配房间节点，再调用节点的房间 API。
 - 控制面返回 `roomServerUrl` 和该节点的绝对 `websocketUrl`，实时消息不经过控制面。
 - 首个完成 WebSocket 升级的客户端创建实际内存中继房间；无密码房间只校验 `roomId` 存在，带密码房间还必须校验合法票据。
@@ -48,7 +48,7 @@ flowchart LR
 - 从未加入的房间元数据默认在 5 分钟后注销。
 - 最后一个 WebSocket 连接关闭后，默认保留 3 分钟重连窗口，再注销房间、密码哈希和房主凭据。可通过 `PETHOP_EMPTY_ROOM_TTL_MS` 调整，设为 `0` 可立即注销。
 - 房间只保存在当前 Node.js 进程内；服务重启后全部消失。
-- 控制面目录和房间节点均不使用 PostgreSQL、Redis、磁盘快照、leader 接管或断线恢复；仅宠物 atlas 持久存储在 R2。
+- 控制面目录和房间节点均不使用 PostgreSQL、Redis、磁盘快照、leader 接管或断线恢复；仅宠物素材对象持久存储在 R2。
 
 ## 启动
 
@@ -80,7 +80,7 @@ npm run server
 | `PETHOP_R2_ACCOUNT_ID` | 无 | R2 account ID；也兼容 `R2_ACCOUNT_ID` |
 | `PETHOP_R2_ACCESS_KEY_ID` | 无 | R2 S3 API access key；也兼容 `R2_ACCESS_KEY_ID` |
 | `PETHOP_R2_SECRET_ACCESS_KEY` | 无 | R2 S3 API secret；也兼容 `R2_SECRET_ACCESS_KEY` |
-| `PETHOP_R2_BUCKET` | 无 | atlas 对象所在 bucket；也兼容 `R2_BUCKET` |
+| `PETHOP_R2_BUCKET` | 无 | 宠物素材对象所在 bucket；也兼容 `R2_BUCKET` |
 | `PETHOP_R2_PUBLIC_BASE_URL` | 无 | 客户端下载素材的 HTTPS public/custom-domain base；也兼容 `R2_PUBLIC_BASE_URL` |
 | `PETHOP_ROOM_SERVER_HOST` | `0.0.0.0` | 房间节点监听地址 |
 | `PETHOP_ROOM_SERVER_PORT` | `17001` | 房间节点 HTTP/WS 端口 |
@@ -100,7 +100,7 @@ Go 适合承载独立的房间数据面：goroutine 与成熟的网络库便于�
 推荐的演进方式：
 
 1. 保留控制面 HTTP 契约：`/v1/auth/login`、`/v1/rooms`、连接信息接口和 `/healthz` 的输入输出保持兼容。
-2. 保留 WebSocket 协议 v7：Go 节点必须继续执行 `hello` 前置认证、R2 素材引用校验、`ownerId/petId` 绑定、状态 latest-wins、公共 `room.frame` 批量、`seq` 单调性、`eventId` 去重和消息大小限制。
+2. 保留 WebSocket 协议 v8：Go 节点必须继续执行 `hello` 前置认证、R2 素材引用校验、`ownerId/petId` 绑定、状态 latest-wins、公共 `room.frame` 批量、`seq` 单调性、`eventId` 去重和消息大小限制。
 3. 先只替换房间数据面：控制面可继续使用现有 Node.js 实现，并在节点池中同时调度 Node 与 Go 节点；客户端不需要感知节点语言。
 4. 为 Go 节点增加一致的互操作测试：使用现有 Node 客户端测试创建、加入、房间隔离、乱序快照、恶意负载、断线清理和游戏事件环路去重。
 5. 再引入共享基础设施：控制面目录和节点租约放入共享存储；限流、账号鉴权、指标、追踪、优雅下线和房间迁移应独立设计，不要依赖进程内 Map。
@@ -111,7 +111,7 @@ Go 适合承载独立的房间数据面：goroutine 与成熟的网络库便于�
 cmd/room-server       进程入口、配置、优雅退出
 internal/httpapi      创建房间、连接信息、健康检查
 internal/ws           升级、读写泵、背压和大小限制
-internal/protocol     协议 v7 解码与校验
+internal/protocol     协议 v8 解码与校验
 internal/room         房间生命周期、广播、缓存与去重
 internal/metrics      连接数、房间数、消息速率和延迟
 ```
@@ -171,9 +171,9 @@ Content-Type: application/json
 ```http
 PUT /v1/assets/{64位小写sha256}
 Authorization: Bearer {accessToken}
-Content-Type: image/png | image/jpeg | image/webp
+Content-Type: image/png | image/jpeg | image/webp | application/zip
 
-<atlas 二进制，最大 2 MiB>
+<素材二进制：v3 atlas 最大 2 MiB；v4 ZIP bundle 最大 10 MiB>
 ```
 
 控制面重新计算 SHA-256，拒绝路径哈希不匹配的内容，并把对象写入 `pet-assets/sha256/{前两位}/{hash}.{ext}`。已存在对象通过 HEAD 复用；新对象设置 `Cache-Control: public, max-age=31536000, immutable`。响应返回 `hash`、`mimeType`、`assetId` 和 `publicBaseUrl`，不返回 R2 凭据。
@@ -249,7 +249,7 @@ GET /healthz
 
 ## WebSocket 协议
 
-客户端连接 HTTP API 返回的 WebSocket 路径，然后继续发送协议 v7 的 `hello`、`pet.snapshot`、`pet.pose`、`pet.interaction` 和 `game.event`。宠联网的 `asset` 只包含 R2 `assetId`、SHA-256、MIME 和动画 profile，房间节点不接触图片字节。每个房间内部使用独立的 `PetRelayServer`；房间成员上限在 `hello` 同步处理期间检查。状态快照按 50 ms 窗口 latest-wins 合并，不带素材引用的快照和姿态组成一个公共 `room.frame`；可靠互动和游戏事件仍立即发送。
+客户端连接 HTTP API 返回的 WebSocket 路径，然后继续发送协议 v8 的 `hello`、`pet.snapshot`、`pet.pose`、`pet.interaction` 和 `game.event`。宠联网的 `asset` 只包含 R2 `assetId`、SHA-256、MIME 和动画 profile，房间节点不接触图片字节。每个房间内部使用独立的 `PetRelayServer`；房间成员上限在 `hello` 同步处理期间检查。状态快照按 50 ms 窗口 latest-wins 合并，不带素材引用的快照和姿态组成一个公共 `room.frame`；可靠互动和游戏事件仍立即发送。
 
 ## 当前安全边界
 

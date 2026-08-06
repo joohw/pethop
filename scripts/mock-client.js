@@ -2,34 +2,25 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { WebSocket } = require('ws');
+const { bundlePetPackage, readPetManifest } = require('../src/pet-package-archive');
+const { PROTOCOL_VERSION } = require('../src/network-manager');
 
 const targetUrl = process.argv[2] || 'ws://127.0.0.1:17654';
 const userId = `mock-${crypto.randomUUID()}`;
 const petId = `pet-${userId}`;
 const petDirectory = path.join(__dirname, '..', 'assets', 'pets', 'default');
-const manifest = JSON.parse(fs.readFileSync(path.join(petDirectory, 'default.pet.json'), 'utf8'));
-const image = fs.readFileSync(path.join(petDirectory, manifest.sprite.image));
+const manifestPath = path.join(petDirectory, 'default.pet.json');
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+const bundle = bundlePetPackage(readPetManifest(manifestPath));
 const asset = {
-  hash: crypto.createHash('sha256').update(image).digest('hex'),
-  mimeType: 'image/webp',
-  dataUrl: `data:image/webp;base64,${image.toString('base64')}`,
-  profile: {
-    formatVersion: manifest.formatVersion,
-    id: manifest.id,
-    name: manifest.name,
-    sprite: {
-      cellWidth: manifest.sprite.cellWidth,
-      cellHeight: manifest.sprite.cellHeight,
-      columns: manifest.sprite.columns,
-      anchor: manifest.sprite.anchor
-    },
-    animations: manifest.animations,
-    defaultAnimation: 'idle'
-  }
+  hash: crypto.createHash('sha256').update(bundle).digest('hex'),
+  mimeType: 'application/zip',
+  dataUrl: `data:application/zip;base64,${bundle.toString('base64')}`,
+  profile: { ...manifest, defaultAnimation: 'idle' }
 };
 
 const socket = new WebSocket(targetUrl, {
-  maxPayload: 1024 * 1024,
+  maxPayload: 12 * 1024 * 1024,
   perMessageDeflate: {
     threshold: 1024,
     clientNoContextTakeover: true,
@@ -95,7 +86,7 @@ function sendSnapshot() {
 socket.on('open', () => {
   send({
     type: 'hello',
-    protocolVersion: 7,
+    protocolVersion: PROTOCOL_VERSION,
     userId,
     petId,
     displayName: '模拟访客',

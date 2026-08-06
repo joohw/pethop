@@ -2,6 +2,8 @@
 
 pethop v3 是破坏式的新宠物包格式，只支持固定网格的多帧 atlas，不兼容旧 `pet.image` 和 `pet.poses`。
 
+> 当前推荐格式是 [pethop v4](PET_PACKAGE_V4.md)。应用仍兼容导入 v3，并在加载时自动补充默认状态转换与碰撞体。
+
 ## 帧网格
 
 - 单格：192×208

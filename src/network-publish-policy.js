@@ -28,6 +28,10 @@
     'fly-rise-right',
     'fly-fall-left',
     'fly-fall-right',
+    'fly-left',
+    'fly-right',
+    'fly-up',
+    'fly-down',
     'impact',
     'playing'
   ]);

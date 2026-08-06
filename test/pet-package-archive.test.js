@@ -6,9 +6,11 @@ const test = require('node:test');
 const AdmZip = require('adm-zip');
 const {
   MAX_ATLAS_BYTES,
+  bundlePetPackage,
   installPetArchive,
   installPetManifest,
-  readPetArchive
+  readPetArchive,
+  readPetManifest
 } = require('../src/pet-package-archive');
 
 function tempDirectory(t) {
@@ -31,6 +33,33 @@ function manifest(image = './spritesheet.webp') {
     animations: {
       idle: { row: 0, frames: [0], fps: 4, playback: 'loop' },
       'move-right': { row: 1, frames: [0], fps: 10, playback: 'loop' }
+    }
+  };
+}
+
+function directoryManifest() {
+  const state = (name) => ({
+    animation: {
+      frames: [`./states/${name}/000.webp`],
+      fps: name === 'idle' ? 4 : 10,
+      playback: 'loop'
+    },
+    collider: {
+      type: 'ellipse',
+      radiusX: 0.36,
+      radiusY: 0.42,
+      offsetX: 0,
+      offsetY: 0.04
+    },
+    transitions: '*'
+  });
+  return {
+    formatVersion: 4,
+    id: 'directory-pet',
+    name: 'Directory Pet',
+    states: {
+      idle: state('idle'),
+      'move-right': state('move-right')
     }
   };
 }
@@ -87,6 +116,33 @@ test('JSON import copies the manifest and atlas into local storage', (t) => {
   assert.ok(fs.existsSync(path.join(path.dirname(installed.manifestPath), 'spritesheet.webp')));
 });
 
+test('v4 JSON import copies every referenced frame and creates a bundle', (t) => {
+  const root = tempDirectory(t);
+  const source = path.join(root, 'source');
+  const states = path.join(source, 'states');
+  fs.mkdirSync(path.join(states, 'idle'), { recursive: true });
+  fs.mkdirSync(path.join(states, 'move-right'), { recursive: true });
+  const sourceManifest = path.join(source, 'directory-pet.pet.json');
+  fs.writeFileSync(sourceManifest, JSON.stringify(directoryManifest()));
+  fs.writeFileSync(path.join(states, 'idle', '000.webp'), Buffer.from('idle-frame'));
+  fs.writeFileSync(path.join(states, 'move-right', '000.webp'), Buffer.from('move-frame'));
+
+  const petPackage = readPetManifest(sourceManifest);
+  assert.deepEqual([...petPackage.files.keys()], [
+    'states/idle/000.webp',
+    'states/move-right/000.webp'
+  ]);
+  const bundle = bundlePetPackage(petPackage);
+  assert.ok(bundle.length > 0);
+  const installed = installPetManifest(
+    sourceManifest,
+    path.join(root, 'installed'),
+    (installedManifest) => JSON.parse(fs.readFileSync(installedManifest, 'utf8'))
+  );
+  assert.equal(installed.profile.formatVersion, 4);
+  assert.ok(fs.existsSync(path.join(path.dirname(installed.manifestPath), 'states', 'idle', '000.webp')));
+});
+
 test('ZIP import rejects multiple manifests', (t) => {
   const root = tempDirectory(t);
   const archivePath = path.join(root, 'pet.zip');
@@ -129,7 +185,7 @@ test('ZIP import rejects an atlas larger than the runtime limit', (t) => {
 
   assert.throws(
     () => readPetArchive(archivePath),
-    /atlas 不能超过 2 MiB/
+    /不能超过 2 MiB/
   );
 });
 
@@ -141,5 +197,5 @@ test('ZIP import accepts an atlas above the previous 900 KB limit', (t) => {
   zip.addFile('spritesheet.webp', Buffer.alloc(1200000));
   zip.writeZip(archivePath);
 
-  assert.equal(readPetArchive(archivePath).imageData.length, 1200000);
+  assert.equal(readPetArchive(archivePath).files.get('spritesheet.webp').length, 1200000);
 });

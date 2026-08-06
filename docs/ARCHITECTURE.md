@@ -11,10 +11,10 @@
 - 每台设备通过 UDP `17655` 广播与组播自动发现同一局域网中的 PetHop；用户在附近设备列表中点击连接，局域网页不接收手动服务器地址。
 - 局域网页的自动发现开关默认开启且只控制 UDP 发现。关闭发现不会停止 WebSocket 监听、现有连接或宠联网。
 - 宠物所有者是权威端：只在自己的电脑上执行完整状态机、拖拽和弹射模拟。
-- 局域网中继按每只宠物独立缓存内联素材和最后状态；宠联网控制面把 atlas 按 SHA-256 上传到 R2，房间节点只缓存 `assetId`、哈希、MIME 与 profile。图片字节不进入公网 WebSocket，高频姿态也不携带素材引用。
+- 局域网中继按每只宠物独立缓存内联素材和最后状态；宠联网控制面把 v4 ZIP bundle 或兼容 v3 atlas 按 SHA-256 上传到 R2，房间节点只缓存 `assetId`、哈希、MIME 与 profile。图片字节不进入公网 WebSocket，高频姿态也不携带素材引用。
 - `PetRelayServer` 不加载或运行任何小游戏实现。它只按 `gameId` 维护通用会话和参与者集合，校验 `game.event` 信封、转发事件并为迟加入者重放最新客户端状态。共享世界检查点由会话创建者客户端生成；新增或修改小游戏无需部署房间服务器。
 - 互动采用离散事件，目前仅允许 `punch` 和 `heart`。
-- 弹弓是 `default` 桌面场景中由用户显式启动的临时功能，不注册独立游戏场景，也不是拥有独立坐标的网络对象。它使用固定重力、固定恢复系数和全屏边界反弹；速度衰减到停止阈值后归零，移回弹射起点再恢复普通桌面行为。
+- 弹弓是 `default` 桌面场景中由用户显式启动的临时功能，不注册独立游戏场景，也不是拥有独立坐标的网络对象。它在飞行阶段关闭重力，使用固定恢复系数和全屏边界反弹；速度衰减到停止阈值后归零并瞬移回弹射起点，再恢复普通桌面行为。
 - 宠物初始状态为 `idle`；加载或切换角色素材不会隐式进入弹射状态。
 - `punched-left`、`punched-right`、`heart` 是正式同步状态，不是接收方自行显示的临时提示。
 - 本机宠物将远程宠物副本作为圆形刚体，使用相对速度、弹性冲量、切向摩擦、穿透修正和接触去抖求解；远程宠物位置不会被本机直接改写。
@@ -44,13 +44,16 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 
 渲染进程不使用 Node API，仍通过 preload 的最小 IPC 接口与主进程通信。Canvas 侧按以下层次组合：
 
-- `renderer.js` 是组合根和桌面领域适配器：注册场景、维护本地桌面物理、处理输入，并把网络快照转换为远程宠物副本。
-- `render-engine.js` 拥有唯一的帧循环。它先推进跨场景表现系统，再更新和绘制当前 `GameModeRuntime` 场景，最后从注册表选择一个渲染分支。
+- `renderer.js` 是组合根和桌面领域适配器：注册场景、处理输入、提供当前 Canvas 视口，并把网络快照转换为远程宠物副本；它不再实现重力、边界反弹或宠物碰撞公式。
+- `engine/render.js` 拥有唯一的帧循环。它先推进跨场景表现系统，再更新当前 `GameModeRuntime` 场景，然后通过 Canvas camera 绘制场景，最后执行对应的合成、发布和引擎 overlay。
+- `engine/canvas.js` 定义角色局部坐标、世界坐标、Canvas 坐标和 `CanvasCamera` 观察起点之间的投影，并负责将 camera 变换应用到一次世界绘制。
+- 场景可通过 `GameModeRuntime.publicCamera()` 提供 camera 世界原点。滑雪场景让角色、程序化地形和障碍保留世界坐标，由 camera 跟随角色；默认桌面场景则把 camera 原点设为所选显示器活动区域原点。
+- `engine/physics.js` 在 camera 对应的世界区域内以固定 120 Hz 推进重力、速度积分、边界反弹和本地权威的椭圆碰撞；它不持有 DOM、Electron 显示器或网络对象。
 - `desktop` 分支只发布普通桌面快照；`scene` 分支绘制同会话远程角色、场景内本地名称，并发布 `pet.pose`。新增场景复用 `scene` 分支，只有出现真正不同的合成策略时才注册新分支。
-- `pet-animation.js` 负责宠物包 atlas 的帧切分、动画回退和播放索引，不感知网络或场景生命周期。
+- `engine/sprite.js` 负责 v4 独立帧加载、v3 atlas 帧切分、动画回退、播放索引、sprite collider 和跨场景开发调试层，不感知网络传输。
 - `pet-canvas-renderer.js` 只负责本地/远程宠物、名称、状态标签和爱心粒子的 Canvas 表现，不修改宠物位置或网络状态。
 - `remote-pet-system.js` 管理远程副本、最后桌面快照、场景姿态缓存、`desktop/scene` 展示模式切换、命中测试和网络插值；它不解析传输消息，也不直接绘制 Canvas。
-- `game-runtime.js` 继续负责场景生命周期、会话和结构化输入，不持有 Canvas 资源。
+- `engine/game-runtime.js` 继续负责场景生命周期、会话和结构化输入，不持有 Canvas 资源。
 
 跨场景系统必须在引擎公共 update 阶段推进。例如远程姿态插值不能放进 `default` 场景，否则进入 Runner 或滑雪后会停止更新。场景分支只负责合成与发布策略，不拥有桌面物理和协议解析。
 
@@ -62,7 +65,7 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 
 桌面端与中继端都会定期发送 WebSocket ping 并要求 pong；超时连接会被强制终止。宠联网的非主动断线由主进程维护内存重连会话，并按退避间隔连接：无密码房间复用裸地址，带密码房间重新获取短期票据。每个宠联网房间最多容纳 16 个完成 `hello` 的唯一 `petId`；满房仍允许同一 `petId` 建立替换连接，新成员会收到 `1008 room-full` 并断开。房间节点在最后一条连接关闭后默认保留 3 分钟空房窗口。用户主动退出、切换服务器或应用关闭会取消重连。网络快照序列由主进程生成，renderer 重载不会让序列倒退。中继对状态快照和姿态执行 latest-wins，并将同一 50 ms 窗口内不带素材的最新状态合为一个公共 `room.frame`，每条连接每窗口最多接收一个批次；积压超过高水位时可丢弃整个可替代批次。互动、会话和游戏输入仍立即转发。该网络刷新窗口不是权威游戏 tick，服务端没有游戏物理或规则代码。WebSocket 对超过阈值的消息协商压缩。
 
-桌面端先以现有设备身份调用控制面的登录接口换取短期签名会话，再用该会话上传当前 atlas。对象键由 SHA-256 和 MIME 唯一派生并设置一年不可变缓存；客户端只信任控制面返回的 R2 public base，下载后在 Electron 主进程限制大小并复核哈希，再写入 `userData/petnet-assets`。创建接口支持可选房间密码：无密码房间允许裸 WebSocket 地址直接加入；带密码房间只保留带盐 scrypt 哈希，并为通过验证的客户端签发短期 HMAC 连接票据。控制面目录和节点房间当前都在内存中，尚无故障恢复；详细运行方式和安全边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
+桌面端先以现有设备身份调用控制面的登录接口换取短期签名会话，再用该会话上传当前宠物素材对象。对象键由 SHA-256 和 MIME 唯一派生并设置一年不可变缓存；客户端只信任控制面返回的 R2 public base，下载后在 Electron 主进程按 MIME 限制大小并复核哈希，再写入 `userData/petnet-assets`。创建接口支持可选房间密码：无密码房间允许裸 WebSocket 地址直接加入；带密码房间只保留带盐 scrypt 哈希，并为通过验证的客户端签发短期 HMAC 连接票据。控制面目录和节点房间当前都在内存中，尚无故障恢复；详细运行方式和安全边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
 
 ## 公网后续演进
 
@@ -149,42 +152,49 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 
 ### 宠物包与握手
 
-网络协议版本 7 在宠联网的 `hello.asset` 中传递 pethop v3 atlas 的 R2 内容引用，并通过 `profile` 描述固定一级动画；可信局域网仍可内联 Data URL。弹弓视觉由 `default` 根据一级动画、状态和位置派生，不属于角色素材：
+网络协议版本 8 在宠联网的 `hello.asset` 中传递 pethop v4 ZIP bundle 或兼容 v3 atlas 的 R2 内容引用。v4 `profile` 描述独立动画帧、声明式状态转换与归一化椭圆碰撞体；可信局域网仍可内联 Data URL。v7 及更早连接会在 `hello` 阶段被拒绝。弹弓视觉由 `default` 根据一级动画、状态和位置派生，不属于角色素材：
 
 ```json
 {
   "type": "hello",
-  "protocolVersion": 7,
+  "protocolVersion": 8,
   "userId": "user_xxx",
   "petId": "pet_xxx",
   "displayName": "示例用户",
   "asset": {
     "hash": "...",
-    "mimeType": "image/webp",
-    "assetId": "pet-assets/sha256/ab/abcdef...webp",
+    "mimeType": "application/zip",
+    "assetId": "pet-assets/sha256/ab/abcdef...zip",
     "profile": {
-      "formatVersion": 3,
+      "formatVersion": 4,
       "id": "example-pet",
       "name": "示例宠物",
-      "sprite": { "cellWidth": 192, "cellHeight": 208, "columns": 8 },
       "defaultAnimation": "idle",
-      "animations": {
-        "idle": { "row": 0, "frames": [0], "fps": 4, "playback": "loop" },
-        "move-right": { "row": 1, "frames": [0, 1], "fps": 10, "playback": "loop" }
+      "states": {
+        "idle": {
+          "animation": { "frames": ["./states/idle/000.webp"], "fps": 4, "playback": "loop" },
+          "collider": { "type": "ellipse", "radiusX": 0.34, "radiusY": 0.41, "offsetX": 0, "offsetY": 0.04 },
+          "transitions": ["move-right"]
+        },
+        "move-right": {
+          "animation": { "frames": ["./states/move-right/000.webp"], "fps": 10, "playback": "loop" },
+          "collider": { "type": "ellipse", "radiusX": 0.38, "radiusY": 0.36, "offsetX": 0, "offsetY": 0.08 },
+          "transitions": ["idle"]
+        }
       }
     }
   }
 }
 ```
 
-角色素材引用只在握手、首次快照或宠物包变更时发送，并按 `petId` 暂存在房间中继内存；高频快照不重复携带引用，atlas 字节保存在 R2。`petId` 是设备上的宠物实例身份，宠物包的 `profile.id` 是可共享的类型身份，二者不能混用。每个网络状态帧只携带当前 atlas 的 `assetHash`，让状态 tick 始终能引用确定的皮肤。素材哈希变化独立于状态 `seq` 处理，换肤不会回滚坐标或场景进度。
+角色素材引用只在握手、首次快照或宠物包变更时发送，并按 `petId` 暂存在房间中继内存；高频快照不重复携带引用，bundle/atlas 字节保存在 R2。`petId` 是设备上的宠物实例身份，宠物包的 `profile.id` 是可共享的类型身份，二者不能混用。每个网络状态帧只携带当前素材的 `assetHash`，让状态 tick 始终能引用确定的皮肤。素材哈希变化独立于状态 `seq` 处理，换肤不会回滚坐标或场景进度。当前状态 collider 只参与本地物理解算；显示器局部 `u/v` 仍基于全部动画透明轮廓的合并外包络，避免状态变化改变坐标基准。
 
 客户端拥有当前宠物的模拟权。活跃弹射和游戏姿态最快每 50 ms、普通移动最快每 80 ms、其他反应最快每 100 ms 发布；状态切换和显示器拓扑变化立即发布，运动未超过阈值时抑制重复帧，并至少每 2 秒补一帧关键帧。接收端插值显示：
 
 ```json
 {
   "type": "pet.snapshot",
-  "protocolVersion": 7,
+  "protocolVersion": 8,
   "roomId": "room_xxx",
   "petId": "pet_xxx",
   "ownerId": "user_xxx",

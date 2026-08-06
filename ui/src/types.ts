@@ -77,6 +77,7 @@ export interface PetAnimationPreview {
   frames: number[];
   fps: number;
   flipX: boolean;
+  dataUrl?: string;
 }
 
 export interface PetEntry {
@@ -96,6 +97,7 @@ export interface PetEntry {
     frames: number[];
     fps: number;
     flipX: boolean;
+    dataUrl?: string;
   };
   animationPreviews: PetAnimationPreview[];
   sprite: {

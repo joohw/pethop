@@ -8,7 +8,24 @@ const builtInPetsRoot = path.join(__dirname, '..', 'assets', 'pets');
 const builtInPets = discoverBuiltInPets(builtInPetsRoot);
 const assetRoot = path.join(builtInPetsRoot, 'default');
 const manifestPath = path.join(assetRoot, 'default.pet.json');
-const exampleManifestPath = path.join(__dirname, '..', 'examples', 'orange-owl.pet.json');
+const exampleManifestPath = path.join(
+  __dirname,
+  '..',
+  'examples',
+  'orange-owl',
+  'orange-owl.pet.json'
+);
+const expectedStates = [
+  'idle',
+  'move-right',
+  'move-left',
+  'move-up',
+  'move-down',
+  'hit',
+  'dizzy',
+  'sleep',
+  'interact'
+];
 
 function readWebpSize(filePath) {
   const webp = fs.readFileSync(filePath);
@@ -38,50 +55,36 @@ function readWebpSize(filePath) {
   throw new Error(`${filePath} has no supported WebP image chunk`);
 }
 
-test('default pet is a pethop v3 animated atlas', () => {
+function assertDirectoryPet(manifest, root) {
+  assert.equal(manifest.formatVersion, 4);
+  assert.equal('sprite' in manifest, false);
+  assert.equal('animations' in manifest, false);
+  assert.deepEqual(Object.keys(manifest.states), expectedStates);
+  for (const [stateName, state] of Object.entries(manifest.states)) {
+    assert.ok(state.animation.frames.length > 0, `${stateName} must contain frames`);
+    assert.ok(state.animation.fps > 0);
+    assert.ok(['loop', 'once', 'once-hold'].includes(state.animation.playback));
+    assert.equal(state.collider.type, 'ellipse');
+    for (const frame of state.animation.frames) {
+      const framePath = path.resolve(root, frame);
+      assert.equal(path.relative(root, framePath).startsWith('..'), false);
+      assert.deepEqual(readWebpSize(framePath), { width: 192, height: 208 });
+      assert.ok(fs.statSync(framePath).size <= 2 * 1024 * 1024);
+    }
+  }
+}
+
+test('default pet is a portable pethop v4 directory package', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const exampleManifest = JSON.parse(fs.readFileSync(exampleManifestPath, 'utf8'));
-  assert.equal(manifest.formatVersion, 3);
   assert.equal(manifest.id, 'orange-owl');
-  assert.equal(manifest.name, '橘团');
-  assert.deepEqual(manifest.sprite, {
-    image: './spritesheet.webp',
-    cellWidth: 192,
-    cellHeight: 208,
-    columns: 8,
-    anchor: { x: 0.5, y: 0.9 }
-  });
-  assert.ok(manifest.animations.idle.frames.length > 1);
-  assert.equal(manifest.animations.idle.row, 0);
-  assert.equal(manifest.animations['move-right'].frames.length, 8);
-  assert.equal(manifest.animations['move-right'].row, 1);
-  assert.deepEqual(manifest.animations['move-left'], {
-    source: 'move-right',
-    flipX: true
-  });
+  assertDirectoryPet(manifest, assetRoot);
+  assertDirectoryPet(exampleManifest, path.dirname(exampleManifestPath));
   assert.deepEqual(
-    manifest.animations['move-down'].frames,
-    [0, 1, 2, 3, 2, 1, 0, 1]
+    exampleManifest.states['move-down'].animation.frames,
+    manifest.states['move-down'].animation.frames
   );
-  assert.deepEqual(
-    exampleManifest.animations['move-down'].frames,
-    manifest.animations['move-down'].frames
-  );
-  assert.deepEqual(Object.keys(manifest.animations), [
-    'idle',
-    'move-right',
-    'move-left',
-    'move-up',
-    'move-down',
-    'hit',
-    'dizzy',
-    'sleep',
-    'interact'
-  ]);
-  assert.deepEqual(
-    readWebpSize(path.join(assetRoot, manifest.sprite.image)),
-    { width: 1536, height: 1872 }
-  );
+  assert.ok(manifest.states.sleep.collider.radiusY < manifest.states.idle.collider.radiusY);
 });
 
 test('built-in pet discovery keeps the default pet first', () => {
@@ -89,20 +92,11 @@ test('built-in pet discovery keeps the default pet first', () => {
 });
 
 for (const pet of builtInPets.filter((entry) => entry.id !== 'orange-owl')) {
-  test(`${pet.name} is a complete selectable pethop v3 pet`, () => {
+  test(`${pet.name} is a complete selectable pethop v4 pet`, () => {
     const petRoot = path.dirname(pet.manifestPath);
     const manifest = JSON.parse(fs.readFileSync(pet.manifestPath, 'utf8'));
-    assert.equal(manifest.formatVersion, 3);
     assert.equal(manifest.id, pet.id);
     assert.equal(manifest.name, pet.name);
-    assert.deepEqual(
-      Object.keys(manifest.animations),
-      ['idle', 'move-right', 'move-left', 'move-up', 'move-down', 'hit', 'dizzy', 'sleep', 'interact']
-    );
-    assert.deepEqual(
-      readWebpSize(path.join(petRoot, manifest.sprite.image)),
-      { width: 1536, height: 1872 }
-    );
-    assert.ok(fs.statSync(path.join(petRoot, manifest.sprite.image)).size <= 2 * 1024 * 1024);
+    assertDirectoryPet(manifest, petRoot);
   });
 }

@@ -1,8 +1,9 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const AdmZip = require('adm-zip');
 const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
 
-assert.equal(PROTOCOL_VERSION, 7);
+assert.equal(PROTOCOL_VERSION, 8);
 
 function identity(name) {
   return {
@@ -91,26 +92,39 @@ function waitUntil(predicate, timeoutMs = 3000) {
 }
 
 async function main() {
-  const asset = {
-    hash: 'test-asset',
-    dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
-    profile: {
-      formatVersion: 3,
-      id: 'test-pet',
-      name: 'Test Pet',
-      sprite: {
-        cellWidth: 192,
-        cellHeight: 208,
-        columns: 8,
-        anchor: { x: 0.5, y: 0.9 }
+  const profile = {
+    formatVersion: 4,
+    id: 'test-pet',
+    name: 'Test Pet',
+    defaultAnimation: 'idle',
+    states: {
+      idle: {
+        animation: { frames: ['./states/idle/000.webp'], fps: 4, playback: 'loop' },
+        collider: { type: 'ellipse', radiusX: 0.34, radiusY: 0.41, offsetX: 0, offsetY: 0.04 },
+        transitions: ['move-right', 'move-up']
       },
-      defaultAnimation: 'idle',
-      animations: {
-        idle: { row: 0, frames: [0], fps: 4, playback: 'loop' },
-        'move-right': { row: 1, frames: [0, 1], fps: 10, playback: 'loop' },
-        'move-up': { row: 3, frames: [0], fps: 10, playback: 'loop' }
+      'move-right': {
+        animation: { frames: ['./states/move-right/000.webp'], fps: 10, playback: 'loop' },
+        collider: { type: 'ellipse', radiusX: 0.38, radiusY: 0.36, offsetX: 0, offsetY: 0.08 },
+        transitions: ['idle', 'move-up']
+      },
+      'move-up': {
+        animation: { frames: ['./states/move-up/000.webp'], fps: 10, playback: 'loop' },
+        collider: { type: 'ellipse', radiusX: 0.33, radiusY: 0.43, offsetX: 0, offsetY: 0.02 },
+        transitions: ['idle', 'move-right']
       }
     }
+  };
+  const bundle = new AdmZip();
+  bundle.addFile('test-pet.pet.json', Buffer.from(JSON.stringify(profile)));
+  for (const stateName of Object.keys(profile.states)) {
+    bundle.addFile(`states/${stateName}/000.webp`, Buffer.from(`fake-${stateName}`));
+  }
+  const asset = {
+    hash: 'test-asset',
+    mimeType: 'application/zip',
+    dataUrl: `data:application/zip;base64,${bundle.toBuffer().toString('base64')}`,
+    profile
   };
   const alpha = new PetNetworkManager({ identity: identity('Alpha'), asset });
   const beta = new PetNetworkManager({ identity: identity('Beta'), asset });
@@ -140,7 +154,11 @@ async function main() {
     assert.equal(initialBeta.asset.hash, asset.hash);
     assert.equal(initialBeta.asset.profile.name, 'Test Pet');
     assert.equal(initialBeta.asset.profile.defaultAnimation, 'idle');
-    assert.ok(initialBeta.asset.profile.animations['move-up']);
+    assert.deepEqual(
+      initialBeta.asset.profile.states['move-up'].animation.frames,
+      ['./states/move-up/000.webp']
+    );
+    assert.equal(initialBeta.asset.profile.states['move-up'].collider.radiusY, 0.43);
     assert.equal('launcher' in initialBeta.asset.profile, false);
     assert.equal(initialBeta.assetHash, asset.hash);
 
@@ -277,7 +295,10 @@ async function main() {
     const lateSceneState = await lateSceneStateSeen;
     assert.equal(latePose.asset.hash, asset.hash);
     assert.equal(latePose.assetHash, asset.hash);
-    assert.ok(latePose.asset.profile.animations['move-up']);
+    assert.deepEqual(
+      latePose.asset.profile.states['move-up'].animation.frames,
+      ['./states/move-up/000.webp']
+    );
     assert.equal(lateSession.kind, 'session.start');
     assert.equal(lateSession.payload.seed, 20260729);
     assert.equal(lateSceneState.payload.authority, 'creator');

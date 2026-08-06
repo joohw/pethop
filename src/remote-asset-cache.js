@@ -2,8 +2,8 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {
-  MAX_NETWORK_ATLAS_BYTES,
   MIME_EXTENSIONS,
+  maxAssetBytes,
   normalizeAssetPublicBaseUrl,
   publicAssetUrl,
   validCdnAsset
@@ -64,7 +64,7 @@ class RemoteAssetCache {
   }
 
   validData(asset, data) {
-    return data.length > 0 && data.length <= MAX_NETWORK_ATLAS_BYTES &&
+    return data.length > 0 && data.length <= maxAssetBytes(asset.mimeType) &&
       crypto.createHash('sha256').update(data).digest('hex') === asset.hash;
   }
 
@@ -77,7 +77,7 @@ class RemoteAssetCache {
     const contentType = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
     if (contentType && contentType !== asset.mimeType) throw new Error('asset-content-type-mismatch');
     const declaredLength = Number(response.headers.get('content-length') || 0);
-    if (declaredLength > MAX_NETWORK_ATLAS_BYTES) throw new Error('asset-download-too-large');
+    if (declaredLength > maxAssetBytes(asset.mimeType)) throw new Error('asset-download-too-large');
     const chunks = [];
     let length = 0;
     const reader = response.body?.getReader();
@@ -86,7 +86,7 @@ class RemoteAssetCache {
       const { done, value } = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > MAX_NETWORK_ATLAS_BYTES) {
+      if (length > maxAssetBytes(asset.mimeType)) {
         await reader.cancel();
         throw new Error('asset-download-too-large');
       }

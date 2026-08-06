@@ -27,7 +27,6 @@
   const TERRAIN_BASE_RATIO = 0.25;
   const LANDING_TOLERANCE = 0.92;
   const PERFECT_LANDING_TOLERANCE = 0.32;
-  const BACKFLIP_HOLD_DELAY = 0.18;
   const COYOTE_TIME = 0.1;
   const JUMP_BUFFER_TIME = 0.12;
   const JUMP_FEATURE_SPACING = 1850;
@@ -130,8 +129,7 @@
       this.nextObstacleX = 720;
       this.obstacleSerial = 0;
       this.obstacles = [];
-      this.backflipHeld = false;
-      this.jumpHoldTime = 0;
+      this.flipDirection = 0;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
@@ -151,8 +149,7 @@
       this.screenShake = 0;
       this.speedPulse = 0;
       this.player = {
-        screenX: 175,
-        targetScreenX: 175,
+        x: 175,
         y: 0,
         vy: 0,
         width: 66,
@@ -164,53 +161,67 @@
 
     rules() {
       return {
-        version: 3,
+        version: 5,
         fixedHz: 120,
         gravity: 1500,
         jumpSpeed: 760,
-        terrainVersion: 3,
+        terrainVersion: 4,
         speedRange: [MIN_SKI_SPEED, MAX_SKI_SPEED],
-        controls: ['jump'],
+        controls: ['jump', 'rotate-backward', 'rotate-forward'],
         obstacles: ['rock', 'snowbank', 'crevasse', 'tree'],
         features: ['jump-drop', 'cave', 'bridge', 'roof']
       };
     }
 
     start() {
-      this.state = GameState.READY;
+      this.state = GameState.PLAYING;
       this.resetPlayer();
     }
 
     stop() {}
 
-    terrainY(worldX, screenX = null) {
+    playerAnchorX() {
       const area = this.viewport();
-      const projectedX = screenX === null
-        ? area.x + worldX - this.distance
-        : screenX;
-      return area.y + area.height * TERRAIN_BASE_RATIO +
-        (projectedX - area.x) * DOWNHILL_GRADE +
+      return Math.min(175, area.width * 0.2);
+    }
+
+    playerAnchorY() {
+      return this.viewport().height * 0.55;
+    }
+
+    terrainY(worldX) {
+      const area = this.viewport();
+      return area.height * TERRAIN_BASE_RATIO + worldX * DOWNHILL_GRADE +
         terrainNoise(this.seed, worldX) +
         terrainFeatureOffset(this.seed, worldX);
     }
 
-    terrainSlope(worldX, screenX) {
+    terrainSlope(worldX) {
       return Math.atan2(
-        this.terrainY(worldX + 3, screenX + 3) -
-          this.terrainY(worldX - 3, screenX - 3),
+        this.terrainY(worldX + 3) - this.terrainY(worldX - 3),
         6
       );
     }
 
-    resetPlayer() {
+    publicCamera() {
+      const slope = this.terrainSlope(this.player.x);
+      return {
+        x: this.player.x - this.playerAnchorX(),
+        y: this.terrainY(this.player.x) - this.playerAnchorY(),
+        vx: this.speed,
+        vy: Math.tan(slope) * this.speed
+      };
+    }
+
+    viewBounds() {
       const area = this.viewport();
-      this.player.screenX = area.x + Math.min(175, area.width * 0.2);
-      this.player.targetScreenX = this.player.screenX;
-      this.player.y = this.terrainY(
-        this.distance + this.player.screenX - area.x,
-        this.player.screenX
-      ) -
-        this.player.height;
+      const camera = this.publicCamera();
+      return { x: camera.x, y: camera.y, width: area.width, height: area.height };
+    }
+
+    resetPlayer() {
+      this.player.x = this.distance + this.playerAnchorX();
+      this.player.y = this.terrainY(this.player.x) - this.player.height;
       this.player.vy = 0;
       this.player.grounded = true;
       this.player.rotation = 0;
@@ -221,41 +232,43 @@
       this.coyoteTimer = COYOTE_TIME;
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
+      this.flipDirection = 0;
     }
 
     handleInput(input, context) {
       if (context.source === 'remote') {
-        if (this.state === GameState.READY) this.state = GameState.PLAYING;
         return true;
+      }
+      if (input.control === 'rotate-backward' || input.control === 'rotate-forward') {
+        const direction = input.control === 'rotate-backward' ? -1 : 1;
+        if (input.phase === 'start' || input.phase === 'trigger') {
+          this.flipDirection = direction;
+          return true;
+        }
+        if (input.phase === 'stop') {
+          if (this.flipDirection === direction) this.flipDirection = 0;
+          return true;
+        }
+        return false;
       }
       if (input.control !== 'jump') return false;
       if (input.phase === 'stop') {
-        this.backflipHeld = false;
-        this.jumpHoldTime = 0;
         this.jumpBufferHeld = false;
         return true;
       }
       if (input.phase !== 'trigger' && input.phase !== 'start') return false;
       if (this.deathTimer > 0) return false;
       if (this.state === GameState.GAME_OVER) this.restart();
-      if (this.state === GameState.READY) this.state = GameState.PLAYING;
-      const held = input.phase === 'start';
       if (!this.player.grounded && this.coyoteTimer <= 0) {
         this.jumpBufferTimer = JUMP_BUFFER_TIME;
-        this.jumpBufferHeld = held;
-        if (held) {
-          this.backflipHeld = true;
-          this.jumpHoldTime = 0;
-        }
+        this.jumpBufferHeld = false;
         return true;
       }
-      this.beginJump(held);
+      this.beginJump();
       return true;
     }
 
-    beginJump(held = false) {
-      this.backflipHeld = held;
-      this.jumpHoldTime = 0;
+    beginJump() {
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
       this.coyoteTimer = 0;
@@ -265,7 +278,7 @@
       this.lastAirRotation = this.player.rotation;
       this.completedFlips = 0;
       this.playerState = PlayerState.JUMP_RISE;
-      this.emitSnowBurst(this.player.screenX + this.player.width * 0.45, this.player.y + this.player.height, 8, 1);
+      this.emitSnowBurst(this.player.x + this.player.width * 0.45, this.player.y + this.player.height, 8, 1);
     }
 
     receive(event) {
@@ -274,7 +287,7 @@
 
     restart() {
       this.random = seededRandom(this.seed);
-      this.state = GameState.READY;
+      this.state = GameState.PLAYING;
       this.elapsed = 0;
       this.distance = 0;
       this.score = 0;
@@ -282,8 +295,7 @@
       this.nextObstacleX = 720;
       this.obstacleSerial = 0;
       this.obstacles = [];
-      this.backflipHeld = false;
-      this.jumpHoldTime = 0;
+      this.flipDirection = 0;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
@@ -318,7 +330,8 @@
       this.sceneTick += 1;
       const area = this.viewport();
       this.elapsed += dt;
-      this.distance += this.speed * dt;
+      this.player.x += this.speed * dt;
+      this.distance = Math.max(0, this.player.x - this.playerAnchorX());
       this.updateSharedSpeed(dt, area);
       this.score = this.worldScore() + this.trickScore;
       this.updateFeedback(dt);
@@ -348,9 +361,7 @@
         this.player.y += this.player.vy * dt;
         this.player.rotation += 4.4 * dt;
         this.playerState = PlayerState.TUMBLE;
-        const playerWorldX = this.distance + this.player.screenX - area.x;
-        const groundTop = this.terrainY(playerWorldX, this.player.screenX) -
-          this.player.height;
+        const groundTop = this.terrainY(this.player.x) - this.player.height;
         if (this.player.y >= groundTop) {
           this.player.y = groundTop;
           this.player.vy = 0;
@@ -358,28 +369,18 @@
         if (this.tumbleTimer === 0) {
           this.player.grounded = true;
           this.playerState = PlayerState.SKI;
-          this.player.rotation = this.terrainSlope(playerWorldX, this.player.screenX);
+          this.player.rotation = this.terrainSlope(this.player.x);
         }
       } else {
-        this.player.targetScreenX = this.player.screenX;
-
-        const playerWorldX = this.distance + this.player.screenX - area.x;
-        const groundTop = this.terrainY(playerWorldX, this.player.screenX) -
-          this.player.height;
+        const groundTop = this.terrainY(this.player.x) - this.player.height;
         if (!this.player.grounded) {
           this.player.vy += 1500 * dt;
           this.player.y += this.player.vy * dt;
-          if (this.player.y < area.y + 12) {
-            this.player.y = area.y + 12;
-            if (this.player.vy < 0) this.player.vy = 0;
-          }
-          if (this.backflipHeld) this.jumpHoldTime += dt;
-          const backflipRamp = this.backflipHeld
-            ? clamp((this.jumpHoldTime - BACKFLIP_HOLD_DELAY) / 0.24, 0, 1)
-            : 0;
-          const activeBackflip = -9.4 * backflipRamp;
           const naturalForwardTilt = this.player.vy < 0 ? 0.16 : 0.54;
-          this.player.rotation += (activeBackflip + naturalForwardTilt) * dt;
+          const activeFlip = this.flipDirection * 9.4;
+          this.player.rotation += (
+            this.flipDirection === 0 ? naturalForwardTilt : activeFlip
+          ) * dt;
           this.trackAirTrick();
           this.playerState = this.playerState === PlayerState.RESPAWN_FALL
             ? PlayerState.RESPAWN_FALL
@@ -387,7 +388,7 @@
               ? PlayerState.JUMP_RISE
               : PlayerState.JUMP_FALL;
           if (this.player.y >= groundTop - 14 && this.player.vy >= 0) {
-            const slope = this.terrainSlope(playerWorldX, this.player.screenX);
+            const slope = this.terrainSlope(this.player.x);
             const landingError = Math.abs(angleDifference(this.player.rotation, slope));
             if (landingError <= LANDING_TOLERANCE) {
               this.player.rotation += angleDifference(slope, this.player.rotation) * 0.45;
@@ -400,12 +401,12 @@
             if (this.jumpBufferTimer > 0 &&
                 this.deathTimer === 0 &&
                 this.tumbleTimer === 0) {
-              this.beginJump(this.jumpBufferHeld);
+              this.beginJump();
             }
           }
         } else {
           this.player.y = groundTop;
-          this.player.rotation = this.terrainSlope(playerWorldX, this.player.screenX);
+          this.player.rotation = this.terrainSlope(this.player.x);
           this.coyoteTimer = COYOTE_TIME;
           this.playerState = this.playerState === PlayerState.LAND
             ? PlayerState.SKI
@@ -421,15 +422,15 @@
       );
 
       const playerBox = {
-        x: this.player.screenX + 9,
+        x: this.player.x + 9,
         y: this.player.y + 8,
         width: this.player.width - 18,
         height: this.player.height - 12
       };
       if (this.deathTimer > 0 || this.tumbleTimer > 0 || this.invincibleTimer > 0) return;
       for (const obstacle of this.obstacles) {
-        const x = area.x + obstacle.worldX - this.distance;
-        const y = this.terrainY(obstacle.worldX, x) - obstacle.height;
+        const x = obstacle.worldX;
+        const y = this.terrainY(obstacle.worldX) - obstacle.height;
         if (playerBox.x < x + obstacle.width &&
             playerBox.x + playerBox.width > x &&
             playerBox.y < y + obstacle.height &&
@@ -445,9 +446,8 @@
     }
 
     updateSharedSpeed(dt, area) {
-      const probeScreenX = area.x + area.width * 0.36;
-      const probeWorldX = this.distance + probeScreenX - area.x;
-      const slope = this.terrainSlope(probeWorldX, probeScreenX);
+      const probeWorldX = this.player.x + area.width * 0.16;
+      const slope = this.terrainSlope(probeWorldX);
       const downhill = clamp(Math.sin(slope) / Math.sin(0.7), -1, 1);
       const target = clamp(
         SKI_SPEED + downhill * 145,
@@ -485,7 +485,7 @@
         if (perfect) {
           this.speedPulse = Math.min(1, this.speedPulse + 0.38 + flips * 0.12);
           this.screenShake = Math.max(this.screenShake, 0.05);
-          this.emitFloatingText('提速!', this.player.screenX + this.player.width * 0.5, this.player.y - 34, '#fff4a8');
+          this.emitFloatingText('提速!', this.player.x + this.player.width * 0.5, this.player.y - 34, '#fff4a8');
         }
         this.player.rotation = slope;
         this.playerState = PlayerState.LAND;
@@ -507,7 +507,7 @@
       this.playerState = PlayerState.TUMBLE;
       this.player.vy = -90;
       this.player.grounded = false;
-      this.jumpHoldTime = 0;
+      this.flipDirection = 0;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
@@ -515,10 +515,9 @@
       this.lastLanding = { kind: reason, flips: 0, combo: 0, bonus: 0 };
       this.landingMessageTimer = 1;
       this.screenShake = reason === 'snowbank' ? 0.12 : 0.2;
-      this.emitSnowBurst(this.player.screenX + this.player.width * 0.5, this.player.y + this.player.height * 0.72, 16, 1.25);
-      this.emitFloatingText(reason === 'snowbank' ? '雪堆!' : '失衡!', this.player.screenX + this.player.width * 0.5, this.player.y - 12, '#ffd3c4');
-      this.backflipHeld = false;
-      this.jumpHoldTime = 0;
+      this.emitSnowBurst(this.player.x + this.player.width * 0.5, this.player.y + this.player.height * 0.72, 16, 1.25);
+      this.emitFloatingText(reason === 'snowbank' ? '雪堆!' : '失衡!', this.player.x + this.player.width * 0.5, this.player.y - 12, '#ffd3c4');
+      this.flipDirection = 0;
     }
 
     hitObstacle(obstacle) {
@@ -537,8 +536,7 @@
       this.playerState = PlayerState.HIT;
       this.player.vy = -180;
       this.player.grounded = false;
-      this.backflipHeld = false;
-      this.jumpHoldTime = 0;
+      this.flipDirection = 0;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
@@ -546,8 +544,8 @@
       this.trickRotation = 0;
       this.completedFlips = 0;
       this.screenShake = 0.3;
-      this.emitImpact(this.player.screenX + this.player.width * 0.5, this.player.y + this.player.height * 0.5);
-      this.emitFloatingText('撞击!', this.player.screenX + this.player.width * 0.5, this.player.y - 12, '#ffd0c0');
+      this.emitImpact(this.player.x + this.player.width * 0.5, this.player.y + this.player.height * 0.5);
+      this.emitFloatingText('撞击!', this.player.x + this.player.width * 0.5, this.player.y - 12, '#ffd0c0');
       this.onPlayerDeath({
         score: this.score,
         distance: this.distance,
@@ -556,17 +554,15 @@
     }
 
     respawnFromTopLeft() {
-      const area = this.viewport();
-      this.player.screenX = area.x + Math.min(175, area.width * 0.2);
-      this.player.targetScreenX = this.player.screenX;
-      this.player.y = area.y + 18;
+      const camera = this.publicCamera();
+      this.player.y = camera.y + 18;
       this.player.vy = 0;
       this.player.grounded = false;
       this.player.rotation = 0;
       this.playerState = PlayerState.RESPAWN_FALL;
       this.invincibleTimer = 3;
       this.tumbleTimer = 0;
-      this.jumpHoldTime = 0;
+      this.flipDirection = 0;
     }
 
     spawnObstacle() {
@@ -629,12 +625,12 @@
     }
 
     emitSnowTrail() {
-      const footX = this.player.screenX + this.player.width * 0.46;
+      const footX = this.player.x + this.player.width * 0.46;
       const footY = this.player.y + this.player.height - 2;
       this.feedbackParticles.push({
         x: footX - 22,
         y: footY,
-        vx: -this.speed * (0.18 + this.speedPulse * 0.08),
+        vx: -38 - this.speedPulse * 24,
         vy: -18,
         radius: 3,
         color: 'rgba(235, 250, 255, 0.85)',
@@ -645,7 +641,7 @@
       this.feedbackParticles.push({
         x: footX + 18,
         y: footY + 2,
-        vx: -this.speed * (0.14 + this.speedPulse * 0.06),
+        vx: -24 - this.speedPulse * 18,
         vy: -12,
         radius: 2.4,
         color: 'rgba(183, 225, 243, 0.72)',
@@ -662,7 +658,7 @@
         this.feedbackParticles.push({
           x,
           y,
-          vx: Math.cos(angle) * speed - this.speed * 0.08,
+          vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
           radius: 2.5 + (index % 4),
           color: index % 3 === 0 ? '#ffffff' : '#ccefff',
@@ -674,7 +670,7 @@
     }
 
     emitLandingFeedback(perfect, flips) {
-      const x = this.player.screenX + this.player.width * 0.5;
+      const x = this.player.x + this.player.width * 0.5;
       const y = this.player.y + this.player.height;
       this.emitSnowBurst(x, y, perfect ? 22 : 14, perfect ? 1.35 : 1);
       if (perfect || flips > 0) {
@@ -695,7 +691,7 @@
         this.feedbackParticles.push({
           x,
           y,
-          vx: Math.cos(angle) * speed - this.speed * 0.08,
+          vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
           radius: 2 + (index % 4),
           color: colors[index % colors.length],
@@ -714,8 +710,7 @@
       ctx.beginPath();
       ctx.moveTo(area.x, area.y + area.height);
       for (let x = area.x; x <= area.x + area.width + 12; x += 12) {
-        const worldX = this.distance + x - area.x;
-        ctx.lineTo(x, this.terrainY(worldX, x));
+        ctx.lineTo(x, this.terrainY(x));
       }
       ctx.lineTo(area.x + area.width, area.y + area.height);
       ctx.closePath();
@@ -766,7 +761,7 @@
     }
 
     draw(ctx) {
-      const area = this.viewport();
+      const area = this.viewBounds();
       ctx.save();
       if (this.screenShake > 0) {
         const shake = Math.sin(this.elapsed * 110) * this.screenShake * 9;
@@ -783,17 +778,17 @@
       this.drawTerrain(ctx, area);
 
       for (const obstacle of this.obstacles) {
-        const x = area.x + obstacle.worldX - this.distance;
+        const x = obstacle.worldX;
         if (x < area.x - 80 || x > area.x + area.width + 80) continue;
-        const ground = this.terrainY(obstacle.worldX, x);
-        const slope = this.terrainSlope(obstacle.worldX, x);
+        const ground = this.terrainY(obstacle.worldX);
+        const slope = this.terrainSlope(obstacle.worldX);
         this.drawObstacle(ctx, obstacle, x, ground, slope);
       }
       this.drawFeedback(ctx);
 
       ctx.save();
       ctx.translate(
-        this.player.screenX + this.player.width / 2,
+        this.player.x + this.player.width / 2,
         this.player.y + this.player.height / 2
       );
       ctx.rotate(this.playerState === PlayerState.HIT
@@ -829,13 +824,11 @@
         area.y + 48
       );
       ctx.font = '13px "Microsoft YaHei UI", sans-serif';
-      const message = this.state === GameState.READY
-        ? '按住空格出发并后空翻'
-        : this.deathTimer > 0
-          ? '撞到岩石 · 正在复活…'
-          : this.invincibleTimer > 0
-            ? `复活无敌 ${this.invincibleTimer.toFixed(1)} 秒`
-            : '按住空格后空翻 · 松开自然前倾 · Esc 退出';
+      const message = this.deathTimer > 0
+        ? '撞到岩石 · 正在复活…'
+        : this.invincibleTimer > 0
+          ? `复活无敌 ${this.invincibleTimer.toFixed(1)} 秒`
+          : '空格跳跃 · A 后翻 · D 前翻 · Esc 退出';
       ctx.fillText(message, area.x + 32, area.y + 72);
       if (this.landingMessageTimer > 0 && this.lastLanding) {
         ctx.font = 'bold 17px "Microsoft YaHei UI", sans-serif';
@@ -899,13 +892,13 @@
     }
 
     drawSceneFeatures(ctx, area) {
-      const startIndex = Math.floor((this.distance - SCENE_FEATURE_LENGTH) / SCENE_FEATURE_SPACING) - 1;
-      const endIndex = Math.ceil((this.distance + area.width + SCENE_FEATURE_LENGTH) / SCENE_FEATURE_SPACING) + 1;
+      const startIndex = Math.floor((area.x - SCENE_FEATURE_LENGTH) / SCENE_FEATURE_SPACING) - 1;
+      const endIndex = Math.ceil((area.x + area.width + SCENE_FEATURE_LENGTH) / SCENE_FEATURE_SPACING) + 1;
       for (let index = startIndex; index <= endIndex; index += 1) {
         const featureStart = index * SCENE_FEATURE_SPACING + 980 + (this.seed % 317);
         const featureEnd = featureStart + SCENE_FEATURE_LENGTH;
-        const x0 = area.x + featureStart - this.distance;
-        const x1 = area.x + featureEnd - this.distance;
+        const x0 = featureStart;
+        const x1 = featureEnd;
         if (x1 < area.x - 80 || x0 > area.x + area.width + 80) continue;
         const type = sceneFeatureForIndex(this.seed, index);
         if (type === 'cave') this.drawCaveFeature(ctx, area, x0, x1, index);
@@ -1156,9 +1149,9 @@
         scenePose: this.playerState,
         basePose: basePoseForPlayerState(this.playerState),
         transform: {
-          x: this.player.screenX + this.player.width / 2,
+          x: this.player.x + this.player.width / 2,
           y: this.player.y + this.player.height / 2,
-          vx: 0,
+          vx: this.speed,
           vy: this.player.vy,
           rotation: this.playerState === PlayerState.HIT
             ? this.player.rotation + 0.8
@@ -1170,6 +1163,12 @@
             Math.floor(this.invincibleTimer * 10) % 2 === 0
             ? 0.38
             : 1
+        },
+        collider: {
+          radiusX: (this.player.width - 18) / 2,
+          radiusY: (this.player.height - 12) / 2,
+          offsetX: 0,
+          offsetY: 2
         }
       };
     }
@@ -1228,7 +1227,7 @@
             obstacle.height > 240) return false;
         obstacles.push({ ...obstacle });
       }
-      const wasFresh = this.sceneTick === 0 && this.state === GameState.READY;
+      const wasFresh = this.sceneTick === 0 && this.elapsed === 0;
       this.sceneTick = snapshot.sceneTick;
       this.state = snapshot.gameState;
       this.elapsed = snapshot.elapsed;
@@ -1243,11 +1242,11 @@
       if (wasFresh) {
         this.resetPlayer();
         this.invincibleTimer = 3;
-      } else if (this.player.grounded && this.deathTimer === 0) {
-        const area = this.viewport();
-        const playerWorldX = this.distance + this.player.screenX - area.x;
-        this.player.y = this.terrainY(playerWorldX, this.player.screenX) -
-          this.player.height;
+      } else {
+        this.player.x = this.distance + this.playerAnchorX();
+        if (this.player.grounded && this.deathTimer === 0) {
+          this.player.y = this.terrainY(this.player.x) - this.player.height;
+        }
       }
       return true;
     }

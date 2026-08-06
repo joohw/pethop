@@ -16,6 +16,7 @@
   } = $props();
 
   const activeAnimation = $derived(animation || pet.previewAnimation);
+  const activeDataUrl = $derived(activeAnimation.dataUrl || pet.previewDataUrl);
   const backgroundSize = $derived(
     `${Math.max(1, pet.sprite.columns) * 100}% ${Math.max(1, pet.sprite.rows) * 100}%`
   );
@@ -43,7 +44,7 @@
   class="pet-preview"
   style:width={`${size}px`}
   style:height={`${size}px`}
-  style:background-image={`url("${pet.previewDataUrl}")`}
+  style:background-image={`url("${activeDataUrl}")`}
   style:background-size={backgroundSize}
   style:background-position={backgroundPosition}
   style:transform={activeAnimation.flipX ? 'scaleX(-1)' : undefined}

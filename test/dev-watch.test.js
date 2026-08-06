@@ -14,3 +14,11 @@ test('Electron dev restart only accepts top-level desktop code files', async () 
   assert.equal(isElectronCodeFilename('package.json'), false);
   assert.equal(isElectronCodeFilename(''), false);
 });
+
+test('engine source filenames use the same Electron restart filter', async () => {
+  const { isElectronCodeFilename } = await import('../scripts/dev-watch.mjs');
+
+  assert.equal(isElectronCodeFilename('sprite.js'), true);
+  assert.equal(isElectronCodeFilename('physics.js'), true);
+  assert.equal(isElectronCodeFilename('generated/cache.js'), false);
+});

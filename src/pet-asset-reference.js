@@ -1,10 +1,19 @@
 const ASSET_HASH_PATTERN = /^[a-f0-9]{64}$/;
 const MAX_NETWORK_ATLAS_BYTES = 2 * 1024 * 1024;
+const MAX_NETWORK_BUNDLE_BYTES = 10 * 1024 * 1024;
+const MAX_NETWORK_ASSET_BYTES = MAX_NETWORK_BUNDLE_BYTES;
 const MIME_EXTENSIONS = Object.freeze({
   'image/png': 'png',
   'image/jpeg': 'jpg',
-  'image/webp': 'webp'
+  'image/webp': 'webp',
+  'application/zip': 'zip'
 });
+
+function maxAssetBytes(mimeType) {
+  return mimeType === 'application/zip'
+    ? MAX_NETWORK_BUNDLE_BYTES
+    : MAX_NETWORK_ATLAS_BYTES;
+}
 
 function normalizeAssetHash(value) {
   const hash = String(value || '').trim().toLowerCase();
@@ -46,7 +55,7 @@ function normalizeAssetPublicBaseUrl(value) {
 
 function publicAssetUrl(publicBaseUrl, assetId) {
   const base = normalizeAssetPublicBaseUrl(publicBaseUrl);
-  if (typeof assetId !== 'string' || !/^pet-assets\/sha256\/[a-f0-9]{2}\/[a-f0-9]{64}\.(?:png|jpg|webp)$/.test(assetId)) {
+  if (typeof assetId !== 'string' || !/^pet-assets\/sha256\/[a-f0-9]{2}\/[a-f0-9]{64}\.(?:png|jpg|webp|zip)$/.test(assetId)) {
     throw new Error('invalid-asset-id');
   }
   return `${base}/${assetId}`;
@@ -54,12 +63,15 @@ function publicAssetUrl(publicBaseUrl, assetId) {
 
 module.exports = {
   ASSET_HASH_PATTERN,
+  MAX_NETWORK_ASSET_BYTES,
   MAX_NETWORK_ATLAS_BYTES,
+  MAX_NETWORK_BUNDLE_BYTES,
   MIME_EXTENSIONS,
   assetObjectKey,
   normalizeAssetHash,
   normalizeAssetMimeType,
   normalizeAssetPublicBaseUrl,
+  maxAssetBytes,
   publicAssetUrl,
   validCdnAsset
 };

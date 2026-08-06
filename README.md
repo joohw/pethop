@@ -10,13 +10,13 @@
 - 显式有限状态机驱动待机、爬行、拖拽、瞄准、飞行、碰撞、落地、被锤和爱心反应。
 - 弹弓是默认桌面场景中的显式功能，采用固定重力与全边界反弹的标准弹道。
 - 本机宠物拥有自己的模拟权；运动状态按 50–100 ms 自适应发布，状态切换立即发布，静止时只保留周期关键帧。
-- 局域网中继与宠物客户端解耦；服务机器上的宠物也作为普通客户端接入。局域网首次握手仍可内联 atlas，宠联网会先把 atlas 按 SHA-256 上传到 R2，WebSocket 只传对象引用，接收端校验哈希后写入本地缓存。
+- 局域网中继与宠物客户端解耦；服务机器上的宠物也作为普通客户端接入。局域网首次握手可内联 v4 ZIP bundle 或兼容 v3 atlas，宠联网会先按 SHA-256 上传到 R2，WebSocket 只传对象引用，接收端校验哈希后写入本地缓存。
 - 每个网络状态帧携带当前皮肤的 `assetHash`；远端换宠物时会显示提示，素材更新不会回滚移动状态或场景 tick。
 - 宠物间使用椭圆近似刚体碰撞；远程宠物的位置不会被本机直接改写。
 - 支持 PNG、JPEG、WebP，以及 `.pet.json` / `.zip` 宠物包。
-- 内置 WebSocket 协议 v7，可同步宠物素材引用、状态、方向、速度、显示器局部归一化坐标和客户端场景进度；中继把 50 ms 窗口内的高频状态合并为公共 `room.frame`，并负责状态缓存、背压和压缩。
+- 内置 WebSocket 协议 v8，可同步宠物素材引用、状态、方向、速度、显示器局部归一化坐标和客户端场景进度；中继把 50 ms 窗口内的高频状态合并为公共 `room.frame`，并负责状态缓存、背压和压缩。
 - 远程互动目前只有 `punch` 和 `heart`。
-- 内置确定性跳跃模式和滑雪大冒险；跳跃模式包含下蹲、空中障碍和更强碰撞/落地反馈，滑雪大冒险包含跳台地形、洞穴/桥梁/屋顶场景段、长按空翻、输入缓冲、宽容落地和贴坡障碍。同一服务器上同一种游戏同时只有一个进度，其他玩家不会被强制切换场景，主动进入后会恢复创建者客户端发布的最新 `sceneTick`、地图距离、障碍和随机数状态并立即一起游玩。小游戏规则与动作只存在于客户端，扩展游戏不要求更新服务器。
+- 内置确定性跳跃模式和滑雪大冒险；跳跃模式包含下蹲、空中障碍和更强碰撞/落地反馈，滑雪大冒险使用程序化世界坐标地形与角色跟随相机，并包含自动滑行、A/D 前后翻、跳台地形、洞穴/桥梁/屋顶场景段、输入缓冲、宽容落地和贴坡障碍。同一服务器上同一种游戏同时只有一个进度，其他玩家不会被强制切换场景，主动进入后会恢复创建者客户端发布的最新 `sceneTick`、地图距离、障碍和随机数状态并立即一起游玩。小游戏规则与动作只存在于客户端，扩展游戏不要求更新服务器。
 - 游戏场景使用按 `petId` 路由的通用输入事件，统一支持瞬时、按住、释放和连续值输入。
 - 默认场景支持自动抓住左右屏幕边缘，并以镜像 Transform 共用一张贴墙姿态。
 - 场景通过 `pet.pose` 分享场景姿态和通用基础姿态；进入游戏后桌面坐标保持不变，未进入同一会话的玩家会在宠物原位置看到具体游戏名称，右键可选择“一起玩”，加入后才按场景坐标显示其他宠物的跳跃、翻转或复活。
@@ -56,12 +56,12 @@ PETHOP_ROOM_SECRET="replace-with-at-least-32-bytes" npm run room-server
 PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 ```
 
-控制面默认监听 `0.0.0.0:17000`，房间节点默认监听 `0.0.0.0:17001`。桌面端先登录控制面并上传当前 atlas 到 R2；创建房间时，控制面从上报健康状态的节点中选择荷载最低者，并返回该节点的绝对 WebSocket 地址，客户端不经控制面代理实时消息。每个临时房间最多容纳 16 个已完成握手的唯一宠物成员；房间最后一名成员退出 3 分钟后自动注销。管理界面不提供主服务器设置；正式版固定使用 `https://api.pet-hop.online`。开发环境可设置 `PETHOP_PETNET_CONTROL_SERVER_URL`，通过 `npm run dev` 启动时也可使用 `PETHOP_DEV_PETNET_CONTROL_URL=http://127.0.0.1:17000`。R2 运行变量和安全边界见 [`docs/EPHEMERAL_ROOM_SERVER.md`](docs/EPHEMERAL_ROOM_SERVER.md)。
+控制面默认监听 `0.0.0.0:17000`，房间节点默认监听 `0.0.0.0:17001`。桌面端先登录控制面并上传当前宠物素材对象到 R2；创建房间时，控制面从上报健康状态的节点中选择荷载最低者，并返回该节点的绝对 WebSocket 地址，客户端不经控制面代理实时消息。每个临时房间最多容纳 16 个已完成握手的唯一宠物成员；房间最后一名成员退出 3 分钟后自动注销。管理界面不提供主服务器设置；正式版固定使用 `https://api.pet-hop.online`。开发环境可设置 `PETHOP_PETNET_CONTROL_SERVER_URL`，通过 `npm run dev` 启动时也可使用 `PETHOP_DEV_PETNET_CONTROL_URL=http://127.0.0.1:17000`。R2 运行变量和安全边界见 [`docs/EPHEMERAL_ROOM_SERVER.md`](docs/EPHEMERAL_ROOM_SERVER.md)。
 
 启动应用后：
 
 - 左键拖动宠物：自由移动。
-- 右键本机宠物并直接选择“弹弓”，然后向后拖动并松开：发射；宠物会在屏幕边界反弹，速度衰减到停止阈值后归零、移回弹射起点，再恢复桌面行为；瞄准时可按 Esc 取消。
+- 右键本机宠物并直接选择“弹弓”，然后向后拖动并松开：发射；宠物会在屏幕边界反弹，速度衰减到停止阈值后归零并瞬移回弹射起点，再恢复桌面行为；瞄准时可按 Esc 取消。
 - 右键本机宠物选择“设置”：直接打开管理中心的设置页。
 - 右键远程宠物：选择“锤一下”或“送爱心”；对方正在玩联机游戏时，还会显示具体游戏并可选择“一起玩”加入同一进度。
 - 托盘或宠物右键菜单“宠联网”会打开宠联网临时房间页；主服务器创建/加入与完整房间 WebSocket 地址直连都位于该页。“局域网连接”顶级页签只负责自动发现和连接附近设备。
@@ -75,14 +75,14 @@ PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 - 宠联网房间连接成功后，页面会隐藏直连、创建和加入入口并显示“退出房间”；退出后恢复这些入口，局域网连接不受影响。
 - 管理中心的成功和错误反馈使用应用级 toast，在页面切换时仍由顶层统一展示；toast 使用深色背景与亮色文字，不显示图标。
 - 宠联网连接使用双向 WebSocket 心跳检测半断开连接；无密码房间使用裸 WebSocket 地址直接重连，带密码房间重新签发短期票据，主动点击“退出房间”会停止重连。
-- 联机时会在加入房间和切换宠物时临时同步当前宠物 atlas 与动画描述；其他设备按稳定的宠物实例 ID 分别显示素材，切换进度会显示在对应玩家上方，位置快照不会重复传输图片。
+- 联机时会在加入房间和切换宠物时同步当前宠物 bundle 引用与动画描述；其他设备按稳定的宠物实例 ID 分别显示素材，切换进度会显示在对应玩家上方，位置快照不会重复传输图片。
 - “锤一下”会让目标宠物水平击退，不附加重力坠落；短暂受击后目标会使用走路动画返回受击位置。
 - 局域网页只连接自动发现的设备，不接受手动服务器地址；宠联网页接受无密码房间的裸 `ws://` / `wss://` 地址，带密码房间地址必须包含短期票据。
 - 为避免误触，宠物右键菜单不提供退出入口；需要退出时请使用托盘菜单。
 - 桌面端只允许一个 Electron 应用实例；重复启动会唤醒已有桌宠，若管理窗口已经打开则将其显示并聚焦。
 - 本机宠物右键菜单可直接选择“隐藏桌宠”；托盘菜单会根据窗口状态显示“隐藏桌宠”或“显示桌宠”。隐藏不会退出应用，再次显示时不会抢占当前窗口焦点。
 - 桌面安装版启动检查到新版本后，托盘会显示“更新到 vX.Y.Z…”，管理中心侧边栏底部右侧也会显示更新按钮；即使在首次提示中选择“稍后”，也可随时从这两个入口下载、校验并安装更新。
-- 托盘菜单和宠物右键菜单中的“小游戏”只包含跳跃模式与滑雪大冒险；跳跃模式中按空格/向上键跳跃，按住向下键或 S 下蹲；滑雪大冒险中短按空格/向上键普通跳跃，长按后进入后空翻，松开后空中自然前倾；游戏中按 Escape 退出。弹弓只作为本机宠物右键菜单的独立入口。
+- 托盘菜单和宠物右键菜单中的“小游戏”只包含跳跃模式与滑雪大冒险；跳跃模式中按空格/向上键跳跃，按住向下键或 S 下蹲；滑雪大冒险进入后立即滑行，空格/向上键只跳跃，A/左方向键后翻，D/右方向键前翻；游戏中按 Escape 退出。弹弓只作为本机宠物右键菜单的独立入口。
 - 托盘悬浮提示和菜单底部会显示当前应用版本号。
 - 本机和远程宠物上方始终显示玩家的显示名称；可从管理中心“宠物属性”页面编辑，名称会持久保存并同步给已连接玩家。
 
@@ -90,35 +90,43 @@ PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 
 ## 自定义宠物
 
-默认角色“橘团”使用 pethop 宠物包 v3。素材是一张 8×9 atlas：单格 192×208，最多 8 帧，固定一级动画为 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。
+默认角色“橘团”使用目录式 pethop 宠物包 v4。每个状态直接列出独立图片帧，不再从 8×9 atlas 裁剪；固定一级状态为 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。每个 `states` 条目同时描述动画、允许的状态转换和与 Canvas 引擎对齐的椭圆碰撞体。
 
 内置角色还包括“卡皮巴拉”、“烟花兔”和快递企鹅“闪送”。这些角色分别使用暖棕动物、节庆星火和活力快递主题，拥有完整且相互独立的九组一级动画。应用启动时会自动扫描 `assets/pets/*/*.pet.json`；新增或移除一个完整宠物目录即可同步更新内置宠物，无需修改代码。托盘菜单“切换宠物”会同时列出内置宠物和已导入宠物；选择会自动保存。导入操作只把宠物安装到本地宠物库，不改变当前宠物，也不与切换操作混在一起。
 
-从管理中心的“宠物包”页面选择“导入宠物包”，可以加载 `formatVersion: 3` 的 `.pet.json`，也可以直接选择包含 manifest 和 atlas 的 `.zip`：
+从管理中心的“宠物包”页面选择“导入宠物包”，可以加载 `formatVersion: 4` 的 `.pet.json`，也可以直接选择包含 manifest 和全部图片帧的 `.zip`；旧 atlas v3 包仍可导入，并自动获得宽松的默认状态图：
 
 ```json
 {
-  "formatVersion": 3,
+  "formatVersion": 4,
   "id": "my-pet",
   "name": "我的宠物",
-  "sprite": {
-    "image": "./spritesheet.webp",
-    "cellWidth": 192,
-    "cellHeight": 208,
-    "columns": 8,
-    "anchor": { "x": 0.5, "y": 0.9 }
-  },
-  "animations": {
-    "idle": { "row": 0, "frames": [0, 1, 2, 3], "fps": 4, "playback": "loop" },
-    "move-right": { "row": 1, "frames": [0, 1, 2, 3, 4, 5, 6, 7], "fps": 10, "playback": "loop" },
-    "move-left": { "source": "move-right", "flipX": true }
+  "states": {
+    "idle": {
+      "animation": {
+        "frames": ["./states/idle/000.webp", "./states/idle/001.webp"],
+        "fps": 4,
+        "playback": "loop"
+      },
+      "collider": { "type": "ellipse", "radiusX": 0.34, "radiusY": 0.41, "offsetX": 0, "offsetY": 0.04 },
+      "transitions": "*"
+    },
+    "move-right": {
+      "animation": {
+        "frames": ["./states/move-right/000.webp", "./states/move-right/001.webp"],
+        "fps": 10,
+        "playback": "loop"
+      },
+      "collider": { "type": "ellipse", "radiusX": 0.38, "radiusY": 0.36, "offsetX": 0, "offsetY": 0.08 },
+      "transitions": ["idle"]
+    }
   }
 }
 ```
 
-`idle` 和 `move-right` 必需；其余动画有稳定回退。飞行、落地、抓墙和弹弓瞄准只选择一级动画并叠加 Transform。v1/v2 清单和裸图片不再加载。完整规范见 [`docs/PET_PACKAGE_V3.md`](docs/PET_PACKAGE_V3.md)。
+`idle` 和 `move-right` 状态必需；每个动画可包含 1–64 张 PNG、JPEG 或 WebP 静态帧。碰撞体数值相对于宠物绘制宽高归一化，运行时转换为引擎 DIP 椭圆。`transitions: "*"` 可用于允许当前包内全部状态。飞行、落地、抓墙和弹弓瞄准仍由运行时语义状态控制，再映射到包内状态。v1/v2 清单和裸图片不再加载。完整规范与可复制示例见 [`docs/PET_PACKAGE_V4.md`](docs/PET_PACKAGE_V4.md) 和 [`examples/orange-owl/orange-owl.pet.json`](examples/orange-owl/orange-owl.pet.json)。
 
-ZIP 包必须且只能包含一个 `*.pet.json`，atlas 由 manifest 的相对 `sprite.image` 引用。导入 JSON 或 ZIP 时只安装 manifest 和 atlas 到应用本地数据目录，不会提取或执行包内脚本，也不会自动启用新宠物；导入成功后可从“切换宠物”选择。ZIP 最大 10 MiB、解压后最大 10 MiB、文件数最多 64，atlas 最大 2 MiB。安装完成后即使删除原文件，已导入宠物仍可继续使用。
+ZIP 包必须且只能包含一个 `*.pet.json`，图片由各状态的 `animation.frames` 相对引用。导入 JSON 或 ZIP 时只安装 manifest 和被引用的图片，不会执行包内脚本，也不会自动启用新宠物；导入成功后可从“切换宠物”选择。ZIP 最大 10 MiB、解压后最大 10 MiB、文件数最多 256、单帧最大 2 MiB。安装完成后即使删除原文件，已导入宠物仍可继续使用。
 
 ## 当前联网模型
 
@@ -142,13 +150,18 @@ Electron IPC
 ```text
 src/
 ├── main.js              Electron 生命周期、窗口、托盘、IPC、宠物包
-├── renderer.js          宠物状态机、物理、坐标映射和 Canvas 渲染
+├── renderer.js          宠物状态机、输入和桌面领域适配
+├── engine/              帧循环、camera、sprite、物理和游戏运行时
+│   ├── render.js        场景合成与跨模式 overlay
+│   ├── canvas.js        局部、世界、Canvas 坐标和 camera
+│   ├── sprite.js        独立帧/v3 atlas 动画、sprite collider 和开发调试层
+│   ├── physics.js       固定步长积分与碰撞求解
+│   └── game-runtime.js  游戏注册、模式切换、会话和远端事件入口
 ├── default-scene.js     常驻 default 桌面场景适配器
 ├── screen-space.js      相对显示器活动范围与联机坐标映射
-├── game-runtime.js      游戏注册、模式切换、会话序号和远端事件入口
 ├── runner-game.js       固定步进的跳跃跑酷实现
 ├── ski-adventure-game.js 固定步进的确定性雪坡、滑雪和障碍实现
-├── network-manager.js   WebSocket v7 的通用中继、客户端、路由和校验
+├── network-manager.js   WebSocket v8 的通用中继、客户端、路由和校验
 ├── preload.js           桌宠覆盖层的安全 IPC 桥
 └── management-preload.js 管理中心的安全 IPC 桥
 ui/
@@ -156,7 +169,7 @@ ui/
 └── src/routes/          网络、宠物属性、宠物包、详情和设置页面
 scripts/
 ├── dev.mjs              Vite 与 Electron 联合开发入口
-├── mock-client.js       协议 v7 模拟客户端
+├── mock-client.js       协议 v8 模拟客户端
 └── network-smoke.js     两个网络管理器的端到端冒烟测试
 test/                    Node 测试
 docs/                    架构、状态机、协议和发布文档
@@ -165,7 +178,7 @@ docs/                    架构、状态机、协议和发布文档
 ## 文档
 
 - [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md)：22 个宠物状态、转换条件和副作用。
-- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v7 消息与处理规则。
+- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v8 消息与处理规则。
 - [`docs/GAME_FRAMEWORK.md`](docs/GAME_FRAMEWORK.md)：游戏模式分层、Runner 实现及联机扩展契约。
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：当前对等架构与未来中心房间服务方向。
 - [`docs/ROADMAP.md`](docs/ROADMAP.md)：pethop 产品化、公网互动、Steamworks 集成和 Steam 发售路线。

@@ -31,8 +31,8 @@ function discoverBuiltInPets(
       const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
       const id = String(manifest?.id || '');
       const name = String(manifest?.name || '').trim();
-      if (Number(manifest?.formatVersion) !== 3) {
-        throw new Error('formatVersion 必须为 3');
+      if (![3, 4].includes(Number(manifest?.formatVersion))) {
+        throw new Error('formatVersion 必须为 3 或 4');
       }
       if (!PET_ID_PATTERN.test(id)) {
         throw new Error('id 必须使用小写 kebab-case');

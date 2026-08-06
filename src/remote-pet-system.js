@@ -309,7 +309,7 @@
       let best = null;
       let bestDistance = Infinity;
       for (const remote of this.pets.values()) {
-        const collider = remote.collider || this.defaultCollider;
+        const collider = remote.activeCollider || remote.collider || this.defaultCollider;
         const renderWidth = remote.presentationMode === 'scene'
           ? remote.renderWidth
           : this.petSize;

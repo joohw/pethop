@@ -14,7 +14,7 @@
 | `reason` | 最近一次转换原因，仅本地调试使用 |
 | `transitionCount` | 实际状态变化次数 |
 
-`transition(next, reason)` 会拒绝未知状态、忽略同状态转换，并重置 `age`。它目前不限制“源状态 → 目标状态”的合法边，因此严格来说是带枚举校验的状态容器，而不是声明式转换图。
+`transition(next, reason)` 会拒绝未知状态、忽略同状态转换，并重置 `age`。pethop v4 会先把源和目标运行时状态映射到九个一级宠物状态，再按当前宠物包的 `states[*].transitions` 检查转换边；映射到同一一级状态的内部转换始终允许。旧 v3 包加载后使用允许全部已有一级状态互转的兼容图。
 
 每个动画帧执行：
 
@@ -34,14 +34,14 @@ fsm.tick(dt)
 | 状态值 | 中文含义 | 进入来源 | 离开条件 |
 | --- | --- | --- | --- |
 | `sling-ready` | 等待发射 | 用户在 `default` 中显式启动弹弓 | 按下宠物进入 `aim-up` |
-| `sling-moving` | 返回弹射起点 | 弹跳结束、速度归零 | 到达弹射起点后进入 `idle` |
+| `sling-moving` | 旧版返回弹射起点 | 仅为旧快照显示兼容保留，本机不再进入 | 收到后按移动姿态渲染 |
 | `aim-left` | 瞄准左侧 | 瞄准拖动时，发射速度方向朝左 | 拖动方向变化或松手 |
 | `aim-right` | 瞄准右侧 | 瞄准拖动时，发射速度方向朝右 | 拖动方向变化或松手 |
 | `aim-up` | 向上蓄力 | 从 `sling-ready` 按下；水平发射分量绝对值小于 18 | 拖动方向变化或松手 |
 
-`sling-ready`、`sling-moving` 和所有 `aim-*` 都属于常驻 `default` 桌面场景。只有 `aim-*` 绘制连接宠物的皮筋；不绘制点状预测轨迹。弹弓位置由本机 `launchAnchorPoint` 或远程宠物位置派生，网络不传弹弓坐标。弹跳结束后仍留在 `default`，以 180 DIP/s 的固定速度直线移回保存的弹射起点，到达后恢复普通桌面行为。
+`sling-ready`、`sling-moving` 和所有 `aim-*` 都属于常驻 `default` 桌面场景。只有 `aim-*` 绘制连接宠物的皮筋；不绘制点状预测轨迹。弹弓位置由本机 `launchAnchorPoint` 或远程宠物位置派生，网络不传弹弓坐标。弹跳结束后仍留在 `default`，本机直接瞬移回保存的弹射起点并进入 `idle`；`sling-moving` 仅为旧快照显示兼容保留。
 
-瞄准最大拉伸距离为 150 DIP。松手距离大于 12 DIP 时，以位移乘 `7.2` 生成初速度；否则回到 `sling-ready`。
+瞄准最大拉伸距离为 150 DIP。松手距离大于 12 DIP 时，以位移乘 `20` 生成初速度，最大初速度为 3000 DIP/s；否则回到 `sling-ready`。
 
 ### 自由拖拽
 
@@ -63,10 +63,14 @@ fsm.tick(dt)
 | `fly-rise-right` | 向右上升 | `vx >= 0` 且 `vy < -35` |
 | `fly-fall-left` | 向左下落 | `vx < 0` 且 `vy >= -35` |
 | `fly-fall-right` | 向右下落 | `vx >= 0` 且 `vy >= -35` |
+| `fly-left` | 弹弓向左移动 | 弹弓飞行中 `abs(vx) >= abs(vy)` 且 `vx < 0` |
+| `fly-right` | 弹弓向右移动 | 弹弓飞行中 `abs(vx) >= abs(vy)` 且 `vx >= 0` |
+| `fly-up` | 弹弓向上移动 | 弹弓飞行中 `abs(vy) > abs(vx)` 且 `vy < 0` |
+| `fly-down` | 弹弓向下移动 | 弹弓飞行中 `abs(vy) > abs(vx)` 且 `vy >= 0` |
 | `impact` | 碰撞反弹 | 与边界或宠物碰撞速度大于 150 时进入；0.13 秒后按速度恢复飞行状态 |
-| `landing` | 落地缓冲 | 普通飞行按原有低速/超时规则进入；弹弓在低速边界碰撞后改为进入 `sling-moving` |
+| `landing` | 落地缓冲 | 普通飞行按原有低速/超时规则进入；弹弓不进入此状态 |
 
-基础重力是 920 DIP/s²。弹弓始终使用这一个固定重力和 0.68 的边界碰撞恢复系数，不再随机选择加速、漂浮、高弹或混沌转向。飞行阶段不施加水平空气阻力；落地反弹时施加切向衰减，使能量逐次减少。顶部、地面和左右屏幕边界都参与反弹，弹弓飞行碰到侧边不会进入抓墙。一次边界碰撞后若合速度不高于 55 DIP/s，模拟把 `vx/vy` 同时设为 0，并进入 `sling-moving` 移回弹射起点；不再使用飞行时长作为弹弓终点。
+普通飞行的基础重力是 920 DIP/s²；弹弓飞行将重力覆盖为 0 DIP/s²。默认场景通过 Canvas 物理引擎以固定 120 Hz tick 推进，渲染帧率不直接改变积分步长。弹弓保持 0.68 的边界碰撞恢复系数，不使用随机加速、高弹或混沌转向。弹弓飞行按 60 Hz 等效每帧乘 `0.99` 持续衰减速度；落地反弹时还会施加切向衰减。每次物理更新和边界反弹后，状态机按绝对值更大的速度分量切换 `fly-left/right/up/down`，并选择对应的 `move-left/right/up/down` 一级动画。顶部、地面和左右屏幕边界都参与反弹，弹弓飞行碰到侧边不会进入抓墙。合速度不高于 55 DIP/s 时，模拟把 `vx/vy` 同时设为 0、瞬移回弹射起点并进入 `idle`；不再使用飞行时长作为弹弓终点。
 
 本机宠物与远程宠物使用椭圆碰撞近似，计算穿透修正、相对速度、弹性冲量、切向摩擦和接触去抖。解算只修改本机宠物；每个所有者各自决定自己的最终状态。
 
@@ -84,7 +88,7 @@ fsm.tick(dt)
 
 爬行速度为 36 DIP/s。进入 `idle`、`walk-*` 或 `landing` 会清零速度；进入 `idle`/`landing` 还会复位旋转。
 
-`sleep` 和 `dizzy` 是物理状态，也是 pethop v3 的一级动画名称。宠物包缺少对应动画时，分别回退到 `idle` 和 `hit/idle`。
+`sleep` 和 `dizzy` 是物理状态，也是 pethop v4 的一级状态名称。一级状态再绑定动画和归一化椭圆碰撞体；宠物包缺少对应状态或动画时，分别回退到 `idle` 和 `hit/idle`。
 
 ### 场景游玩状态
 
@@ -135,8 +139,22 @@ stateDiagram-v2
     sling_ready --> aim_up: 按住
     aim_up --> aim_left: 改变方向
     aim_up --> aim_right: 改变方向
-    aim_left --> fly_rise_left: 松手发射
-    aim_right --> fly_rise_right: 松手发射
+    aim_left --> fly_left: 松手发射
+    aim_right --> fly_right: 松手发射
+    aim_up --> fly_up: 松手发射
+
+    fly_left --> fly_up: 竖直速度占主导
+    fly_left --> fly_down: 竖直速度占主导
+    fly_right --> fly_up: 竖直速度占主导
+    fly_right --> fly_down: 竖直速度占主导
+    fly_up --> fly_left: 水平速度占主导
+    fly_up --> fly_right: 水平速度占主导
+    fly_down --> fly_left: 水平速度占主导
+    fly_down --> fly_right: 水平速度占主导
+    fly_left --> idle: 低速后瞬移回起点
+    fly_right --> idle: 低速后瞬移回起点
+    fly_up --> idle: 低速后瞬移回起点
+    fly_down --> idle: 低速后瞬移回起点
 
     fly_rise_left --> fly_fall_left: 速度改变
     fly_rise_right --> fly_fall_right: 速度改变
@@ -144,15 +162,12 @@ stateDiagram-v2
     fly_fall_right --> impact: 碰撞
     impact --> fly_rise_left: 速度改变
     impact --> fly_rise_right: 速度改变
-    fly_fall_left --> sling_moving: 低速边界碰撞
-    fly_fall_right --> sling_moving: 低速边界碰撞
-    sling_moving --> idle: 回到弹射起点
     fly_fall_left --> landing: 稳定
     fly_fall_right --> landing: 稳定
     landing --> idle: 缓冲完成
 ```
 
-图中省略了任意普通状态到拖拽、菜单重置到 `sling-ready`，以及 `heart`/`punched-*` 的中断路径；实际实现没有声明式转换限制。
+图中省略了任意普通状态到拖拽、菜单重置到 `sling-ready`，以及 `heart`/`punched-*` 的中断路径。v4 包可以在一级状态层限制这些转换；内置包使用 `transitions: "*"` 保持当前全部行为。
 
 ## 网络语义
 
