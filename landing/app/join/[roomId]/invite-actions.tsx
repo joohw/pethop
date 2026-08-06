@@ -30,14 +30,14 @@ export function InviteActions({ roomId }: { roomId: string }) {
   return (
     <div className="invite-actions">
       <p className="invite-open-status" aria-live="polite">
-        {openState === "opening" && "正在尝试打开 pethop…"}
-        {openState === "waiting" && "没有自动打开？请再次尝试，或先安装 pethop。"}
-        {openState === "opened" && "已向 pethop 发送房间邀请。"}
+        {openState === "opening" && "正在尝试打开 pet-hop…"}
+        {openState === "waiting" && "没有自动打开？请再次尝试，或先安装 pet-hop。"}
+        {openState === "opened" && "已向 pet-hop 发送房间邀请。"}
       </p>
       <a className="button primary large" href={deepLink}>
-        打开 pethop <span>→</span>
+        打开 pet-hop <span>→</span>
       </a>
-      <div className="invite-downloads" aria-label="下载 pethop">
+      <div className="invite-downloads" aria-label="下载 pet-hop">
         <a className="button dark-outline" href="/download/windows">
           下载 Windows 版 <span>↓</span>
         </a>
