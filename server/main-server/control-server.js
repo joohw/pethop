@@ -1,5 +1,10 @@
 const crypto = require('node:crypto');
 const http = require('node:http');
+const {
+  MAX_NETWORK_ATLAS_BYTES,
+  normalizeAssetHash,
+  normalizeAssetMimeType
+} = require('../../src/pet-asset-reference');
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 17000;
@@ -59,6 +64,23 @@ async function readJsonBody(request) {
   } catch {
     throw new HttpError(400, 'invalid-json');
   }
+}
+
+async function readAssetBody(request) {
+  const declaredLength = Number(request.headers['content-length'] || 0);
+  if (!Number.isFinite(declaredLength) || declaredLength < 1 ||
+      declaredLength > MAX_NETWORK_ATLAS_BYTES) {
+    throw new HttpError(413, 'asset-too-large');
+  }
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of request) {
+    length += chunk.length;
+    if (length > MAX_NETWORK_ATLAS_BYTES) throw new HttpError(413, 'asset-too-large');
+    chunks.push(chunk);
+  }
+  if (length === 0) throw new HttpError(400, 'empty-asset');
+  return Buffer.concat(chunks);
 }
 
 function sign(secret, value) {
@@ -259,6 +281,7 @@ function createPetnetControlServer({
   sessionTtlMs = DEFAULT_SESSION_TTL_MS,
   roomServerUrls = DEFAULT_ROOM_SERVER_URLS,
   nodePollIntervalMs = DEFAULT_NODE_POLL_INTERVAL_MS,
+  assetStore = null,
   fetchImpl = fetch
 } = {}) {
   const secretBuffer = Buffer.isBuffer(secret) ? secret : Buffer.from(String(secret));
@@ -280,6 +303,7 @@ function createPetnetControlServer({
           roomServerCount: directory.roomServerUrls.length,
           healthyRoomServerCount: directory.status().filter((node) => node.healthy).length,
           directoryRoomCount: directory.rooms.size,
+          assetStorageConfigured: Boolean(assetStore),
           roomServers: directory.status()
         });
         return;
@@ -353,6 +377,47 @@ function createPetnetControlServer({
         jsonResponse(response, 200, value);
         return;
       }
+      const assetMatch = /^\/v1\/assets\/([a-fA-F0-9]{64})$/.exec(url.pathname);
+      if (request.method === 'PUT' && assetMatch) {
+        requireSession(request, secretBuffer);
+        if (!assetStore) throw new HttpError(503, 'asset-storage-unavailable');
+        let hash;
+        let mimeType;
+        try {
+          hash = normalizeAssetHash(assetMatch[1]);
+          mimeType = normalizeAssetMimeType(String(request.headers['content-type'] || '').split(';')[0]);
+        } catch (error) {
+          throw new HttpError(400, error.message);
+        }
+        const data = await readAssetBody(request);
+        const actualHash = crypto.createHash('sha256').update(data).digest('hex');
+        if (actualHash !== hash) throw new HttpError(400, 'asset-hash-mismatch');
+        let stored;
+        try {
+          stored = await assetStore.put({ hash, mimeType, data });
+        } catch {
+          throw new HttpError(503, 'asset-storage-unavailable');
+        }
+        jsonResponse(response, 200, {
+          hash,
+          mimeType,
+          assetId: stored.assetId,
+          publicBaseUrl: stored.publicBaseUrl
+        });
+        return;
+      }
+      const roomMatch = /^\/v1\/rooms\/([^/]+)$/.exec(url.pathname);
+      if (request.method === 'GET' && roomMatch) {
+        requireSession(request, secretBuffer);
+        const roomId = decodeURIComponent(roomMatch[1]);
+        const roomServerUrl = directory.resolve(roomId);
+        const room = await roomServerRequest(
+          roomServerUrl,
+          `/v1/rooms/${encodeURIComponent(roomId)}`
+        );
+        jsonResponse(response, 200, { ...room, roomServerUrl });
+        return;
+      }
       jsonResponse(response, 404, { error: 'not-found' });
     } catch (error) {
       const statusCode = error instanceof HttpError ? error.statusCode : 500;
@@ -362,6 +427,7 @@ function createPetnetControlServer({
   });
 
   return {
+    assetStorageConfigured: Boolean(assetStore),
     directory,
     server,
     async listen() {

@@ -8,6 +8,7 @@ const DEFAULT_PORT = 17001;
 const DEFAULT_EMPTY_ROOM_TTL_MS = 3 * 60 * 1000;
 const DEFAULT_PENDING_ROOM_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_CONNECTION_TICKET_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_MAX_ROOM_MEMBERS = 16;
 const MAX_HTTP_BODY_BYTES = 2048;
 const MAX_PASSWORD_LENGTH = 128;
 const ROOM_ID_PATTERN = /^room_[A-Za-z0-9_-]{20,64}$/;
@@ -273,14 +274,19 @@ class RoomAccessRegistry {
 class EphemeralRoomRegistry {
   constructor({
     emptyRoomTtlMs = 0,
-    createRelay = () => new PetRelayServer(),
+    maxMembers = DEFAULT_MAX_ROOM_MEMBERS,
+    createRelay = null,
     onRoomDeleted = () => {}
   } = {}) {
     if (!Number.isInteger(emptyRoomTtlMs) || emptyRoomTtlMs < 0) {
       throw new Error('emptyRoomTtlMs must be a non-negative integer');
     }
+    if (!Number.isInteger(maxMembers) || maxMembers < 1) {
+      throw new Error('maxMembers must be a positive integer');
+    }
     this.emptyRoomTtlMs = emptyRoomTtlMs;
-    this.createRelay = createRelay;
+    this.maxMembers = maxMembers;
+    this.createRelay = createRelay || (() => new PetRelayServer({ maxMembers }));
     this.onRoomDeleted = onRoomDeleted;
     this.rooms = new Map();
     this.retiredPerformance = emptyPerformanceTotals();
@@ -338,6 +344,16 @@ class EphemeralRoomRegistry {
     };
   }
 
+  roomStatus(roomId) {
+    const room = this.rooms.get(roomId);
+    const memberCount = room ? room.relay.memberCount() : 0;
+    return {
+      memberCount,
+      maxMembers: this.maxMembers,
+      full: memberCount >= this.maxMembers
+    };
+  }
+
   performanceTotals() {
     const totals = { ...this.retiredPerformance };
     for (const room of this.rooms.values()) {
@@ -369,13 +385,18 @@ function roomConnectionDetails(secret, room, ttlMs) {
   };
 }
 
+function roomCapacityDetails(registry, roomId) {
+  return registry.roomStatus(roomId);
+}
+
 function createEphemeralRoomServer({
   host = DEFAULT_HOST,
   port = DEFAULT_PORT,
   secret = crypto.randomBytes(32),
   emptyRoomTtlMs = DEFAULT_EMPTY_ROOM_TTL_MS,
   pendingRoomTtlMs = DEFAULT_PENDING_ROOM_TTL_MS,
-  connectionTicketTtlMs = DEFAULT_CONNECTION_TICKET_TTL_MS
+  connectionTicketTtlMs = DEFAULT_CONNECTION_TICKET_TTL_MS,
+  maxMembers = DEFAULT_MAX_ROOM_MEMBERS
 } = {}) {
   const secretBuffer = Buffer.isBuffer(secret) ? secret : Buffer.from(String(secret));
   if (secretBuffer.length < 32) throw new Error('room secret must be at least 32 bytes');
@@ -386,6 +407,7 @@ function createEphemeralRoomServer({
   const access = new RoomAccessRegistry({ pendingRoomTtlMs });
   const registry = new EphemeralRoomRegistry({
     emptyRoomTtlMs,
+    maxMembers,
     onRoomDeleted: (roomId) => access.delete(roomId)
   });
   const performanceMonitor = new RuntimePerformanceMonitor(
@@ -424,6 +446,7 @@ function createEphemeralRoomServer({
           roomId,
           ownerToken,
           hasPassword: password !== null,
+          ...roomCapacityDetails(registry, roomId),
           ...roomConnectionDetails(secretBuffer, room, connectionTicketTtlMs)
         });
         return;
@@ -442,6 +465,7 @@ function createEphemeralRoomServer({
         jsonResponse(response, 200, {
           roomId,
           hasPassword: Boolean(room.password),
+          ...roomCapacityDetails(registry, roomId),
           ...roomConnectionDetails(secretBuffer, room, connectionTicketTtlMs)
         });
         return;
@@ -452,6 +476,18 @@ function createEphemeralRoomServer({
         const roomId = decodeURIComponent(passwordMatch[1]);
         access.removePassword(roomId, bearerToken(request));
         jsonResponse(response, 200, { ok: true, roomId, hasPassword: false });
+        return;
+      }
+      const roomMatch = /^\/v1\/rooms\/([^/]+)$/.exec(url.pathname);
+      if (request.method === 'GET' && roomMatch) {
+        const roomId = decodeURIComponent(roomMatch[1]);
+        const room = access.rooms.get(roomId);
+        if (!room) throw new HttpError(404, 'room-not-found');
+        jsonResponse(response, 200, {
+          roomId,
+          hasPassword: Boolean(room.password),
+          ...roomCapacityDetails(registry, roomId)
+        });
         return;
       }
       jsonResponse(response, 404, { error: 'not-found' });
@@ -526,6 +562,7 @@ module.exports = {
   DEFAULT_CONNECTION_TICKET_TTL_MS,
   DEFAULT_EMPTY_ROOM_TTL_MS,
   DEFAULT_HOST,
+  DEFAULT_MAX_ROOM_MEMBERS,
   DEFAULT_PENDING_ROOM_TTL_MS,
   DEFAULT_PORT,
   EphemeralRoomRegistry,

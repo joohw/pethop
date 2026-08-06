@@ -1,8 +1,8 @@
-# PetHop 局域网发现与 WebSocket 宠物事件协议 v5
+# PetHop 局域网发现与 WebSocket 宠物事件协议 v7
 
-本文记录 `src/network-manager.js` 当前实际接受和发送的协议，不是未来房间协议。设备通过 UDP 自动发现，再使用 WebSocket 文本帧交换 JSON；服务端关闭压缩并把单连接 `maxPayload` 设为 3 MiB。
+本文记录 `src/network-manager.js` 当前实际接受和发送的协议。设备通过 UDP 自动发现，再使用 WebSocket 文本帧交换 JSON；WebSocket 协商压缩并把单连接 `maxPayload` 设为 3 MiB。
 
-独立的 `server/main-server/` 控制面负责登录、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v5 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。不新增消息外层类型，也不改变下文 LAN `hello` 的信任模型，详细边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
+独立的 `server/main-server/` 控制面负责登录、R2 素材上传、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v7 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位，第 17 个新成员在 `hello` 后以 WebSocket 关闭码 `1008` 和原因 `room-full` 被拒绝。协议 v7 将宠联网的 atlas 从 WebSocket Data URL 改为 R2 内容寻址引用；v6 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`，详细边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
 
 ## 范围和信任模型
 
@@ -22,7 +22,7 @@
 {
   "type": "pethop.discovery",
   "discoveryVersion": 1,
-  "protocolVersion": 4,
+  "protocolVersion": 7,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -52,7 +52,8 @@ sequenceDiagram
     C->>H: hello
     H-->>C: 已缓存的 pet.snapshot（每只宠物一条）
     C->>H: pet.snapshot
-    H-->>R: pet.snapshot
+    H-->>C: room.frame（包含所有成员的最新状态）
+    H-->>R: room.frame（包含所有成员的最新状态）
     C->>H: pet.interaction
     H-->>R: pet.interaction
     C-xH: WebSocket 断开
@@ -65,13 +66,14 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 
 ## 消息外层
 
-当前实现识别六种 `type`：
+当前实现识别七种 `type`：
 
 | 类型 | 方向 | 作用 |
 | --- | --- | --- |
 | `hello` | 连接方 → 监听方 | 协议协商、声明身份、传递首次素材 |
 | `pet.snapshot` | 双向 | 同步某只宠物的最新公开状态 |
 | `pet.pose` | 双向 | 同步场景控制的公开角色姿态，不要求接收端进入该场景 |
+| `room.frame` | 监听方 → 客户端 | 批量下发一个刷新窗口内所有成员的最新快照和姿态 |
 | `pet.remove` | 监听方 → 客户端 | 通知某只入站宠物断开 |
 | `pet.interaction` | 双向 | 发送 `punch` 或 `heart` 离散互动 |
 | `game.event` | 双向 | 传递独立游戏会话的生命周期、输入和状态事件 |
@@ -83,14 +85,14 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 ```json
 {
   "type": "hello",
-  "protocolVersion": 4,
+  "protocolVersion": 6,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
   "asset": {
-    "hash": "sha256-hex-or-other-stable-id",
+    "hash": "64-character-lowercase-sha256",
     "mimeType": "image/webp",
-    "dataUrl": "data:image/webp;base64,...",
+    "assetId": "pet-assets/sha256/ab/abcdef...webp",
     "profile": {
       "formatVersion": 3,
       "id": "orange-owl",
@@ -113,23 +115,22 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 
 强制检查：
 
-- `protocolVersion === 5`
+- `protocolVersion === 7`
 - `userId` 和 `petId` 是字符串
 
-协议 5 移除了中继中的具体游戏模拟，场景检查点改由会话创建者客户端发布；协议 4 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。宠物 atlas profile 仍使用 pethop v3 格式，这与网络协议版本相互独立。
+协议 7 将宠联网素材改为 R2 引用；协议 6 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。宠物 atlas profile 仍使用 pethop v3 格式，这与网络协议版本相互独立。
 
 `displayName` 会去除首尾空白并截断至 40 个字符。素材无效时不会拒绝握手，而是把素材记为 `null`。用户修改显示名称后，后续 `pet.snapshot` 或 `pet.pose` 可携带新名称；中继会更新该已认证连接的显示名称，并继续强制 `ownerId/petId` 与 `hello` 身份一致，因此无需新增消息类型或升级协议。
 
 本机宠物 ID 由应用创建并持久化，管理界面不提供修改入口。该 ID 不会随宠物包切换而变化。
 
-素材有效条件：
+素材有两种有效形态：
 
-- `hash` 和 `dataUrl` 是字符串。
-- Data URL MIME 为 `image/png`、`image/jpeg` 或 `image/webp`。
-- `dataUrl.length < 1,200,000`。
+- 局域网内联素材：`hash` 和 `dataUrl` 是字符串，Data URL MIME 为 `image/png`、`image/jpeg` 或 `image/webp`，解码前 atlas 上限为 2 MiB。
+- 宠联网 CDN 素材：`hash` 是 64 位小写 SHA-256，`mimeType` 为上述三种类型，`assetId` 必须严格等于由哈希和 MIME 派生的 `pet-assets/sha256/{前两位}/{hash}.{ext}`，并且不得携带 `dataUrl`。
 - 可选 `profile` 必须是合法 pethop v3 动画配置；`idle` 与 `move-right` 必需。
 
-`mimeType` 字段本身当前不参与接收校验，实际类型由 Data URL 前缀决定。
+Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，不接受对端提交的任意下载 URL。下载结果在主进程限制为 2 MiB 并复核 SHA-256，验证通过后写入 `userData/petnet-assets`，再以 Data URL 交给隔离的 renderer 解码。
 
 ## `pet.snapshot`
 
@@ -139,7 +140,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 {
   "type": "pet.snapshot",
   "pet": {
-    "protocolVersion": 4,
+    "protocolVersion": 7,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "displayName": "Alice-Mac",
@@ -179,7 +180,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
     "asset": {
       "hash": "...",
       "mimeType": "image/png",
-      "dataUrl": "data:image/png;base64,...",
+      "assetId": "pet-assets/sha256/ab/abcdef...png",
       "profile": {
         "version": 1,
         "name": "愤怒小橙鸟"
@@ -209,18 +210,41 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 - 监听方为每只宠物保留最后快照。
 - renderer 根据状态和运动变化发布：活跃弹射或游戏最快 50 ms、普通移动最快 80 ms、其他反应最快 100 ms；状态切换和拓扑变化立即发布，静止状态最长 2 秒补一帧关键帧。
 - `topology` 只在首次快照或显示器配置变化时发送；主进程和中继会把最近拓扑合并到后续缓存状态，因此迟加入者仍能收到完整拓扑。
-- 中继以 50 ms 为状态刷新窗口，同一宠物在窗口内的多条 `pet.snapshot` 或 `pet.pose` 只广播最新一条。该行为不改变协议外层类型或序号校验。
-- 对 WebSocket 发送缓冲超过高水位的连接，中继可丢弃已能被更新状态替代的快照/姿态；`pet.interaction` 与 `game.event` 不按该规则丢弃。
+- 中继以 50 ms 为状态刷新窗口，同一宠物在窗口内的多条 `pet.snapshot` 或 `pet.pose` 只保留最新一条。所有不携带完整素材的最新状态合并为一个公共 `room.frame`，向包括状态发送者在内的每条连接各发送一次；客户端必须忽略 `ownerId` 等于本机身份的回显。
+- `room.frame.seq` 在单个中继生命周期内严格增加；客户端按连接保存最后批次序号，并忽略重复或倒退帧。WebSocket 重连后从新连接的第一个批次重新开始比较。
+- 对 WebSocket 发送缓冲超过高水位的连接，中继可丢弃整个可被后续状态替代的 `room.frame`；`pet.interaction` 与 `game.event` 不按该规则丢弃。
 - 每个约 50 ms 的 `pet.snapshot` 和 `pet.pose` 都携带当前 `assetHash`，但不重复携带图片本体。`assetHash` 是 atlas 内容哈希，也是状态帧引用的素材 ID。
 - 状态通道和素材通道独立排序：状态只有在 `seq` 严格增加时更新；素材只在有效 `asset.hash` 改变时更新。
 - 携带新素材的旧序号快照可以更新素材缓存和 `assetHash`，但不得回滚服务端或渲染端的坐标、状态、动画进度与场景 tick。
 - 接收端发现状态帧引用未知 `assetHash` 时保留旧皮肤并等待完整素材，不阻塞状态更新。
-- `hello.asset` 进入按 `petId` 隔离的服务端素材缓存。首次广播某只宠物时包含素材，后续高频广播移除 `asset`。
-- 完整 atlas 解码前最大为 2 MiB；Base64 Data URL 和不超过 12 KB 的动画描述只在加入或换肤时上传到当前房间的临时内存，不写入磁盘。宠物包的 `profile.id` 标识宠物类型，不能代替设备生成且保持稳定的 `petId`。
-- `setAsset()` 使用最近快照广播一次完整素材；它的状态序号可以落后于场景姿态序号，因为接收端只应用其中的素材通道。
+- `hello.asset` 进入按 `petId` 隔离的服务端素材引用缓存。首次广播某只宠物时包含引用，后续高频广播移除 `asset`。
+- 宠联网连接前，客户端使用登录会话调用控制面 `PUT /v1/assets/{sha256}`。控制面重新计算哈希，并以不可变缓存头写入 R2；相同内容复用同一对象。房间节点不接收和存储图片字节。
+- `setAsset()` 立即更新局域网素材；宠联网在 R2 上传完成后通过 `setPetnetAsset()` 使用最近快照广播一次引用。它的状态序号可以落后于场景姿态序号，因为接收端只应用其中的素材通道。
 - 新连接完成 `hello` 后，中继重放缓存状态时只从对应 `petId` 的素材缓存补齐一次 `asset`；不会从服务机器的本机配置回退，后续约 50 ms 的 `pet.pose` 不重复发送素材。
 
-pethop v3 在 `asset.dataUrl` 中只传一次 atlas；`asset.profile` 携带 192×208 单格、8 列和固定一级动画定义。接收方按 `basePose → v3 回退 → idle` 解析并在本地按 `fps` 播放。Data URL 小于 1.2 MB，profile 小于 12 KB。素材哈希覆盖 atlas；更换图片会触发远端缓存更新。
+### `room.frame`
+
+```json
+{
+  "type": "room.frame",
+  "seq": 42,
+  "snapshots": [
+    {
+      "petId": "pet-a",
+      "ownerId": "owner-a",
+      "seq": 1730000000001,
+      "state": "walk-right",
+      "space": { "u": 0.4, "v": 0.7 },
+      "assetHash": "sha256:..."
+    }
+  ],
+  "poses": []
+}
+```
+
+`room.frame` 只允许由中继发送，客户端提交该类型会被忽略。`seq` 是正安全整数；`snapshots` 与 `poses` 必须是数组，接收端分别按 `pet.snapshot` 和 `pet.pose` 的现有规则校验数组元素，每个数组最多接受 256 项。携带 `asset` 的快照不会进入批次，而是继续作为独立 `pet.snapshot` 可靠发送；离散互动、移除通知和游戏事件也不会等待房间刷新窗口。
+
+pethop v3 的 `asset.profile` 携带 192×208 单格、8 列和固定一级动画定义。接收方按 `basePose → v3 回退 → idle` 解析并在本地按 `fps` 播放。素材哈希覆盖 atlas；更换图片会触发 R2 上传和远端缓存更新。LAN 的 Data URL 仅用于可信局域网兼容路径。
 
 `assetHash` 是可选字段：发送端在每个网络状态帧中提供它。它不是完整素材，也不随 Canvas 的本地渲染帧发送。
 
@@ -276,7 +300,7 @@ vy = velocityV × travel.height
 {
   "type": "pet.pose",
   "pose": {
-    "protocolVersion": 4,
+    "protocolVersion": 6,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "seq": 1843,

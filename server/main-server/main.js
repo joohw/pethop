@@ -6,6 +6,7 @@ const {
   DEFAULT_SESSION_TTL_MS,
   createPetnetControlServer
 } = require('./control-server');
+const { createR2AssetStoreFromEnvironment } = require('./r2-asset-store');
 
 function integerEnvironment(name, fallback, maximum) {
   const value = process.env[name];
@@ -44,6 +45,7 @@ async function main() {
     sessionTtlMs,
     nodePollIntervalMs,
     roomServerUrls: roomServerUrls(),
+    assetStore: createR2AssetStoreFromEnvironment(),
     secret: process.env.PETHOP_CONTROL_SECRET || crypto.randomBytes(32)
   });
   const address = await controlServer.listen();
@@ -52,6 +54,7 @@ async function main() {
     host: address.address,
     port: address.port,
     roomServerUrls: controlServer.directory.roomServerUrls,
+    assetStorageConfigured: controlServer.assetStorageConfigured,
     sessionTtlMs,
     nodePollIntervalMs
   })}\n`);

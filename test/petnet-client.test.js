@@ -4,6 +4,7 @@ const { createEphemeralRoomServer } = require('../server/room-server/room-server
 const { createPetnetControlServer } = require('../server/main-server/control-server');
 const {
   createPetnetRoom,
+  getPetnetRoom,
   issuePetnetRoomTicket,
   joinPetnetRoom,
   loginPetnet,
@@ -48,6 +49,23 @@ test('petnet client creates, joins and removes a room password', async () => {
     assert.equal(created.roomServerUrl, roomServerUrl);
     assert.match(created.websocketUrl, new RegExp(`^ws://127\\.0\\.0\\.1:${roomAddress.port}/`));
     assert.match(created.websocketUrl, /\?ticket=/);
+    assert.equal(created.memberCount, 0);
+    assert.equal(created.maxMembers, 16);
+
+    const roomStatus = await getPetnetRoom({
+      serverUrl,
+      roomId: created.roomId,
+      accessToken: session.accessToken
+    });
+    assert.deepEqual(
+      {
+        memberCount: roomStatus.memberCount,
+        maxMembers: roomStatus.maxMembers,
+        full: roomStatus.full,
+        roomServerUrl: roomStatus.roomServerUrl
+      },
+      { memberCount: 0, maxMembers: 16, full: false, roomServerUrl }
+    );
 
     await assert.rejects(
       joinPetnetRoom({

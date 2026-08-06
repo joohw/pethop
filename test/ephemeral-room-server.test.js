@@ -2,9 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { WebSocket } = require('ws');
-const { PROTOCOL_VERSION } = require('../src/network-manager');
+const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
 const {
   DEFAULT_EMPTY_ROOM_TTL_MS,
+  DEFAULT_MAX_ROOM_MEMBERS,
   DEFAULT_PORT,
   createEphemeralRoomServer
 } = require('../server/room-server/room-server');
@@ -12,6 +13,7 @@ const {
 test('petnet room node uses its independent port by default', () => {
   assert.equal(DEFAULT_PORT, 17001);
   assert.equal(DEFAULT_EMPTY_ROOM_TTL_MS, 3 * 60 * 1000);
+  assert.equal(DEFAULT_MAX_ROOM_MEMBERS, 16);
 });
 
 function waitUntil(predicate, timeoutMs = 2000) {
@@ -51,6 +53,12 @@ function closeWebSocket(socket) {
   return new Promise((resolve) => {
     socket.once('close', resolve);
     socket.close(1000, 'test-complete');
+  });
+}
+
+function waitForClose(socket) {
+  return new Promise((resolve) => {
+    socket.once('close', (code, reason) => resolve({ code, reason: reason.toString('utf8') }));
   });
 }
 
@@ -122,7 +130,8 @@ test('ephemeral room server isolates rooms and deletes them when empty', async (
     }));
 
     await waitUntil(() => betaMessages.some((message) =>
-      message.type === 'pet.snapshot' && message.pet.petId === 'pet-alpha'
+      message.type === 'room.frame' &&
+      message.snapshots.some((pet) => pet.petId === 'pet-alpha')
     ));
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(gammaMessages.some((message) => message.pet?.petId === 'pet-alpha'), false);
@@ -176,6 +185,79 @@ test('empty public room grace period allows a disconnected client to reconnect w
     await closeWebSocket(second);
     await waitUntil(() => roomServer.registry.status().roomCount === 0);
   } finally {
+    await roomServer.close();
+  }
+});
+
+test('ephemeral rooms expose and enforce a 16-member limit by unique petId', async () => {
+  const roomServer = createEphemeralRoomServer({
+    host: '127.0.0.1',
+    port: 0,
+    secret: 'member-limit-test-secret-at-least-thirty-two-bytes',
+    emptyRoomTtlMs: 0
+  });
+  const sockets = [];
+  try {
+    const address = await roomServer.listen();
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const wsBaseUrl = `ws://127.0.0.1:${address.port}`;
+    const room = await issueRoom(baseUrl);
+    assert.deepEqual(
+      { memberCount: room.memberCount, maxMembers: room.maxMembers, full: room.full },
+      { memberCount: 0, maxMembers: 16, full: false }
+    );
+
+    for (let index = 0; index < 16; index += 1) {
+      const socket = await openWebSocket(`${wsBaseUrl}${room.websocketPath}`);
+      sockets.push(socket);
+      sendHello(socket, `member-${index}`);
+    }
+    await waitUntil(() => roomServer.registry.roomStatus(room.roomId).memberCount === 16);
+
+    const statusResponse = await fetch(`${baseUrl}/v1/rooms/${room.roomId}`);
+    assert.equal(statusResponse.status, 200);
+    assert.deepEqual(await statusResponse.json(), {
+      roomId: room.roomId,
+      hasPassword: false,
+      memberCount: 16,
+      maxMembers: 16,
+      full: true
+    });
+
+    const rejected = await openWebSocket(`${wsBaseUrl}${room.websocketPath}`);
+    sockets.push(rejected);
+    const rejectedClose = waitForClose(rejected);
+    sendHello(rejected, 'member-overflow');
+    assert.deepEqual(await rejectedClose, { code: 1008, reason: 'room-full' });
+
+    const replacement = await openWebSocket(`${wsBaseUrl}${room.websocketPath}`);
+    sockets.push(replacement);
+    sendHello(replacement, 'member-0');
+    await waitUntil(() => roomServer.registry.roomStatus(room.roomId).memberCount === 16);
+    assert.equal(replacement.readyState, WebSocket.OPEN);
+
+    const network = new PetNetworkManager({
+      identity: {
+        userId: 'owner-managed-overflow',
+        petId: 'pet-managed-overflow',
+        displayName: 'Managed overflow'
+      }
+    });
+    network.connectPetnetServer(`${wsBaseUrl}${room.websocketPath}`);
+    await waitUntil(() => network.petnetSession?.stopped === true);
+    assert.equal(network.petnetSession.lastError, '房间已满（最多 16 人）');
+    assert.equal(network.petnetSession.reconnecting, false);
+    assert.deepEqual(
+      network.status().outbound.map(({ state, error, reconnecting }) => ({
+        state,
+        error,
+        reconnecting
+      })),
+      [{ state: 'CLOSED', error: '房间已满（最多 16 人）', reconnecting: false }]
+    );
+    network.disconnectPetnetServer();
+  } finally {
+    await Promise.all(sockets.map(closeWebSocket));
     await roomServer.close();
   }
 });

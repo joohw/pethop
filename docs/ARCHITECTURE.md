@@ -11,7 +11,7 @@
 - 每台设备通过 UDP `17655` 广播与组播自动发现同一局域网中的 PetHop；用户在附近设备列表中点击连接，局域网页不接收手动服务器地址。
 - 局域网页的自动发现开关默认开启且只控制 UDP 发现。关闭发现不会停止 WebSocket 监听、现有连接或宠联网。
 - 宠物所有者是权威端：只在自己的电脑上执行完整状态机、拖拽和弹射模拟。
-- 中继按每只宠物独立缓存图片和最后状态；图片只在握手、首次状态、素材变化或迟加入重放时发送，高频姿态不携带 atlas。客户端按状态和运动变化自适应发布，中继在 50 ms 窗口内只转发每只宠物的最新状态。
+- 局域网中继按每只宠物独立缓存内联素材和最后状态；宠联网控制面把 atlas 按 SHA-256 上传到 R2，房间节点只缓存 `assetId`、哈希、MIME 与 profile。图片字节不进入公网 WebSocket，高频姿态也不携带素材引用。
 - `PetRelayServer` 不加载或运行任何小游戏实现。它只按 `gameId` 维护通用会话和参与者集合，校验 `game.event` 信封、转发事件并为迟加入者重放最新客户端状态。共享世界检查点由会话创建者客户端生成；新增或修改小游戏无需部署房间服务器。
 - 互动采用离散事件，目前仅允许 `punch` 和 `heart`。
 - 弹弓是 `default` 桌面场景中由用户显式启动的临时功能，不注册独立游戏场景，也不是拥有独立坐标的网络对象。它使用固定重力、固定恢复系数和全屏边界反弹；速度衰减到停止阈值后归零，移回弹射起点再恢复普通桌面行为。
@@ -56,13 +56,13 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 
 ## 当前已实现：临时房间服务器 MVP
 
-`server/main-server/` 是默认监听 `17000` 的控制面：签发设备会话、维护内存房间目录、定期采集房间节点荷载，并从 `PETHOP_ROOM_SERVER_URLS` 配置的健康节点中选择荷载最低者。`server/room-server/` 是默认监听 `17001` 的房间数据面，按 `roomId` 创建相互隔离的 `PetRelayServer`，并通过 `/healthz` 提供房间数、连接数、待加入房间数，以及消息/字节计数和速率、合帧数、背压丢帧数、事件循环延迟、CPU 与内存指标。控制面返回具体节点的绝对 WebSocket 地址，实时消息不经过控制面。Electron 自带的 LAN 中继仍使用 `17654`，renderer 和 preload 不承担任何宠联网服务器职责。
+`server/main-server/` 是默认监听 `17000` 的控制面：签发设备会话、校验并上传 R2 素材、维护内存房间目录、定期采集房间节点荷载，并从 `PETHOP_ROOM_SERVER_URLS` 配置的健康节点中选择荷载最低者。`server/room-server/` 是默认监听 `17001` 的房间数据面，按 `roomId` 创建相互隔离的 `PetRelayServer`，并通过 `/healthz` 提供房间数、连接数、待加入房间数，以及消息/字节计数和速率、合帧数、背压丢帧数、事件循环延迟、CPU 与内存指标。控制面返回具体节点的绝对 WebSocket 地址，实时消息不经过控制面。Electron 自带的 LAN 中继仍使用 `17654`，renderer 和 preload 不承担任何宠联网服务器职责。
 
 打包后的桌面客户端固定使用 `https://api.pet-hop.online` 作为控制面根地址。管理界面不展示或保存控制面设置；开发环境可通过 `PETHOP_PETNET_CONTROL_SERVER_URL` 注入测试控制面，未设置时同样使用线上地址。`npm run dev` 还接受便于本地启动的 `PETHOP_DEV_PETNET_CONTROL_URL`，并把它传给 Electron。当前生产部署以 `http://<房间公网 IPv4>:<端口>` 注册房间节点，使创建和加入响应返回对应的 `ws://` 直连地址，不要求房间域名。根域 `pet-hop.online` 保留给官网；房间节点取得域名和证书后再升级为 `https://` / `wss://`。
 
-桌面端与中继端都会定期发送 WebSocket ping 并要求 pong；超时连接会被强制终止。宠联网的非主动断线由主进程维护内存重连会话，并按退避间隔连接：无密码房间复用裸地址，带密码房间重新获取短期票据。房间节点在最后一条连接关闭后默认保留 3 分钟空房窗口。用户主动退出、切换服务器或应用关闭会取消重连。网络快照序列由主进程生成，renderer 重载不会让序列倒退。中继对状态快照和姿态执行 latest-wins 合帧，并对积压超过高水位的连接丢弃可替代状态帧；互动、会话和游戏输入仍立即转发。WebSocket 对超过阈值的消息协商压缩；服务端没有游戏 tick、物理或规则代码。
+桌面端与中继端都会定期发送 WebSocket ping 并要求 pong；超时连接会被强制终止。宠联网的非主动断线由主进程维护内存重连会话，并按退避间隔连接：无密码房间复用裸地址，带密码房间重新获取短期票据。每个宠联网房间最多容纳 16 个完成 `hello` 的唯一 `petId`；满房仍允许同一 `petId` 建立替换连接，新成员会收到 `1008 room-full` 并断开。房间节点在最后一条连接关闭后默认保留 3 分钟空房窗口。用户主动退出、切换服务器或应用关闭会取消重连。网络快照序列由主进程生成，renderer 重载不会让序列倒退。中继对状态快照和姿态执行 latest-wins，并将同一 50 ms 窗口内不带素材的最新状态合为一个公共 `room.frame`，每条连接每窗口最多接收一个批次；积压超过高水位时可丢弃整个可替代批次。互动、会话和游戏输入仍立即转发。该网络刷新窗口不是权威游戏 tick，服务端没有游戏物理或规则代码。WebSocket 对超过阈值的消息协商压缩。
 
-桌面端先以现有设备身份调用控制面的登录接口换取短期签名会话；这只是可替换的登录边界，不是正式账号认证。创建接口支持可选房间密码：无密码房间允许裸 WebSocket 地址直接加入；带密码房间只保留带盐 scrypt 哈希，并为通过验证的客户端签发短期 HMAC 连接票据。房主可凭 owner token 删除密码。从未加入的房间元数据会超时清理，实际中继仍只在首位成员连接时创建。控制面目录和节点房间当前都在内存中，尚无故障恢复；详细运行方式和安全边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
+桌面端先以现有设备身份调用控制面的登录接口换取短期签名会话，再用该会话上传当前 atlas。对象键由 SHA-256 和 MIME 唯一派生并设置一年不可变缓存；客户端只信任控制面返回的 R2 public base，下载后在 Electron 主进程限制大小并复核哈希，再写入 `userData/petnet-assets`。创建接口支持可选房间密码：无密码房间允许裸 WebSocket 地址直接加入；带密码房间只保留带盐 scrypt 哈希，并为通过验证的客户端签发短期 HMAC 连接票据。控制面目录和节点房间当前都在内存中，尚无故障恢复；详细运行方式和安全边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
 
 ## 公网后续演进
 
@@ -74,7 +74,7 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 - 每对情侣、同事或小组对应一个 `roomId`。
 - 每个房间有一个有序的 WebSocket 协调单元，负责身份、在线状态、序列号、状态转发和断线恢复。
 - 服务端在 MVP 阶段不逐帧模拟物理，只验证和转发状态快照。
-- 图片不放进高频 WebSocket 消息。图片上传到对象存储/CDN，WebSocket 只同步 `assetId`、内容哈希和版本号，客户端本地缓存。
+- 图片不放进高频 WebSocket 消息；当前 R2 内容寻址与客户端本地缓存已经实现。后续只需把同一契约迁移到新的房间基础设施。
 
 Cloudflare Durable Objects 的模型与此很贴合：一个 Durable Object 可以对应一个房间，串行协调多个客户端，并使用 WebSocket Hibernation 在空闲时休眠而不断开连接。
 
@@ -149,19 +149,19 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 
 ### 宠物包与握手
 
-网络协议版本 4 在 `hello.asset` 中传递 pethop v3 atlas，并通过 `profile` 描述固定一级动画。弹弓视觉由 `default` 根据一级动画、状态和位置派生，不属于角色素材：
+网络协议版本 7 在宠联网的 `hello.asset` 中传递 pethop v3 atlas 的 R2 内容引用，并通过 `profile` 描述固定一级动画；可信局域网仍可内联 Data URL。弹弓视觉由 `default` 根据一级动画、状态和位置派生，不属于角色素材：
 
 ```json
 {
   "type": "hello",
-  "protocolVersion": 4,
+  "protocolVersion": 7,
   "userId": "user_xxx",
   "petId": "pet_xxx",
   "displayName": "示例用户",
   "asset": {
     "hash": "...",
     "mimeType": "image/webp",
-    "dataUrl": "data:image/webp;base64,...",
+    "assetId": "pet-assets/sha256/ab/abcdef...webp",
     "profile": {
       "formatVersion": 3,
       "id": "example-pet",
@@ -177,14 +177,14 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 }
 ```
 
-角色素材只在握手、首次快照或宠物包变更时发送，并按 `petId` 暂存在房间中继内存；高频快照不重复携带图片。`petId` 是设备上的宠物实例身份，宠物包的 `profile.id` 是可共享的类型身份，二者不能混用。每个网络状态帧只携带当前 atlas 的 `assetHash`，让状态 tick 始终能引用确定的皮肤。素材哈希变化独立于状态 `seq` 处理，换肤不会回滚坐标或场景进度。接收端根据远程宠物的默认场景状态派生弹弓视觉，不接收独立弹弓位置。
+角色素材引用只在握手、首次快照或宠物包变更时发送，并按 `petId` 暂存在房间中继内存；高频快照不重复携带引用，atlas 字节保存在 R2。`petId` 是设备上的宠物实例身份，宠物包的 `profile.id` 是可共享的类型身份，二者不能混用。每个网络状态帧只携带当前 atlas 的 `assetHash`，让状态 tick 始终能引用确定的皮肤。素材哈希变化独立于状态 `seq` 处理，换肤不会回滚坐标或场景进度。
 
 客户端拥有当前宠物的模拟权。活跃弹射和游戏姿态最快每 50 ms、普通移动最快每 80 ms、其他反应最快每 100 ms 发布；状态切换和显示器拓扑变化立即发布，运动未超过阈值时抑制重复帧，并至少每 2 秒补一帧关键帧。接收端插值显示：
 
 ```json
 {
   "type": "pet.snapshot",
-  "protocolVersion": 4,
+  "protocolVersion": 7,
   "roomId": "room_xxx",
   "petId": "pet_xxx",
   "ownerId": "user_xxx",
@@ -207,9 +207,9 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
   "direction": 1,
   "animationSeed": 71642,
   "asset": {
-    "assetId": "sprite_xxx",
-    "sha256": "...",
-    "version": 3
+    "assetId": "pet-assets/sha256/ab/abcdef...webp",
+    "hash": "abcdef...",
+    "mimeType": "image/webp"
   }
 }
 ```

@@ -10,11 +10,11 @@
 - 显式有限状态机驱动待机、爬行、拖拽、瞄准、飞行、碰撞、落地、被锤和爱心反应。
 - 弹弓是默认桌面场景中的显式功能，采用固定重力与全边界反弹的标准弹道。
 - 本机宠物拥有自己的模拟权；运动状态按 50–100 ms 自适应发布，状态切换立即发布，静止时只保留周期关键帧。
-- 局域网中继与宠物客户端解耦；服务机器上的宠物也作为普通客户端接入，素材按宠物独立缓存且不会进入高频姿态消息。
+- 局域网中继与宠物客户端解耦；服务机器上的宠物也作为普通客户端接入。局域网首次握手仍可内联 atlas，宠联网会先把 atlas 按 SHA-256 上传到 R2，WebSocket 只传对象引用，接收端校验哈希后写入本地缓存。
 - 每个网络状态帧携带当前皮肤的 `assetHash`；远端换宠物时会显示提示，素材更新不会回滚移动状态或场景 tick。
 - 宠物间使用椭圆近似刚体碰撞；远程宠物的位置不会被本机直接改写。
 - 支持 PNG、JPEG、WebP，以及 `.pet.json` / `.zip` 宠物包。
-- 内置 WebSocket 协议 v5，可同步宠物素材、状态、方向、速度、显示器局部归一化坐标和客户端场景进度；中继服务器只负责通信转发、状态缓存、合帧、背压和压缩。
+- 内置 WebSocket 协议 v7，可同步宠物素材引用、状态、方向、速度、显示器局部归一化坐标和客户端场景进度；中继把 50 ms 窗口内的高频状态合并为公共 `room.frame`，并负责状态缓存、背压和压缩。
 - 远程互动目前只有 `punch` 和 `heart`。
 - 内置确定性跳跃模式和滑雪大冒险；跳跃模式包含下蹲、空中障碍和更强碰撞/落地反馈，滑雪大冒险包含跳台地形、洞穴/桥梁/屋顶场景段、长按空翻、输入缓冲、宽容落地和贴坡障碍。同一服务器上同一种游戏同时只有一个进度，其他玩家不会被强制切换场景，主动进入后会恢复创建者客户端发布的最新 `sceneTick`、地图距离、障碍和随机数状态并立即一起游玩。小游戏规则与动作只存在于客户端，扩展游戏不要求更新服务器。
 - 游戏场景使用按 `petId` 路由的通用输入事件，统一支持瞬时、按住、释放和连续值输入。
@@ -56,7 +56,7 @@ PETHOP_ROOM_SECRET="replace-with-at-least-32-bytes" npm run room-server
 PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 ```
 
-控制面默认监听 `0.0.0.0:17000`，房间节点默认监听 `0.0.0.0:17001`。桌面端先登录控制面；创建房间时，控制面从上报健康状态的节点中选择荷载最低者，并返回该节点的绝对 WebSocket 地址，客户端不经控制面代理实时消息。房间最后一名成员退出 3 分钟后自动注销，不写数据库或磁盘。管理界面不提供主服务器设置；正式版固定使用 `https://api.pet-hop.online`。开发环境可设置 `PETHOP_PETNET_CONTROL_SERVER_URL`，通过 `npm run dev` 启动时也可使用 `PETHOP_DEV_PETNET_CONTROL_URL=http://127.0.0.1:17000`。部署与安全边界见 [`docs/EPHEMERAL_ROOM_SERVER.md`](docs/EPHEMERAL_ROOM_SERVER.md)。
+控制面默认监听 `0.0.0.0:17000`，房间节点默认监听 `0.0.0.0:17001`。桌面端先登录控制面并上传当前 atlas 到 R2；创建房间时，控制面从上报健康状态的节点中选择荷载最低者，并返回该节点的绝对 WebSocket 地址，客户端不经控制面代理实时消息。每个临时房间最多容纳 16 个已完成握手的唯一宠物成员；房间最后一名成员退出 3 分钟后自动注销。管理界面不提供主服务器设置；正式版固定使用 `https://api.pet-hop.online`。开发环境可设置 `PETHOP_PETNET_CONTROL_SERVER_URL`，通过 `npm run dev` 启动时也可使用 `PETHOP_DEV_PETNET_CONTROL_URL=http://127.0.0.1:17000`。R2 运行变量和安全边界见 [`docs/EPHEMERAL_ROOM_SERVER.md`](docs/EPHEMERAL_ROOM_SERVER.md)。
 
 启动应用后：
 
@@ -133,7 +133,7 @@ Electron IPC
         └── WebSocket Client（连接其他桌宠）
 ```
 
-连接建立后先发送 `hello`，随后交换 `pet.snapshot`。互动通过 `pet.interaction` 发送，断开后由主机发送 `pet.remove`。宠物所有者负责本机物理和状态机，接收端只映射坐标、插值和渲染。
+连接建立后先发送 `hello`；宠联网的 `hello.asset` 和首次 `pet.snapshot.asset` 只携带 R2 `assetId`、SHA-256、MIME 与动画 profile，局域网则保留内联 Data URL。后续高频快照与姿态由中继合并为 `room.frame`。互动通过 `pet.interaction` 立即发送，断开后由主机发送 `pet.remove`。宠物所有者负责本机物理和状态机，接收端忽略批次中自己的回显，只映射其他宠物的坐标、插值和渲染。
 
 协议不包含房间、房间密码或玩家提交的完整角色属性。未来引入中心房间服务时，应把开房/加入等领域命令与 WebSocket、HTTP 等传输适配器分离，并由服务端验证密码和宠物归属。
 
@@ -148,7 +148,7 @@ src/
 ├── game-runtime.js      游戏注册、模式切换、会话序号和远端事件入口
 ├── runner-game.js       固定步进的跳跃跑酷实现
 ├── ski-adventure-game.js 固定步进的确定性雪坡、滑雪和障碍实现
-├── network-manager.js   WebSocket v5 的通用中继、客户端、路由和校验
+├── network-manager.js   WebSocket v7 的通用中继、客户端、路由和校验
 ├── preload.js           桌宠覆盖层的安全 IPC 桥
 └── management-preload.js 管理中心的安全 IPC 桥
 ui/
@@ -156,7 +156,7 @@ ui/
 └── src/routes/          网络、宠物属性、宠物包、详情和设置页面
 scripts/
 ├── dev.mjs              Vite 与 Electron 联合开发入口
-├── mock-client.js       协议 v5 模拟客户端
+├── mock-client.js       协议 v7 模拟客户端
 └── network-smoke.js     两个网络管理器的端到端冒烟测试
 test/                    Node 测试
 docs/                    架构、状态机、协议和发布文档
@@ -165,7 +165,7 @@ docs/                    架构、状态机、协议和发布文档
 ## 文档
 
 - [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md)：22 个宠物状态、转换条件和副作用。
-- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v5 消息与处理规则。
+- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v7 消息与处理规则。
 - [`docs/GAME_FRAMEWORK.md`](docs/GAME_FRAMEWORK.md)：游戏模式分层、Runner 实现及联机扩展契约。
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：当前对等架构与未来中心房间服务方向。
 - [`docs/ROADMAP.md`](docs/ROADMAP.md)：pethop 产品化、公网互动、Steamworks 集成和 Steam 发售路线。

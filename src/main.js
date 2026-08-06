@@ -21,8 +21,10 @@ const {
   loginPetnet,
   normalizePetnetServerUrl,
   removePetnetRoomPassword,
-  roomConnectionFromWebSocketUrl
+  roomConnectionFromWebSocketUrl,
+  uploadPetnetAsset
 } = require('./petnet-client');
+const { RemoteAssetCache } = require('./remote-asset-cache');
 const { checkDesktopUpdate, downloadAndLaunchDesktopUpdate } = require('./desktop-update');
 const { gameLabel, isNetworkGame } = require('./game-catalog');
 const {
@@ -61,6 +63,7 @@ let overlay;
 let tray;
 let managementWindow;
 let networkManager;
+let remoteAssetCache;
 let lanDiscoveryEnabled = true;
 let petnetControlServerUrl = PRODUCTION_PETNET_CONTROL_SERVER_URL;
 let lanDiscoveryToggleOperation = Promise.resolve();
@@ -68,6 +71,7 @@ let petProfile;
 let petProfileSelection = { kind: 'built-in', id: DEFAULT_BUILT_IN_PET_ID };
 let selectedDisplayId = null;
 const remoteDisplayAssignments = new Map();
+const remoteAssetRequests = new Map();
 let isQuitting = false;
 let availableDesktopUpdate = null;
 let desktopUpdateDialogOpen = false;
@@ -582,6 +586,11 @@ function activatePetProfile(profile, preference, selection) {
   fs.mkdirSync(path.dirname(petPreferencePath()), { recursive: true });
   fs.writeFileSync(petPreferencePath(), JSON.stringify(preference, null, 2), 'utf8');
   networkManager?.setAsset(profileNetworkAsset());
+  if (networkManager?.petnetSession && !networkManager.petnetSession.stopped) {
+    preparePetnetAsset().catch((error) => {
+      console.error(`PETNET_ASSET_UPLOAD_FAILED ${error.message}`);
+    });
+  }
   sendPetProfile();
   refreshTrayMenu();
   sendPetLibraryChanged();
@@ -694,11 +703,14 @@ function sendNetworkStatus(status = networkManager?.status()) {
 }
 
 function createNetworkManager() {
+  remoteAssetCache = new RemoteAssetCache({
+    directory: path.join(app.getPath('userData'), 'petnet-assets')
+  });
   networkManager = new PetNetworkManager({
     identity: loadNetworkIdentity(),
     asset: profileNetworkAsset()
   });
-  networkManager.on('remote-pet-snapshot', (pet) => {
+  const forwardRemotePet = (channel, pet) => {
     const availableDisplays = screen.getAllDisplays();
     const assignedId = remoteDisplayAssignments.get(pet.petId);
     const selectedDisplay = availableDisplays.find((display) =>
@@ -709,31 +721,39 @@ function createNetworkManager() {
       screen.getPrimaryDisplay();
     remoteDisplayAssignments.set(pet.petId, assignedDisplay.id);
     if (overlay && !overlay.isDestroyed()) {
-      overlay.webContents.send('network:remote-pet', {
-        ...pet,
+      const wirePet = { ...pet };
+      if (wirePet.asset?.assetId && !wirePet.asset.dataUrl) delete wirePet.asset;
+      overlay.webContents.send(channel, {
+        ...wirePet,
         targetDisplayId: assignedDisplay.id
       });
     }
+    if (pet.asset?.assetId && !pet.asset.dataUrl) {
+      remoteAssetRequests.set(pet.petId, pet.asset.hash);
+      remoteAssetCache.resolve(pet.asset).then((asset) => {
+        if (remoteAssetRequests.get(pet.petId) === asset.hash &&
+            networkManager.remoteRoutes.has(pet.petId) &&
+            overlay && !overlay.isDestroyed()) {
+          overlay.webContents.send(channel, {
+            ...pet,
+            asset,
+            targetDisplayId: assignedDisplay.id
+          });
+        }
+      }).catch((error) => {
+        console.error(`PETNET_ASSET_DOWNLOAD_FAILED ${pet.asset.hash} ${error.message}`);
+      });
+    }
+  };
+  networkManager.on('remote-pet-snapshot', (pet) => {
+    forwardRemotePet('network:remote-pet', pet);
   });
   networkManager.on('remote-pet-pose', (pose) => {
-    const availableDisplays = screen.getAllDisplays();
-    const assignedId = remoteDisplayAssignments.get(pose.petId);
-    const selectedDisplay = availableDisplays.find((display) =>
-      String(display.id) === String(selectedDisplayId)
-    );
-    const assignedDisplay = availableDisplays.find((display) => display.id === assignedId) ||
-      selectedDisplay ||
-      screen.getPrimaryDisplay();
-    remoteDisplayAssignments.set(pose.petId, assignedDisplay.id);
-    if (overlay && !overlay.isDestroyed()) {
-      overlay.webContents.send('network:remote-pet-pose', {
-        ...pose,
-        targetDisplayId: assignedDisplay.id
-      });
-    }
+    forwardRemotePet('network:remote-pet-pose', pose);
   });
   networkManager.on('remote-pet-removed', (petId) => {
     remoteDisplayAssignments.delete(petId);
+    remoteAssetRequests.delete(petId);
     if (overlay && !overlay.isDestroyed()) overlay.webContents.send('network:remote-pet-removed', petId);
   });
   networkManager.on('pet-interaction', (event) => {
@@ -1642,6 +1662,21 @@ async function loginToPetnet() {
   });
 }
 
+async function preparePetnetAsset(session = null) {
+  if (!networkManager) throw new Error('网络服务尚未初始化');
+  const activeSession = session || await loginToPetnet();
+  const uploaded = await uploadPetnetAsset({
+    serverUrl: petnetControlServerUrl,
+    accessToken: activeSession.accessToken,
+    asset: profileNetworkAsset()
+  });
+  remoteAssetCache.setPublicBaseUrl(uploaded.publicBaseUrl);
+  if (!networkManager.setPetnetAsset(uploaded.asset)) {
+    throw new Error('宠物素材引用无效');
+  }
+  return activeSession;
+}
+
 async function connectToPetnetServer(value, { refreshUrl = null } = {}) {
   if (!networkManager) throw new Error('网络服务尚未初始化');
   return networkManager.connectPetnetServerAndWait(value, { refreshUrl });
@@ -1671,6 +1706,7 @@ ipcMain.handle('petnet:connect-url', async (_event, value) => {
       throw new Error('宠联网房间地址无效');
     }
     const connection = roomConnectionFromWebSocketUrl(value);
+    await preparePetnetAsset();
     return {
       ok: true,
       url: await connectToPetnetServer(connection.websocketUrl, {
@@ -1695,7 +1731,7 @@ ipcMain.handle('petnet:disconnect', () => {
 ipcMain.handle('petnet:create-room', async (_event, options) => {
   try {
     if (!networkManager) throw new Error('网络服务尚未初始化');
-    const session = await loginToPetnet();
+    const session = await preparePetnetAsset(await loginToPetnet());
     const room = await createPetnetRoom({
       password: options?.password,
       serverUrl: petnetControlServerUrl,
@@ -1726,7 +1762,7 @@ ipcMain.handle('petnet:create-room', async (_event, options) => {
 ipcMain.handle('petnet:join-room', async (_event, options) => {
   try {
     if (!networkManager) throw new Error('网络服务尚未初始化');
-    const session = await loginToPetnet();
+    const session = await preparePetnetAsset(await loginToPetnet());
     const room = await joinPetnetRoom({
       roomId: options?.roomId,
       password: options?.password,

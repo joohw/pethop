@@ -98,8 +98,10 @@ test('relay server keeps pet assets separate from high-frequency state', () => {
   assert.equal(messages[0].pet.state, 'move-right');
   assert.equal(messages[0].pet.assetHash, 'asset-b');
   assert.equal(messages[0].pet.asset.hash, 'asset-b');
-  assert.equal(messages[1].pose.asset, undefined);
-  assert.equal(messages[1].pose.assetHash, 'asset-b');
+  assert.equal(messages[1].type, 'room.frame');
+  assert.deepEqual(messages[1].snapshots, []);
+  assert.equal(messages[1].poses[0].asset, undefined);
+  assert.equal(messages[1].poses[0].assetHash, 'asset-b');
   assert.equal(relay.performanceSnapshot().coalescedStateUpdates, 2);
 });
 
@@ -240,6 +242,36 @@ test('relay forwards and caches client state without knowing the game implementa
   assert.equal(replies.at(-1).event, state);
 });
 
+test('relay broadcasts one common room frame for multiple pets in a flush window', () => {
+  const relay = new PetRelayServer();
+  const broadcasts = [];
+  relay.broadcast = (message, except, options) => broadcasts.push({ message, except, options });
+  const source = (suffix) => ({
+    meta: {
+      authenticated: true,
+      userId: `owner-${suffix}`,
+      petId: `pet-${suffix}`,
+      displayName: suffix
+    }
+  });
+  const space = { u: 0.2, v: 0.4 };
+
+  relay.acceptSnapshot(source('a'), {
+    petId: 'pet-a', ownerId: 'owner-a', seq: 1, state: 'idle', space
+  });
+  relay.acceptSnapshot(source('b'), {
+    petId: 'pet-b', ownerId: 'owner-b', seq: 1, state: 'walk-left', space
+  });
+
+  assert.equal(relay.flushPendingState(), 2);
+  assert.equal(broadcasts.length, 1);
+  assert.equal(broadcasts[0].message.type, 'room.frame');
+  assert.deepEqual(broadcasts[0].message.snapshots.map((pet) => pet.petId), ['pet-a', 'pet-b']);
+  assert.deepEqual(broadcasts[0].message.poses, []);
+  assert.equal(broadcasts[0].except, null);
+  assert.deepEqual(broadcasts[0].options, { droppable: true });
+});
+
 test('relay tracks generic session participants without running a game loop', () => {
   const relay = new PetRelayServer();
   relay.broadcast = () => {};
@@ -310,6 +342,56 @@ function manager(userId = 'device-a') {
     asset: null
   });
 }
+
+test('client accepts ordered room frames and ignores its own echoed state', () => {
+  const network = manager('device-a');
+  const socket = { meta: { url: 'ws://room.example', lastRoomFrameSeq: 0 } };
+  const snapshots = [];
+  const poses = [];
+  network.on('remote-pet-snapshot', (pet) => snapshots.push(pet));
+  network.on('remote-pet-pose', (pose) => poses.push(pose));
+  const remotePet = {
+    petId: 'pet-device-b',
+    ownerId: 'device-b',
+    seq: 1,
+    state: 'walk-right',
+    space: { u: 0.2, v: 0.4 }
+  };
+  const remotePose = {
+    petId: 'pet-device-b',
+    ownerId: 'device-b',
+    seq: 2,
+    sceneId: 'runner',
+    sessionId: 'session-a',
+    scenePose: 'runner-ground',
+    basePose: 'move-right',
+    space: { u: 0.3, v: 0.4 }
+  };
+  const frame = {
+    type: 'room.frame',
+    seq: 1,
+    snapshots: [
+      remotePet,
+      {
+        petId: 'pet-device-a',
+        ownerId: 'device-a',
+        seq: 3,
+        state: 'idle',
+        space: { u: 0.5, v: 0.5 }
+      }
+    ],
+    poses: [remotePose]
+  };
+
+  network.handleOutboundMessage(socket, Buffer.from(JSON.stringify(frame)));
+  network.handleOutboundMessage(socket, Buffer.from(JSON.stringify(frame)));
+
+  assert.deepEqual(snapshots, [remotePet]);
+  assert.deepEqual(poses, [remotePose]);
+  assert.equal(socket.meta.lastRoomFrameSeq, 1);
+  assert.equal(network.remoteRoutes.has('pet-device-a'), false);
+  assert.equal(network.remoteRoutes.get('pet-device-b').socket, socket);
+});
 
 test('discovery announcement exposes the fixed server port', () => {
   const network = manager();
@@ -478,8 +560,9 @@ test('relay coalesces state, preserves topology, and drops replaceable frames fo
 
   assert.equal(relay.flushPendingState(), 1);
   assert.equal(fastMessages.length, 1);
-  assert.equal(fastMessages[0].pet.seq, 2);
-  assert.equal(fastMessages[0].pet.topology.virtualWidth, 1920);
+  assert.equal(fastMessages[0].type, 'room.frame');
+  assert.equal(fastMessages[0].snapshots[0].seq, 2);
+  assert.equal(fastMessages[0].snapshots[0].topology.virtualWidth, 1920);
   assert.equal(slowMessages.length, 0);
   assert.equal(relay.performanceSnapshot().coalescedStateUpdates, 1);
   assert.equal(relay.performanceSnapshot().backpressureDrops, 1);

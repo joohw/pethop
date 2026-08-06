@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { PetNetworkManager } = require('../src/network-manager');
+const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
+
+assert.equal(PROTOCOL_VERSION, 7);
 
 function identity(name) {
   return {

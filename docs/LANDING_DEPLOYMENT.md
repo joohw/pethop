@@ -20,6 +20,8 @@ The following GitHub Actions variable is configured:
 | `R2_PUBLIC_BASE_URL` | Public R2 release base: `https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev` |
 | `LANDING_SSH_HOST` | VPS origin: `47.74.32.108` |
 
+The petnet control-plane workflow now reuses these R2 names and injects them into only the control-plane container. Pet atlases are stored under the content-addressed `pet-assets/sha256/` prefix; desktop releases remain under `desktop/`. For production traffic, set `R2_PUBLIC_BASE_URL` to an HTTPS custom domain attached to the bucket. Cloudflare documents `r2.dev` as a rate-limited development endpoint, while a custom domain enables CDN caching and traffic controls.
+
 ## Still required before the landing can deploy
 
 GitHub does not allow reading an existing repository secret value back out. The existing ClovAPI repository shows the names of its deployment secrets, but not their values, and the local ClovAPI deployment config is not present in this checkout. Therefore these values have **not** been copied blindly:

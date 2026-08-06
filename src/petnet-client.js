@@ -1,3 +1,11 @@
+const crypto = require('node:crypto');
+const {
+  MAX_NETWORK_ATLAS_BYTES,
+  assetObjectKey,
+  normalizeAssetMimeType,
+  normalizeAssetPublicBaseUrl
+} = require('./pet-asset-reference');
+
 const REQUEST_TIMEOUT_MS = 8000;
 
 const ERROR_MESSAGES = new Map([
@@ -116,6 +124,63 @@ async function loginPetnet({ serverUrl: value, userId, displayName } = {}) {
   return { ...session, serverUrl };
 }
 
+async function uploadPetnetAsset({
+  serverUrl: value,
+  accessToken,
+  asset,
+  fetchImpl = fetch
+} = {}) {
+  const serverUrl = normalizePetnetServerUrl(value);
+  if (!accessToken) throw new Error('请先登录宠联网');
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(
+    String(asset?.dataUrl || '')
+  );
+  if (!match) throw new Error('宠物素材格式无效');
+  const mimeType = normalizeAssetMimeType(match[1]);
+  const data = Buffer.from(match[2], 'base64');
+  if (data.length < 1 || data.length > MAX_NETWORK_ATLAS_BYTES) {
+    throw new Error('宠物素材不能超过 2 MiB');
+  }
+  const hash = crypto.createHash('sha256').update(data).digest('hex');
+  if (hash !== asset.hash) throw new Error('宠物素材校验失败');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetchImpl(`${serverUrl}/v1/assets/${hash}`, {
+      method: 'PUT',
+      redirect: 'error',
+      signal: controller.signal,
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        'content-type': mimeType,
+        'content-length': String(data.length)
+      },
+      body: data
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(`宠物素材上传失败（${response.status}）`);
+    const publicBaseUrl = normalizeAssetPublicBaseUrl(result.publicBaseUrl);
+    if (result.hash !== hash || result.mimeType !== mimeType ||
+        result.assetId !== assetObjectKey(hash, mimeType)) {
+      throw new Error('宠物素材上传响应无效');
+    }
+    return {
+      asset: {
+        hash,
+        mimeType,
+        assetId: result.assetId,
+        ...(asset.profile ? { profile: asset.profile } : {})
+      },
+      publicBaseUrl
+    };
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('宠物素材上传超时');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function createPetnetRoom({ serverUrl: value, password, accessToken } = {}) {
   const serverUrl = normalizePetnetServerUrl(value);
   const normalizedPassword = normalizeOptionalSecret(password, '房间密码', 128);
@@ -154,6 +219,21 @@ async function joinPetnetRoom({
       ? normalizeReturnedWebSocketUrl(room.websocketUrl)
       : websocketUrl(serverUrl, room.websocketPath)
   };
+}
+
+async function getPetnetRoom({
+  serverUrl: value,
+  roomId: valueRoomId,
+  accessToken
+} = {}) {
+  const serverUrl = normalizePetnetServerUrl(value);
+  const roomId = normalizeRoomId(valueRoomId);
+  const room = await requestJson(
+    serverUrl,
+    `/v1/rooms/${encodeURIComponent(roomId)}`,
+    { accessToken }
+  );
+  return { ...room, serverUrl };
 }
 
 async function issuePetnetRoomTicket({
@@ -199,11 +279,13 @@ async function removePetnetRoomPassword({
 
 module.exports = {
   createPetnetRoom,
+  getPetnetRoom,
   issuePetnetRoomTicket,
   joinPetnetRoom,
   loginPetnet,
   normalizePetnetServerUrl,
   removePetnetRoomPassword,
   roomConnectionFromWebSocketUrl,
+  uploadPetnetAsset,
   websocketUrl
 };

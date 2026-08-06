@@ -7,7 +7,7 @@
 - 技术栈：Electron 43、CommonJS、原生 Canvas、`ws`；没有 TypeScript、前端框架或构建转译层。
 - 应用入口：`src/main.js`。
 - 桌面状态机和物理由 `src/default-scene.js` 作为 `default` 场景接入，具体桌面实现暂由 `src/renderer.js` 提供；相对显示器坐标算法位于 `src/screen-space.js`。
-- 联网实现集中在 `src/network-manager.js`，当前协议常量为 `PROTOCOL_VERSION = 4`。
+- 联网实现集中在 `src/network-manager.js`，当前协议常量为 `PROTOCOL_VERSION = 7`。
 - 游戏模式框架位于 `src/game-runtime.js`，首个游戏位于 `src/runner-game.js`。
 - renderer 以 `src/renderer.js` 为组合根；引擎循环和场景渲染分支位于 `src/render-engine.js`，atlas 动画位于 `src/pet-animation.js`，Canvas 宠物表现位于 `src/pet-canvas-renderer.js`，远程副本缓存、展示空间切换和插值位于 `src/remote-pet-system.js`。不要把这些职责重新塞回组合根。
 - 当前网络模型是可信局域网 P2P：每个应用同时可监听和连接 WebSocket。
@@ -38,7 +38,7 @@
 
 ## 关键不变量
 
-- 网络消息外层类型只有当前文档记录的 `hello`、`pet.snapshot`、`pet.pose`、`pet.remove`、`pet.interaction` 和 `game.event`。
+- 网络消息外层类型只有当前文档记录的 `hello`、`pet.snapshot`、`pet.pose`、`room.frame`、`pet.remove`、`pet.interaction` 和 `game.event`。
 - 入站连接必须先通过合法 `hello`，才能提交快照或互动。
 - 服务端接受的快照必须满足 `ownerId === hello.userId` 且 `petId === hello.petId`。
 - 快照 `seq` 单调增加；接收端不能让旧快照覆盖新快照。
