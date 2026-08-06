@@ -50,6 +50,20 @@ test("renders product social metadata", async () => {
   assert.match(html, /name="twitter:card" content="summary_large_image"/i);
 });
 
+test("renders a validated room invitation with app and installer fallbacks", async () => {
+  const roomId = "room_0123456789abcdefghij";
+  const response = await render(`/join/${roomId}`);
+  assert.equal(response.status, 200);
+
+  const html = await response.text();
+  assert.match(html, /朋友邀请你来串门/);
+  assert.match(html, new RegExp(roomId));
+  assert.match(html, new RegExp(`pethop://join\\?roomId=${roomId}`));
+  assert.match(html, /href="\/download\/windows"/);
+  assert.match(html, /href="\/download\/macos"/);
+  assert.match(html, /name="robots" content="noindex, nofollow"/i);
+});
+
 test("redirects stable download links to the latest immutable release", async () => {
   const originalFetch = globalThis.fetch;
   const requestedUrls = [];

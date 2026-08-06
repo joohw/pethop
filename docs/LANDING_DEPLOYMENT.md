@@ -72,6 +72,11 @@ published R2 `desktop/latest.txt` marker and redirect to the matching immutable
 Windows or macOS artifact, so a desktop release does not require editing the
 landing page.
 
+Room invitations use `https://pet-hop.online/join/{roomId}`. The landing validates
+the room ID, attempts to open the installed app through `pethop://join?roomId=...`,
+and keeps the stable Windows/macOS download routes visible when the protocol is
+not registered. Passwords and connection tickets are never included in this URL.
+
 ## Safe deployment sequence
 
 1. Sync the actual landing source from the other machine into `landing/`.

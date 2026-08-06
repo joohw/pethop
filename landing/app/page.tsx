@@ -309,9 +309,9 @@ export default function Home() {
             <li><span>03</span>宠物始终属于主人，别人不能擅自拖走它</li>
           </ul>
           <div className="future-network">
-            <span>正在开发</span>
-            <strong>公网房间、邀请链接与 Steam 好友串门</strong>
-            <p>当前开发版已能在可信局域网直连；面向所有用户的无配置公网体验正在开发中。</p>
+            <span>现已支持</span>
+            <strong>公网房间与一键邀请链接</strong>
+            <p>创建临时房间后复制官网邀请链接；朋友未安装时也能直接看到下载入口。</p>
           </div>
         </div>
       </section>
