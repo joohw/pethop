@@ -3,21 +3,17 @@ import { createRequire } from 'node:module';
 import { watch } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isElectronCodeFilename } from './dev-watch.mjs';
 
 const require = createRequire(import.meta.url);
 const cwd = fileURLToPath(new URL('..', import.meta.url));
 const port = 31874;
 const uiUrl = `http://127.0.0.1:${port}`;
-const controlPort = 17000;
-const roomPort = 17001;
-const controlUrl = `http://127.0.0.1:${controlPort}`;
-const roomUrl = `http://127.0.0.1:${roomPort}`;
+const petnetControlUrl = String(
+  process.env.PETHOP_DEV_PETNET_CONTROL_URL || 'https://api.pet-hop.online'
+).replace(/\/+$/, '');
 const viteCli = path.join(cwd, 'node_modules', 'vite', 'bin', 'vite.js');
-const controlServerEntry = path.join(cwd, 'server', 'main-server', 'main.js');
-const roomServerEntry = path.join(cwd, 'server', 'room-server', 'main.js');
 let vite;
-let controlServer;
-let roomServer;
 let electron;
 let electronRestartTimer;
 let restartingElectron = false;
@@ -46,8 +42,6 @@ function shutdown(code = 0) {
   clearTimeout(electronRestartTimer);
   for (const watcher of sourceWatchers) watcher.close();
   stopChild(electron);
-  stopChild(controlServer);
-  stopChild(roomServer);
   stopChild(vite);
   setTimeout(() => process.exit(code), 250);
 }
@@ -59,7 +53,8 @@ function launchElectron() {
     stdio: 'inherit',
     env: {
       ...process.env,
-      PETHOP_UI_DEV_URL: uiUrl
+      PETHOP_UI_DEV_URL: uiUrl,
+      PETHOP_PETNET_CONTROL_SERVER_URL: petnetControlUrl
     }
   });
   electron = child;
@@ -94,18 +89,8 @@ function watchElectronSources() {
   const targets = [
     {
       directory: path.join(cwd, 'src'),
-      recursive: true,
-      accepts: (filename) => /\.(?:js|html|css)$/i.test(filename)
-    },
-    {
-      directory: path.join(cwd, 'assets', 'pets'),
-      recursive: true,
-      accepts: (filename) => /\.(?:json|png|webp|gif|jpe?g)$/i.test(filename)
-    },
-    {
-      directory: cwd,
       recursive: false,
-      accepts: (filename) => filename === 'package.json'
+      accepts: isElectronCodeFilename
     }
   ];
   for (const target of targets) {
@@ -159,38 +144,11 @@ try {
   vite.on('exit', (code) => {
     if (!shuttingDown) shutdown(code || 1);
   });
-  roomServer = spawn(process.execPath, [roomServerEntry], {
-    cwd,
-    stdio: 'inherit',
-    env: {
-      ...process.env,
-      PETHOP_ROOM_SERVER_HOST: '127.0.0.1',
-      PETHOP_ROOM_SERVER_PORT: String(roomPort)
-    }
-  });
-  roomServer.on('exit', (code) => {
-    if (!shuttingDown) shutdown(code || 1);
-  });
-  controlServer = spawn(process.execPath, [controlServerEntry], {
-    cwd,
-    stdio: 'inherit',
-    env: {
-      ...process.env,
-      PETHOP_SERVER_HOST: '127.0.0.1',
-      PETHOP_SERVER_PORT: String(controlPort),
-      PETHOP_ROOM_SERVER_URLS: roomUrl
-    }
-  });
-  controlServer.on('exit', (code) => {
-    if (!shuttingDown) shutdown(code || 1);
-  });
   await Promise.all([
     waitForUrl(uiUrl),
-    waitForUrl(`${controlUrl}/healthz`),
-    waitForUrl(`${roomUrl}/healthz`)
+    waitForUrl(`${petnetControlUrl}/healthz`)
   ]);
-  console.log(`[dev] Petnet control server ready at ${controlUrl}`);
-  console.log(`[dev] Petnet room server ready at ${roomUrl}`);
+  console.log(`[dev] Petnet control server ready at ${petnetControlUrl}`);
   watchElectronSources();
   launchElectron();
 } catch (error) {

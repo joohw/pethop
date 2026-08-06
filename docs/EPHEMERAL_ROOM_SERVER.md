@@ -7,34 +7,34 @@
 | 问题 | 当前状态 |
 | --- | --- |
 | 仓库里是否有独立 Room Service | 有。`server/main-server/` 是控制面，`server/room-server/` 是房间数据面。 |
-| 是否已经存在可确认的公网房间服务器 | 无法从仓库确认。默认配置连接 `127.0.0.1:17000`，只代表本机开发实例；GitHub Actions 是部署能力，不等于线上实例已经部署并可用。 |
+| 是否已经存在可确认的公网房间服务器 | 有。桌面端通过 `https://api.pet-hop.online` 控制面发现房间节点；当前节点由控制面健康探测与调度，不由客户端静态配置。 |
 | 桌面端是否依赖 Room Service 才能联机 | 否。局域网模式仍可通过每个 Electron 实例自带的 `17654` WebSocket 中继直接联机。 |
 | 当前 Room Service 技术栈 | Node.js CommonJS、原生 `http`、`ws`，状态保存在单进程内存中。 |
-| 是否适合用 Go | 适合，尤其适合高并发 WebSocket 房间数据面；但应保持 HTTP API 和协议 v4 兼容，按节点灰度替换，而不是同时重写客户端和协议。 |
+| 是否适合用 Go | 适合，尤其适合高并发 WebSocket 房间数据面；但应保持 HTTP API 和协议 v5 兼容，按节点灰度替换，而不是同时重写客户端和协议。 |
 
 ## 两种联机模式
 
 ```mermaid
 flowchart LR
   subgraph LAN["局域网模式"]
-    A["Electron A\n本机中继 :17654"] <-->|"WebSocket 协议 v4"| B["Electron B\n本机中继 :17654"]
+    A["Electron A\n本机中继 :17654"] <-->|"WebSocket 协议 v5"| B["Electron B\n本机中继 :17654"]
   end
 
   subgraph Petnet["宠联网房间模式"]
     C["Electron 客户端"] -->|"登录 / 创建 / 加入"| CP["控制面 :17000"]
     CP -->|"分配低荷载节点"| RN["房间节点 :17001"]
     CP -->|"返回房间 wss 地址"| C
-    C <-->|"WebSocket 协议 v4"| RN
+    C <-->|"WebSocket 协议 v5"| RN
   end
 ```
 
 局域网模式中，每个应用同时具备监听端和连接端。UDP `17655` 用于发现，WebSocket `17654` 用于 `hello` 握手、宠物快照、公开姿态、互动和游戏事件。宠物所有者始终是本机权威端；中继只校验、缓存和转发，不模拟远程宠物的桌面物理。
 
-宠联网模式中，桌面端先调用控制面获取会话，再创建或加入临时房间。控制面只负责目录、节点健康状态和调度，随后把具体房间节点的 WebSocket 地址交给客户端。无密码房间返回裸地址，带密码房间额外返回短期票据。高频实时消息直接流向房间节点，不经过控制面；每个 `roomId` 对应一个隔离的 `PetRelayServer`，仍复用协议 v4，因此没有增加新的 WebSocket 外层消息类型。
+宠联网模式中，桌面端先调用控制面获取会话，再创建或加入临时房间。控制面只负责目录、节点健康状态和调度，随后把具体房间节点的 WebSocket 地址交给客户端。无密码房间返回裸地址，带密码房间额外返回短期票据。高频实时消息直接流向房间节点，不经过控制面；每个 `roomId` 对应一个隔离的 `PetRelayServer`，仍复用协议 v5，因此没有增加新的 WebSocket 外层消息类型。
 
 `server/main-server/` 是宠联网主服务器控制面，负责登录、房间目录、节点状态采集和房间调度；`server/room-server/` 是可独立部署的房间节点，负责公开房间裸连、密码校验、受保护房间连接票据、实际 WebSocket 中继和荷载状态输出。两者当前都使用内存状态，用于验证分布式部署边界，不代表正式账号、持久房间或故障恢复已经实现。
 
-控制面默认监听 `17000`，房间节点默认监听 `17001`，与每台桌面应用自带的局域网中继 `17654` 完全独立。`npm run dev` 会各启动一个仅监听本机的开发实例；生产环境分别使用 `npm run server` 和 `npm run room-server` 部署，不依赖 Electron 生命周期。
+控制面默认监听 `17000`，房间节点默认监听 `17001`，与每台桌面应用自带的局域网中继 `17654` 完全独立。`npm run dev` 只启动 Vite 和 Electron，默认连接线上控制面；需要本地联调时，应分别运行 `npm run server` 与 `npm run room-server`，并通过 `PETHOP_DEV_PETNET_CONTROL_URL` 指向本地控制面。生产环境同样独立部署这两个服务，不依赖 Electron 生命周期。
 
 ## 生命周期
 
@@ -43,7 +43,7 @@ flowchart LR
 - 控制面返回 `roomServerUrl` 和该节点的绝对 `websocketUrl`，实时消息不经过控制面。
 - 首个完成 WebSocket 升级的客户端创建实际内存中继房间；无密码房间只校验 `roomId` 存在，带密码房间还必须校验合法票据。
 - 从未加入的房间元数据默认在 5 分钟后注销。
-- 最后一个 WebSocket 连接关闭后，默认保留 60 秒重连窗口，再注销房间、密码哈希和房主凭据。可通过 `PETHOP_EMPTY_ROOM_TTL_MS` 调整，设为 `0` 可立即注销。
+- 最后一个 WebSocket 连接关闭后，默认保留 3 分钟重连窗口，再注销房间、密码哈希和房主凭据。可通过 `PETHOP_EMPTY_ROOM_TTL_MS` 调整，设为 `0` 可立即注销。
 - 房间只保存在当前 Node.js 进程内；服务重启后全部消失。
 - 控制面目录和房间节点均不使用 PostgreSQL、Redis、磁盘快照、leader 接管或断线恢复。
 
@@ -77,13 +77,13 @@ npm run server
 | `PETHOP_ROOM_SERVER_HOST` | `0.0.0.0` | 房间节点监听地址 |
 | `PETHOP_ROOM_SERVER_PORT` | `17001` | 房间节点 HTTP/WS 端口 |
 | `PETHOP_ROOM_SECRET` | 启动时随机生成 | 带密码房间的连接票据签名密钥 |
-| `PETHOP_EMPTY_ROOM_TTL_MS` | `60000` | 最后一人离开后的空房重连窗口（毫秒） |
+| `PETHOP_EMPTY_ROOM_TTL_MS` | `180000` | 最后一人离开后的空房重连窗口（毫秒） |
 | `PETHOP_PENDING_ROOM_TTL_MS` | `300000` | 从未加入的房间元数据保留毫秒数 |
 | `PETHOP_CONNECTION_TICKET_TTL_MS` | `300000` | 带密码房间的 WebSocket 连接票据有效期 |
 
 无密码房间不签发连接票据，客户端直接复用裸地址重连。带密码房间的票据只限制 WebSocket 握手开始时间，不限制已建立连接的持续时间；自动重连时会通过房间节点或控制面重新签发。密码只保留在当前进程内存中。房间节点和桌面端使用双向 ping/pong 清理半断开连接。
 
-生产环境应在反向代理或云负载均衡器处终止 TLS，对外只提供 `https://` 和 `wss://`。
+生产控制面应在反向代理或云负载均衡器处终止 TLS，对外提供 `https://api.pet-hop.online`。当前房间节点暂不配置域名：控制面使用 `http://<房间公网 IPv4>:<端口>` 注册节点，并向桌面端返回对应的 `ws://` 房间地址。该方式不提供传输加密，只适合当前阶段的受控测试；以后为房间节点配置域名和证书时，应再升级为 `https://` / `wss://`。
 
 ## Go 实现建议
 
@@ -92,7 +92,7 @@ Go 适合承载独立的房间数据面：goroutine 与成熟的网络库便于�
 推荐的演进方式：
 
 1. 保留控制面 HTTP 契约：`/v1/auth/login`、`/v1/rooms`、连接信息接口和 `/healthz` 的输入输出保持兼容。
-2. 保留 WebSocket 协议 v4：Go 节点必须继续执行 `hello` 前置认证、`ownerId/petId` 绑定、`seq` 单调性、`eventId` 去重和消息大小限制。
+2. 保留 WebSocket 协议 v5：Go 节点必须继续执行 `hello` 前置认证、`ownerId/petId` 绑定、`seq` 单调性、`eventId` 去重和消息大小限制。
 3. 先只替换房间数据面：控制面可继续使用现有 Node.js 实现，并在节点池中同时调度 Node 与 Go 节点；客户端不需要感知节点语言。
 4. 为 Go 节点增加一致的互操作测试：使用现有 Node 客户端测试创建、加入、房间隔离、乱序快照、恶意负载、断线清理和游戏事件环路去重。
 5. 再引入共享基础设施：控制面目录和节点租约放入共享存储；限流、账号鉴权、指标、追踪、优雅下线和房间迁移应独立设计，不要依赖进程内 Map。
@@ -103,7 +103,7 @@ Go 适合承载独立的房间数据面：goroutine 与成熟的网络库便于�
 cmd/room-server       进程入口、配置、优雅退出
 internal/httpapi      创建房间、连接信息、健康检查
 internal/ws           升级、读写泵、背压和大小限制
-internal/protocol     协议 v4 解码与校验
+internal/protocol     协议 v5 解码与校验
 internal/room         房间生命周期、广播、缓存与去重
 internal/metrics      连接数、房间数、消息速率和延迟
 ```
@@ -134,12 +134,12 @@ internal/metrics      连接数、房间数、消息速率和延迟
 | `petnet-control` | `PETNET_CONTROL_SSH_HOST` | 控制面机器的 SSH 地址 |
 | `petnet-control` | `PETNET_CONTROL_SSH_PORT` | 可选，默认 `22` |
 | `petnet-control` | `PETNET_CONTROL_HOST_PORT` | 可选，默认 `17000` |
-| `petnet-control` | `PETNET_ROOM_PUBLIC_HOST` | 房间节点的公网 IPv4 或 DNS 名称；若使用 Repository Variable `PETNET_ROOM_SSH_HOST` 可省略 |
-| `petnet-control` | `PETNET_ROOM_PUBLIC_PORT` | 可选，默认 `17001` |
+| `petnet-room` / `petnet-control` | `PETNET_ROOM_PUBLIC_IP` | 房间节点的公网 IPv4；若 `PETNET_ROOM_SSH_HOST` 本身就是 IPv4，可省略 |
+| `petnet-control` | `PETNET_ROOM_PUBLIC_PORT` | 可选，默认依次使用 `PETNET_ROOM_HOST_PORT`、`17001` |
 
-如果两个 workflow 部署到同一台机器，可以只设置一个 Repository Variable `PETNET_SSH_HOST`，两边都会把它作为 SSH 地址，控制面也会把它作为房间节点公网地址。需要分开机器时，再分别设置 `PETNET_ROOM_SSH_HOST`、`PETNET_CONTROL_SSH_HOST` 和必要时的 `PETNET_ROOM_PUBLIC_HOST` 覆盖默认值。
+如果两个 workflow 部署到同一台机器且 `PETNET_SSH_HOST` 是 IPv4，可以只设置这一个 Repository Variable。需要分开机器，或 SSH 地址使用域名时，应分别设置 `PETNET_ROOM_SSH_HOST`、`PETNET_CONTROL_SSH_HOST` 和纯 IPv4 的 `PETNET_ROOM_PUBLIC_IP`。
 
-房间 workflow 将容器端口公开为 `0.0.0.0:${PETNET_ROOM_HOST_PORT}`。控制面拼出 `http://${PETNET_ROOM_PUBLIC_HOST}:${PETNET_ROOM_PUBLIC_PORT}`，并向客户端返回对应的 `ws://` 地址。因此房间机器的云安全组和防火墙必须开放房间端口，控制面机器必须能访问它；桌面客户端需要把控制面地址配置为 `http://控制面公网地址:17000`。这套直连方式没有 TLS，仅适合当前 MVP 测试。正式公网部署仍应在反向代理或负载均衡器处终止 TLS，并把客户端地址升级为 `https://` / `wss://`。
+房间 workflow 将容器端口公开为 `0.0.0.0:${PETNET_ROOM_HOST_PORT}`，并从 GitHub Actions runner 直接请求 `http://${PETNET_ROOM_PUBLIC_IP}:${PETNET_ROOM_HOST_PORT}/healthz` 验证公网可达性。控制面按 `http://${PETNET_ROOM_PUBLIC_IP}:${PETNET_ROOM_PUBLIC_PORT}` 访问节点，并向客户端返回对应的 `ws://` 地址。因此房间机器的云安全组和防火墙必须开放房间端口，控制面机器与桌面客户端都必须能访问它。若启用 `PETNET_ROOM_STANDARD_PORT_PROXY=true`，公开端口改为 HTTP `80`，同时应设置 `PETNET_ROOM_PUBLIC_PORT=80`。
 
 控制面启动时及之后每隔 5 秒拉取每个房间节点的 `/healthz`，记录 `roomCount`、`connectionCount` 和 `pendingRoomCount`。房间节点还输出累计消息/字节数、每秒速率、合帧与背压丢帧数、CPU、RSS/堆内存和事件循环延迟，供容量诊断；当前调度分数仍只使用房间、连接、待加入和并发创建预留。创建房间前会刷新一次状态，只在健康节点中选择荷载最低者；控制面 `/healthz` 会返回各节点最近一次状态及调度分数。
 
@@ -193,6 +193,8 @@ Content-Type: application/json
 
 无密码房间可发送空对象，返回不含 ticket 的裸 WebSocket 路径。带密码房间必须提交正确密码，响应才会包含约 5 分钟有效、仅限该房间的连接票据和 WebSocket 路径。明文密码不会进入 WebSocket URL。
 
+房间节点的 WebSocket 握手会对不存在或已注销的房间返回 `404 Not Found`；房间存在但缺少有效连接票据时返回 `401 Unauthorized`。桌面端直连前还会校验完整房间 ID，首次握手失败后立即清理连接状态且不会进入自动重连。
+
 ### 删除房间密码
 
 ```http
@@ -215,7 +217,7 @@ GET /healthz
 
 ## WebSocket 协议
 
-客户端连接 HTTP API 返回的 WebSocket 路径，然后继续发送现有协议 v4 的 `hello`、`pet.snapshot`、`pet.pose`、`pet.interaction` 和 `game.event`。每个房间内部使用独立的 `PetRelayServer`，状态、素材缓存、事件和游戏会话不会跨房间传播。状态快照按 50 ms 窗口 latest-wins 合并，慢连接可丢弃被新状态替代的帧；可靠互动和游戏事件仍立即发送。
+客户端连接 HTTP API 返回的 WebSocket 路径，然后继续发送现有协议 v5 的 `hello`、`pet.snapshot`、`pet.pose`、`pet.interaction` 和 `game.event`。每个房间内部使用独立的 `PetRelayServer`，状态、素材缓存、事件和游戏会话不会跨房间传播。状态快照按 50 ms 窗口 latest-wins 合并，慢连接可丢弃被新状态替代的帧；可靠互动和游戏事件仍立即发送。房间节点不加载小游戏代码，仅处理通用会话、转发、缓存、压缩和背压。
 
 ## 当前安全边界
 

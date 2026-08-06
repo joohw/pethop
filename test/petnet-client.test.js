@@ -107,3 +107,10 @@ test('petnet server URL accepts only an HTTP server origin', () => {
   assert.throws(() => normalizePetnetServerUrl('ws://rooms.example.com'), /http:\/\//);
   assert.throws(() => normalizePetnetServerUrl('https://rooms.example.com/path'), /服务器根地址/);
 });
+
+test('direct room URLs require a complete room id', () => {
+  assert.throws(
+    () => roomConnectionFromWebSocketUrl('ws://47.97.64.242:17001/v1/rooms/room_JK4R'),
+    /房间不存在/
+  );
+});

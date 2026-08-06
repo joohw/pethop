@@ -1038,16 +1038,6 @@ dd {
   font-weight: 400;
 }
 
-.settings-server-form {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.settings-server-form input {
-  width: min(320px, 38vw);
-}
-
 .toast-region {
   position: fixed;
   z-index: 200;

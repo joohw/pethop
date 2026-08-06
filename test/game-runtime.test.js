@@ -147,7 +147,7 @@ test('runtime joins a remote session with the advertised seed and session id', (
   assert.deepEqual(events.map((event) => event.kind), ['session.join']);
 });
 
-test('runtime restores newer server scene checkpoints and rejects stale ticks', () => {
+test('runtime restores newer creator scene checkpoints and rejects stale ticks', () => {
   const applied = [];
   const registry = new GameRegistry();
   registry.register('runner', () => ({
@@ -172,11 +172,11 @@ test('runtime restores newer server scene checkpoints and rejects stale ticks', 
     sessionId: 'shared-runner',
     seq,
     kind: 'state',
-    actorPetId: 'server:relay',
-    actorOwnerId: 'server:relay',
+    actorPetId: 'host-pet',
+    actorOwnerId: 'host-owner',
     payload: {
       scope: 'scene',
-      authority: 'server',
+      authority: 'creator',
       version: 1,
       sceneTick,
       snapshot: { sceneTick }
@@ -190,39 +190,27 @@ test('runtime restores newer server scene checkpoints and rejects stale ticks', 
   assert.deepEqual(applied, [480, 600]);
 });
 
-test('scene creator never exposes checkpoints and accepts server authority', () => {
-  const applied = [];
+test('scene creator publishes client-owned checkpoints', () => {
+  const events = [];
+  let sceneTick = 12;
   const registry = new GameRegistry();
   registry.register('runner', () => ({
-    exportSceneState: () => ({ version: 1, sceneTick: 12 }),
-    applySceneState: (snapshot) => {
-      applied.push(snapshot.sceneTick);
-      return true;
-    }
+    exportSceneState: () => ({ version: 1, sceneTick }),
+    update: () => { sceneTick += 1; }
   }));
   const runtime = new GameModeRuntime({
     registry,
-    makeSessionId: () => 'host-session'
+    makeSessionId: () => 'host-session',
+    publish: (event) => events.push(event),
+    sceneStateIntervalSeconds: 0.2
   });
-  runtime.start('runner', { seed: 1, announce: false });
+  runtime.start('runner', { seed: 1 });
 
-  assert.equal(runtime.sceneStatePayload, undefined);
-  assert.equal(runtime.receive({
-    gameId: 'runner',
-    sessionId: 'host-session',
-    seq: 1,
-    kind: 'state',
-    actorPetId: 'server:relay',
-    actorOwnerId: 'server:relay',
-    payload: {
-      scope: 'scene',
-      authority: 'server',
-      version: 1,
-      sceneTick: 20,
-      snapshot: { sceneTick: 20 }
-    }
-  }), true);
-  assert.deepEqual(applied, [20]);
+  assert.deepEqual(events.map((event) => event.kind), ['session.start', 'state']);
+  assert.equal(events.at(-1).payload.authority, 'creator');
+  assert.equal(events.at(-1).payload.sceneTick, 12);
+  runtime.update(0.2);
+  assert.equal(events.at(-1).payload.sceneTick, 13);
 });
 
 test('runtime converges an already-started game to the advertised session', () => {

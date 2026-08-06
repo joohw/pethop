@@ -50,10 +50,6 @@ export interface PetnetRoomConnection {
   websocketUrl: string;
 }
 
-export interface PetnetSettings {
-  serverUrl: string;
-}
-
 export interface PetnetRoomRequest {
   password?: string;
 }

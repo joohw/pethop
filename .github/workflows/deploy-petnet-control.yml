@@ -29,8 +29,8 @@ jobs:
       SSH_HOST: ${{ vars.PETNET_CONTROL_SSH_HOST || vars.PETNET_SSH_HOST }}
       SSH_PORT: ${{ vars.PETNET_CONTROL_SSH_PORT || '22' }}
       CONTROL_HOST_PORT: ${{ vars.PETNET_CONTROL_HOST_PORT || '17000' }}
-      ROOM_PUBLIC_HOST: ${{ vars.PETNET_ROOM_PUBLIC_HOST || vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST || vars.PETNET_CONTROL_SSH_HOST }}
-      ROOM_PUBLIC_PORT: ${{ vars.PETNET_ROOM_PUBLIC_PORT || '17001' }}
+      ROOM_PUBLIC_IP: ${{ vars.PETNET_ROOM_PUBLIC_IP || vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST || vars.PETNET_CONTROL_SSH_HOST }}
+      ROOM_PUBLIC_PORT: ${{ vars.PETNET_ROOM_PUBLIC_PORT || vars.PETNET_ROOM_HOST_PORT || '17001' }}
       IMAGE_TAG: ${{ inputs.image_tag }}
     steps:
       - uses: actions/checkout@v5
@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           test -f server/Dockerfile
           test -f server/main-server/main.js
-          for name in DOCKER_REGISTRY DOCKER_USERNAME DOCKER_PASSWORD SSH_USERNAME SSH_PASSWORD SSH_HOST CONTROL_HOST_PORT ROOM_PUBLIC_HOST ROOM_PUBLIC_PORT; do
+          for name in DOCKER_REGISTRY DOCKER_USERNAME DOCKER_PASSWORD SSH_USERNAME SSH_PASSWORD SSH_HOST CONTROL_HOST_PORT ROOM_PUBLIC_IP ROOM_PUBLIC_PORT; do
             if [[ -z "${!name:-}" ]]; then
               echo "::error::Missing required deployment configuration: ${name}"
               exit 1
@@ -53,10 +53,17 @@ jobs:
               exit 1
             fi
           done
-          if [[ "$ROOM_PUBLIC_HOST" == *"://"* || "$ROOM_PUBLIC_HOST" == */* ]]; then
-            echo "::error::PETNET_ROOM_PUBLIC_HOST must be a public IPv4 address or DNS name without a scheme or path"
+          if [[ ! "$ROOM_PUBLIC_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+            echo "::error::PETNET_ROOM_PUBLIC_IP must be an IPv4 address without a scheme, port, or path"
             exit 1
           fi
+          IFS='.' read -r -a room_ip_octets <<< "$ROOM_PUBLIC_IP"
+          for octet in "${room_ip_octets[@]}"; do
+            if (( 10#$octet > 255 )); then
+              echo "::error::PETNET_ROOM_PUBLIC_IP contains an invalid IPv4 octet"
+              exit 1
+            fi
+          done
 
       - name: Check server code
         shell: bash
@@ -83,19 +90,19 @@ jobs:
           DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
           IMAGE_TAG: ${{ inputs.image_tag }}
           CONTROL_HOST_PORT: ${{ vars.PETNET_CONTROL_HOST_PORT || '17000' }}
-          ROOM_PUBLIC_HOST: ${{ vars.PETNET_ROOM_PUBLIC_HOST || vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST || vars.PETNET_CONTROL_SSH_HOST }}
-          ROOM_PUBLIC_PORT: ${{ vars.PETNET_ROOM_PUBLIC_PORT || '17001' }}
+          ROOM_PUBLIC_IP: ${{ vars.PETNET_ROOM_PUBLIC_IP || vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST || vars.PETNET_CONTROL_SSH_HOST }}
+          ROOM_PUBLIC_PORT: ${{ vars.PETNET_ROOM_PUBLIC_PORT || vars.PETNET_ROOM_HOST_PORT || '17001' }}
         with:
           host: ${{ vars.PETNET_CONTROL_SSH_HOST || vars.PETNET_SSH_HOST }}
           port: ${{ vars.PETNET_CONTROL_SSH_PORT || '22' }}
           username: ${{ secrets.SSH_USERNAME }}
           password: ${{ secrets.SSH_PASSWORD }}
-          envs: DOCKER_REGISTRY,DOCKER_USERNAME,DOCKER_PASSWORD,IMAGE_TAG,CONTROL_HOST_PORT,ROOM_PUBLIC_HOST,ROOM_PUBLIC_PORT
+          envs: DOCKER_REGISTRY,DOCKER_USERNAME,DOCKER_PASSWORD,IMAGE_TAG,CONTROL_HOST_PORT,ROOM_PUBLIC_IP,ROOM_PUBLIC_PORT
           command_timeout: 20m
           script: |
             set -eu
             IMAGE="${DOCKER_REGISTRY}/pethop-petnet:${IMAGE_TAG:-latest}"
-            ROOM_SERVER_URL="http://${ROOM_PUBLIC_HOST}:${ROOM_PUBLIC_PORT}"
+            ROOM_SERVER_URL="http://${ROOM_PUBLIC_IP}:${ROOM_PUBLIC_PORT}"
             printf '%s' "$DOCKER_PASSWORD" | docker login "$DOCKER_REGISTRY" -u "$DOCKER_USERNAME" --password-stdin
             pull_succeeded=0
             for attempt in 1 2 3; do

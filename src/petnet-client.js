@@ -3,7 +3,7 @@ const REQUEST_TIMEOUT_MS = 8000;
 const ERROR_MESSAGES = new Map([
   ['invalid-room-password', '房间密码错误'],
   ['invalid-owner-token', '房主凭据无效'],
-  ['room-not-found', '房间不存在或已经注销'],
+  ['room-not-found', '房间不存在'],
   ['invalid-password', '房间密码无效'],
   ['request-too-large', '请求内容过大'],
   ['login-required', '请先登录宠联网'],
@@ -63,7 +63,7 @@ function roomConnectionFromWebSocketUrl(value) {
     throw new Error('宠联网房间 WebSocket 地址无效');
   }
   const match = /^\/v1\/rooms\/(room_[A-Za-z0-9_-]{20,64})$/.exec(websocket.pathname);
-  if (!match) throw new Error('宠联网房间 WebSocket 地址缺少有效房间 ID');
+  if (!match) throw new Error('房间不存在');
   const roomServerUrl = new URL(websocket.toString());
   roomServerUrl.protocol = websocket.protocol === 'wss:' ? 'https:' : 'http:';
   roomServerUrl.pathname = '/';

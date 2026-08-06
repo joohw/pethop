@@ -19,8 +19,6 @@ contextBridge.exposeInMainWorld('pethopAdmin', {
   disconnectLanPeer: (userId) => ipcRenderer.invoke('network:lan-disconnect-peer', userId),
   connectPetnetUrl: (value) => ipcRenderer.invoke('petnet:connect-url', value),
   disconnectPetnet: () => ipcRenderer.invoke('petnet:disconnect'),
-  getPetnetSettings: () => ipcRenderer.invoke('petnet:get-settings'),
-  setPetnetServerUrl: (value) => ipcRenderer.invoke('petnet:set-server-url', value),
   createPetnetRoom: (options) => ipcRenderer.invoke('petnet:create-room', options),
   joinPetnetRoom: (options) => ipcRenderer.invoke('petnet:join-room', options),
   removePetnetRoomPassword: (options) =>

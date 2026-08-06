@@ -4,12 +4,14 @@ const { randomUUID } = require('node:crypto');
 const { WebSocket } = require('ws');
 const { PROTOCOL_VERSION } = require('../src/network-manager');
 const {
+  DEFAULT_EMPTY_ROOM_TTL_MS,
   DEFAULT_PORT,
   createEphemeralRoomServer
 } = require('../server/room-server/room-server');
 
 test('petnet room node uses its independent port by default', () => {
   assert.equal(DEFAULT_PORT, 17001);
+  assert.equal(DEFAULT_EMPTY_ROOM_TTL_MS, 3 * 60 * 1000);
 });
 
 function waitUntil(predicate, timeoutMs = 2000) {
@@ -273,7 +275,7 @@ test('ephemeral room server rejects an unknown room even when a token is present
       socket.once('open', () => reject(new Error('invalid token was accepted')));
       socket.once('error', () => {});
     });
-    assert.equal(statusCode, 401);
+    assert.equal(statusCode, 404);
     assert.equal(roomServer.registry.status().roomCount, 0);
   } finally {
     await roomServer.close();

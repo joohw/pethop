@@ -239,23 +239,19 @@ async function main() {
       kind: 'session.start',
       payload: { seed: 20260729 }
     }), true);
-    const progressedSceneSeen = waitFor((done) => {
-      poseOnlyHost.on('game-event', (event) => {
-        if (event.sessionId === 'late-session' &&
-            event.kind === 'state' &&
-            event.payload?.scope === 'scene' &&
-            event.payload.sceneTick > 0) done(event);
-      });
-    });
     assert.equal(poseOnlyHost.sendGameEvent({
       gameId: 'ski-adventure',
       sessionId: 'late-session',
       seq: 2,
-      kind: 'input',
-      payload: { control: 'jump', phase: 'trigger' }
+      kind: 'state',
+      payload: {
+        scope: 'scene',
+        authority: 'creator',
+        version: 1,
+        sceneTick: 480,
+        snapshot: { sceneTick: 480, distance: 3040 }
+      }
     }), true);
-    const progressedScene = await progressedSceneSeen;
-    assert.equal(progressedScene.payload.authority, 'server');
     const latePoseSeen = waitFor((done) => {
       lateClient.on('remote-pet-pose', (remotePose) => {
         if (remotePose.petId === poseOnlyHost.identity.petId) done(remotePose);
@@ -282,9 +278,9 @@ async function main() {
     assert.ok(latePose.asset.profile.animations['move-up']);
     assert.equal(lateSession.kind, 'session.start');
     assert.equal(lateSession.payload.seed, 20260729);
-    assert.equal(lateSceneState.payload.authority, 'server');
-    assert.equal(lateSceneState.payload.sceneTick > 0, true);
-    assert.equal(lateSceneState.payload.snapshot.distance > 0, true);
+    assert.equal(lateSceneState.payload.authority, 'creator');
+    assert.equal(lateSceneState.payload.sceneTick, 480);
+    assert.equal(lateSceneState.payload.snapshot.distance, 3040);
     assert.equal(poseOnlyHost.activeSceneStates.size, 1);
     assert.equal(lateClient.sendGameEvent({
       gameId: 'ski-adventure',
@@ -293,18 +289,8 @@ async function main() {
       kind: 'session.join',
       payload: { creatorPetId: poseOnlyHost.identity.petId }
     }), true);
-    await waitUntil(() => poseOnlyHost.relayServer.sceneCoordinator.hasParticipant(
-      'ski-adventure',
-      'late-session',
-      lateClient.identity.petId
-    ));
-    const continuedStateSeen = waitFor((done) => {
-      lateClient.on('game-event', (event) => {
-        if (event.sessionId === 'late-session' &&
-            event.kind === 'state' &&
-            event.payload?.sceneTick > lateSceneState.payload.sceneTick) done(event);
-      });
-    });
+    await waitUntil(() => poseOnlyHost.relayServer.gameSessionParticipants
+      .get('ski-adventure')?.has(lateClient.identity.petId));
     assert.equal(poseOnlyHost.sendGameEvent({
       gameId: 'ski-adventure',
       sessionId: 'late-session',
@@ -312,18 +298,10 @@ async function main() {
       kind: 'session.end',
       payload: { reason: 'creator-left' }
     }), true);
-    assert.equal((await continuedStateSeen).payload.authority, 'server');
     assert.equal(
       poseOnlyHost.relayServer.activeGameSessions.has('ski-adventure'),
       true
     );
-    const serverEndSeen = waitFor((done) => {
-      lateClient.on('game-event', (event) => {
-        if (event.sessionId === 'late-session' &&
-            event.kind === 'session.end' &&
-            event.actorPetId.startsWith('server:')) done(event);
-      });
-    });
     assert.equal(lateClient.sendGameEvent({
       gameId: 'ski-adventure',
       sessionId: 'late-session',
@@ -331,7 +309,7 @@ async function main() {
       kind: 'session.end',
       payload: { reason: 'last-player-left' }
     }), true);
-    await serverEndSeen;
+    await waitUntil(() => !poseOnlyHost.relayServer.activeGameSessions.has('ski-adventure'));
     assert.equal(poseOnlyHost.relayServer.activeGameSessions.size, 0);
     assert.equal(poseOnlyHost.relayServer.activeSceneStates.size, 0);
 

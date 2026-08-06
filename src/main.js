@@ -39,6 +39,7 @@ const { discoverBuiltInPets } = require('./built-in-pets');
 
 const isWindows = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
+const PRODUCTION_PETNET_CONTROL_SERVER_URL = 'https://api.pet-hop.online';
 const DEFAULT_BUILT_IN_PET_ID = 'orange-owl';
 const BUILT_IN_PETS = discoverBuiltInPets(
   path.join(__dirname, '..', 'assets', 'pets'),
@@ -61,7 +62,7 @@ let tray;
 let managementWindow;
 let networkManager;
 let lanDiscoveryEnabled = true;
-let petnetControlServerUrl = 'http://127.0.0.1:17000';
+let petnetControlServerUrl = PRODUCTION_PETNET_CONTROL_SERVER_URL;
 let lanDiscoveryToggleOperation = Promise.resolve();
 let petProfile;
 let petProfileSelection = { kind: 'built-in', id: DEFAULT_BUILT_IN_PET_ID };
@@ -239,12 +240,12 @@ function loadLanDiscoveryEnabled() {
 }
 
 function loadPetnetControlServerUrl() {
-  try {
-    const saved = JSON.parse(fs.readFileSync(networkSettingsPath(), 'utf8'));
-    return normalizePetnetServerUrl(saved.petnetControlServerUrl);
-  } catch {
-    return 'http://127.0.0.1:17000';
-  }
+  if (app.isPackaged) return PRODUCTION_PETNET_CONTROL_SERVER_URL;
+  const environmentUrl = String(
+    process.env.PETHOP_PETNET_CONTROL_SERVER_URL || ''
+  ).trim();
+  if (environmentUrl) return normalizePetnetServerUrl(environmentUrl);
+  return PRODUCTION_PETNET_CONTROL_SERVER_URL;
 }
 
 function saveNetworkSettings() {
@@ -252,7 +253,7 @@ function saveNetworkSettings() {
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
   fs.writeFileSync(
     settingsPath,
-    JSON.stringify({ lanDiscoveryEnabled, petnetControlServerUrl }, null, 2),
+    JSON.stringify({ lanDiscoveryEnabled }, null, 2),
     'utf8'
   );
 }
@@ -1148,59 +1149,13 @@ function createOverlay() {
             headerHeights.push(headerHeight());
             const settingsReady =
               window.location.hash === '#/settings' &&
-              document.querySelector('.settings-server-form input')?.value ===
-                'http://127.0.0.1:17000';
-            const settingsInput = document.querySelector('.settings-server-form input');
-            const settingsForm = document.querySelector('.settings-server-form');
-            settingsInput.value = 'ftp://invalid.example';
-            settingsInput.dispatchEvent(new Event('input', { bubbles: true }));
-            settingsForm.requestSubmit();
-            await new Promise((resolve) => setTimeout(resolve, 120));
-            const errorToast = document.querySelector('.global-toast');
-            const errorToastStyle = errorToast ? getComputedStyle(errorToast) : null;
-            const errorToastSnapshot = {
-              text: errorToast?.textContent || null,
-              background: errorToastStyle?.backgroundColor || null,
-              color: errorToastStyle?.color || null,
-              hasIcon: Boolean(errorToast?.querySelector('svg')),
-              isError: Boolean(errorToast?.classList.contains('error'))
-            };
-            const errorToastReady =
-              errorToastSnapshot.text?.includes('宠联网') &&
-              !errorToastSnapshot.hasIcon &&
-              errorToastSnapshot.isError &&
-              errorToastSnapshot.background === 'rgb(40, 33, 31)' &&
-              errorToastSnapshot.color === 'rgb(255, 245, 242)';
-            settingsInput.value = 'http://127.0.0.1:17000';
-            settingsInput.dispatchEvent(new Event('input', { bubbles: true }));
-            settingsForm.requestSubmit();
-            await new Promise((resolve) => setTimeout(resolve, 120));
-            const successToast = document.querySelector('.global-toast');
-            const successToastStyle = successToast ? getComputedStyle(successToast) : null;
-            const successToastSnapshot = {
-              text: successToast?.textContent || null,
-              background: successToastStyle?.backgroundColor || null,
-              color: successToastStyle?.color || null,
-              hasIcon: Boolean(successToast?.querySelector('svg')),
-              isError: Boolean(successToast?.classList.contains('error'))
-            };
-            const successToastReady =
-              successToastSnapshot.text?.includes('已保存') &&
-              !successToastSnapshot.hasIcon &&
-              !successToastSnapshot.isError &&
-              successToastSnapshot.background === 'rgb(29, 36, 33)' &&
-              successToastSnapshot.color === 'rgb(244, 248, 245)';
+              !document.body.innerText.includes('宠联网主服务器');
             return {
               networkReady: petnetReady && petnetDirectReady && lanReady,
               petProfileReady,
               petsReady,
               detailReady,
               settingsReady,
-              globalToastReady: errorToastReady && successToastReady,
-              globalToastDebug: {
-                error: errorToastSnapshot,
-                success: successToastSnapshot
-              },
               headerHeightReady: headerHeights.every((height) => height === 96),
               updateReady:
                 document.querySelector('.sidebar-update')?.textContent.includes('更新 v9.9.9'),
@@ -1208,8 +1163,6 @@ function createOverlay() {
                 typeof window.pethopAdmin?.listPets === 'function' &&
                 typeof window.pethopAdmin?.setLanDiscoveryEnabled === 'function' &&
                 typeof window.pethopAdmin?.disconnectPetnet === 'function' &&
-                typeof window.pethopAdmin?.getPetnetSettings === 'function' &&
-                typeof window.pethopAdmin?.setPetnetServerUrl === 'function' &&
                 typeof window.pethopAdmin?.getDesktopUpdateStatus === 'function' &&
                 typeof window.pethopAdmin?.installDesktopUpdate === 'function'
             };
@@ -1219,7 +1172,6 @@ function createOverlay() {
               !managementState.petsReady ||
               !managementState.detailReady ||
               !managementState.settingsReady ||
-              !managementState.globalToastReady ||
               !managementState.headerHeightReady ||
               !managementState.updateReady ||
               !managementState.apiReady) {
@@ -1681,20 +1633,6 @@ ipcMain.handle('network:lan-disconnect-peer', (_event, userId) => {
   }
 });
 
-ipcMain.handle('petnet:get-settings', () => ({
-  serverUrl: petnetControlServerUrl
-}));
-
-ipcMain.handle('petnet:set-server-url', (_event, value) => {
-  try {
-    petnetControlServerUrl = normalizePetnetServerUrl(value);
-    saveNetworkSettings();
-    return { ok: true, value: { serverUrl: petnetControlServerUrl } };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
 async function loginToPetnet() {
   if (!networkManager) throw new Error('网络服务尚未初始化');
   return loginPetnet({
@@ -1706,19 +1644,12 @@ async function loginToPetnet() {
 
 async function connectToPetnetServer(value, { refreshUrl = null } = {}) {
   if (!networkManager) throw new Error('网络服务尚未初始化');
-  const url = networkManager.connectPetnetServer(value, { refreshUrl });
-  await networkManager.waitForOutboundOpen(url);
-  return url;
+  return networkManager.connectPetnetServerAndWait(value, { refreshUrl });
 }
 
-function directPetnetRefreshUrl(value) {
-  try {
-    const connection = roomConnectionFromWebSocketUrl(value);
-    if (!connection.hasTicket) return async () => connection.websocketUrl;
-    return async () => (await issuePetnetRoomTicket(connection)).websocketUrl;
-  } catch {
-    return null;
-  }
+function directPetnetRefreshUrl(connection) {
+  if (!connection.hasTicket) return async () => connection.websocketUrl;
+  return async () => (await issuePetnetRoomTicket(connection)).websocketUrl;
 }
 
 function managedPetnetRefreshUrl({ roomId, password }) {
@@ -1739,10 +1670,11 @@ ipcMain.handle('petnet:connect-url', async (_event, value) => {
     if (typeof value !== 'string' || value.length > 2048) {
       throw new Error('宠联网房间地址无效');
     }
+    const connection = roomConnectionFromWebSocketUrl(value);
     return {
       ok: true,
-      url: await connectToPetnetServer(value, {
-        refreshUrl: directPetnetRefreshUrl(value)
+      url: await connectToPetnetServer(connection.websocketUrl, {
+        refreshUrl: directPetnetRefreshUrl(connection)
       })
     };
   } catch (error) {

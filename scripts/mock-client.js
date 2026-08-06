@@ -30,7 +30,11 @@ const asset = {
 
 const socket = new WebSocket(targetUrl, {
   maxPayload: 1024 * 1024,
-  perMessageDeflate: false
+  perMessageDeflate: {
+    threshold: 1024,
+    clientNoContextTakeover: true,
+    serverNoContextTakeover: true
+  }
 });
 
 let sequence = 0;
@@ -91,7 +95,7 @@ function sendSnapshot() {
 socket.on('open', () => {
   send({
     type: 'hello',
-    protocolVersion: 4,
+    protocolVersion: 5,
     userId,
     petId,
     displayName: '模拟访客',

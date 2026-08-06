@@ -122,7 +122,7 @@ test('relay server can disconnect every authenticated socket for one user', () =
   ]);
 });
 
-test('relay keeps the first server-owned session for each game id', () => {
+test('relay keeps the first generic session for each game id', () => {
   const relay = new PetRelayServer();
   const broadcasts = [];
   const replies = [];
@@ -151,7 +151,7 @@ test('relay keeps the first server-owned session for each game id', () => {
     start('session-a', 'pet-b', 'owner-b')
   ), false);
   assert.equal(relay.activeGameSessions.get('runner').sessionId, 'session-z');
-  assert.equal(broadcasts.length, 2);
+  assert.equal(broadcasts.length, 1);
   assert.equal(replies.at(-1).socket, socketB);
   assert.equal(replies.at(-1).message.event.sessionId, 'session-z');
 });
@@ -192,16 +192,17 @@ test('relay can run one progress per different game id', () => {
   assert.equal(replies.length, 0);
 });
 
-test('relay publishes and caches its own scene checkpoints', () => {
+test('relay forwards and caches client state without knowing the game implementation', () => {
   const relay = new PetRelayServer();
   const broadcasts = [];
+  const replies = [];
   relay.broadcast = (message) => broadcasts.push(message);
-  relay.send = () => {};
+  relay.send = (_socket, message) => replies.push(message);
   const socket = { meta: { userId: 'owner-a', petId: 'pet-a' } };
   const start = {
     eventId: 'start',
-    gameId: 'runner',
-    sessionId: 'shared-runner',
+    gameId: 'future-minigame',
+    sessionId: 'future-session',
     actorPetId: 'pet-a',
     actorOwnerId: 'owner-a',
     seq: 1,
@@ -211,30 +212,35 @@ test('relay publishes and caches its own scene checkpoints', () => {
   };
 
   assert.equal(relay.acceptGameEvent(socket, start), true);
-  const initial = relay.activeSceneStates.get('runner');
-  assert.equal(initial.actorPetId.startsWith('server:'), true);
-  assert.equal(initial.payload.authority, 'server');
-  assert.equal(initial.payload.sceneTick, 0);
+  const state = {
+    ...start,
+    eventId: 'client-state',
+    seq: 2,
+    kind: 'state',
+    payload: { codec: 'custom-v1', opaqueWorld: { x: 4 } }
+  };
+  assert.equal(relay.acceptGameEvent(socket, state), true);
+  assert.equal(relay.activeSceneStates.get('future-minigame'), state);
+  assert.equal(broadcasts.at(-1).event, state);
   assert.equal(relay.acceptGameEvent(socket, {
-    ...initial,
-    eventId: 'forged-client-checkpoint',
-    actorPetId: 'pet-a',
-    actorOwnerId: 'owner-a',
-    seq: 2
+    ...state,
+    eventId: 'stale-client-state'
   }), false);
-  assert.equal(
-    relay.activeSceneStates.get('runner').eventId,
-    initial.eventId
-  );
-  assert.equal(
-    broadcasts.filter((message) =>
-      message.event?.payload?.authority === 'server'
-    ).length,
-    1
-  );
+
+  const guestSocket = { meta: { userId: 'guest', petId: 'guest-pet' } };
+  assert.equal(relay.acceptGameEvent(guestSocket, {
+    ...start,
+    eventId: 'join',
+    actorPetId: 'guest-pet',
+    actorOwnerId: 'guest',
+    seq: 1,
+    kind: 'session.join',
+    payload: {}
+  }), true);
+  assert.equal(replies.at(-1).event, state);
 });
 
-test('server scene continues after its creator leaves while a guest remains', () => {
+test('relay tracks generic session participants without running a game loop', () => {
   const relay = new PetRelayServer();
   relay.broadcast = () => {};
   relay.send = () => {};
@@ -264,7 +270,6 @@ test('server scene continues after its creator leaves while a guest remains', ()
   });
 
   assert.equal(relay.acceptGameEvent(hostSocket, start), true);
-  assert.notEqual(relay.sceneTimer, null);
   assert.equal(relay.acceptGameEvent(
     guestSocket,
     event('session.join', 'guest-pet', 'guest-owner', 1, {})
@@ -276,9 +281,6 @@ test('server scene continues after its creator leaves while a guest remains', ()
       phase: 'trigger'
     })
   ), true);
-  relay.sceneCoordinator.advanceBy(1);
-  const beforeLeave = relay.activeSceneStates.get('runner').payload.sceneTick;
-  assert.equal(beforeLeave > 0, true);
   assert.equal(relay.acceptGameEvent(
     hostSocket,
     event('session.end', 'host-pet', 'host-owner', 3, {
@@ -286,11 +288,7 @@ test('server scene continues after its creator leaves while a guest remains', ()
     })
   ), true);
   assert.equal(relay.activeGameSessions.has('runner'), true);
-  relay.sceneCoordinator.advanceBy(0.5);
-  assert.equal(
-    relay.activeSceneStates.get('runner').payload.sceneTick > beforeLeave,
-    true
-  );
+  assert.deepEqual([...relay.gameSessionParticipants.get('runner')], ['guest-pet']);
   assert.equal(relay.acceptGameEvent(
     guestSocket,
     event('session.end', 'guest-pet', 'guest-owner', 2, {
@@ -299,7 +297,7 @@ test('server scene continues after its creator leaves while a guest remains', ()
   ), true);
   assert.equal(relay.activeGameSessions.has('runner'), false);
   assert.equal(relay.activeSceneStates.has('runner'), false);
-  assert.equal(relay.sceneTimer, null);
+  assert.equal(relay.gameSessionParticipants.has('runner'), false);
 });
 
 function manager(userId = 'device-a') {
@@ -711,10 +709,18 @@ test('disconnecting petnet closes only the active petnet connection', () => {
   const petnetUrl = 'wss://rooms.example.com/v1/rooms/room_example?ticket=test';
   const lanUrl = 'ws://192.168.1.20:17654';
   const closed = [];
+  const petnetSession = {
+    stopped: false,
+    timer: null,
+    reconnecting: false,
+    lastError: '连接失去响应'
+  };
+  network.petnetSession = petnetSession;
   network.gameServerUrl = petnetUrl;
   network.outbound.set(petnetUrl, {
     readyState: 1,
-    meta: { networkMode: 'petnet' },
+    lastError: '连接失去响应',
+    meta: { networkMode: 'petnet', petnetSession },
     close: (code, reason) => closed.push({ url: petnetUrl, code, reason })
   });
   network.outbound.set(lanUrl, {
@@ -726,6 +732,35 @@ test('disconnecting petnet closes only the active petnet connection', () => {
   assert.equal(network.disconnectPetnetServer(), true);
   assert.equal(network.gameServerUrl, null);
   assert.deepEqual(closed, [{ url: petnetUrl, code: 1000, reason: 'user-disconnect' }]);
+  assert.equal(petnetSession.stopped, true);
+  assert.equal(network.outbound.has(petnetUrl), false);
+  assert.equal(network.outbound.has(lanUrl), true);
+});
+
+test('failed initial petnet connection is removed instead of reconnecting', async () => {
+  const network = manager('device-a');
+  const url = 'wss://rooms.example.com/v1/rooms/room_missing12345678901234';
+  const closed = [];
+  network.connect = (value, metadata) => {
+    network.outbound.set(value, {
+      readyState: 0,
+      lastError: 'Unexpected server response: 404',
+      meta: metadata,
+      close: (code, reason) => closed.push({ code, reason })
+    });
+    return value;
+  };
+  network.waitForOutboundOpen = async () => {
+    throw new Error('Unexpected server response: 404');
+  };
+
+  await assert.rejects(
+    network.connectPetnetServerAndWait(url),
+    /房间不存在/
+  );
+  assert.equal(network.petnetSession, null);
+  assert.equal(network.outbound.has(url), false);
+  assert.deepEqual(closed, [{ code: 1000, reason: 'user-disconnect' }]);
 });
 
 test('waiting for a petnet connection resolves only after the socket opens', async () => {

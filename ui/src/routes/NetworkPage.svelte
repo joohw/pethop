@@ -93,6 +93,7 @@
       return;
     }
     currentRoom = null;
+    showToast('已退出房间');
   }
 
   async function togglePeer(userId: string, connected: boolean) {
@@ -391,6 +392,7 @@
                 <div class="dialog-actions">
                   <Dialog.Close
                     class="button"
+                    type="button"
                     disabled={pendingAction === 'create-room'}
                   >
                     取消
@@ -475,6 +477,7 @@
                   <div class="dialog-actions">
                     <Dialog.Close
                       class="button"
+                      type="button"
                       disabled={pendingAction === 'join-room'}
                     >
                       取消

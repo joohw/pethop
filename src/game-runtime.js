@@ -157,12 +157,14 @@
       publish = () => {},
       makeSessionId = defaultSessionId,
       localPetId = 'local',
+      sceneStateIntervalSeconds = 0.2,
       onExit = () => {}
     }) {
       this.registry = registry;
       this.publish = publish;
       this.makeSessionId = makeSessionId;
       this.localPetId = localPetId;
+      this.sceneStateIntervalSeconds = sceneStateIntervalSeconds;
       this.onExit = onExit;
       this.active = null;
     }
@@ -190,12 +192,16 @@
         localEventSeq: 0,
         remoteEventSeq: new Map(),
         latestSceneTick: -1,
+        sceneAuthorityPetId: options.authorityPetId || this.localPetId,
+        publishesSceneState: options.publishSceneState ?? options.announce !== false,
+        sceneStateElapsed: 0,
         pets,
         game
       };
       game.start?.();
       if (options.announce !== false) {
         this.emit('session.start', { seed, rules: game.rules?.() || {} });
+        this.publishSceneState();
       }
       return this.active;
     }
@@ -246,7 +252,30 @@
     }
 
     update(dt) {
-      this.active?.game.update?.(dt);
+      if (!this.active) return;
+      this.active.game.update?.(dt);
+      if (!this.active) return;
+      if (!this.active.publishesSceneState) return;
+      this.active.sceneStateElapsed += Math.max(0, Number(dt) || 0);
+      if (this.active.sceneStateElapsed < this.sceneStateIntervalSeconds) return;
+      this.active.sceneStateElapsed %= this.sceneStateIntervalSeconds;
+      this.publishSceneState();
+    }
+
+    publishSceneState() {
+      if (!this.active?.publishesSceneState ||
+          typeof this.active.game.exportSceneState !== 'function') return false;
+      const snapshot = this.active.game.exportSceneState();
+      const sceneTick = Number(snapshot?.sceneTick);
+      if (!snapshot || !Number.isInteger(sceneTick) || sceneTick < 0) return false;
+      this.emit('state', {
+        scope: 'scene',
+        authority: 'creator',
+        version: 1,
+        sceneTick,
+        snapshot
+      });
+      return true;
     }
 
     draw(context) {
@@ -277,6 +306,8 @@
       this.start(event.gameId, {
         announce: false,
         sessionId: event.sessionId,
+        authorityPetId: event.actorPetId || null,
+        publishSceneState: false,
         ...(Number.isInteger(seed) ? { seed } : {})
       });
       this.receive(event);
@@ -314,11 +345,15 @@
         return true;
       }
       if (event.kind === 'session.start' || event.kind === 'session.join') {
+        if (event.kind === 'session.start' && event.actorPetId) {
+          this.active.sceneAuthorityPetId = event.actorPetId;
+        }
         return true;
       }
       if (event.kind === 'state' && event.payload?.scope === 'scene') {
         const tick = Number(event.payload.sceneTick);
-        if (event.payload.authority !== 'server' ||
+        if (event.payload.authority !== 'creator' ||
+            actorKey !== this.active.sceneAuthorityPetId ||
             !Number.isInteger(tick) ||
             tick <= this.active.latestSceneTick ||
             event.payload.version !== 1 ||

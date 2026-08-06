@@ -5,7 +5,7 @@ const { PetRelayServer } = require('../../src/network-manager');
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 17001;
-const DEFAULT_EMPTY_ROOM_TTL_MS = 60 * 1000;
+const DEFAULT_EMPTY_ROOM_TTL_MS = 3 * 60 * 1000;
 const DEFAULT_PENDING_ROOM_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_CONNECTION_TICKET_TTL_MS = 5 * 60 * 1000;
 const MAX_HTTP_BODY_BYTES = 2048;
@@ -394,7 +394,11 @@ function createEphemeralRoomServer({
   const webSockets = new WebSocketServer({
     noServer: true,
     maxPayload: 3 * 1024 * 1024,
-    perMessageDeflate: false
+    perMessageDeflate: {
+      threshold: 1024,
+      clientNoContextTakeover: true,
+      serverNoContextTakeover: true
+    }
   });
 
   const server = http.createServer(async (request, response) => {
@@ -470,8 +474,12 @@ function createEphemeralRoomServer({
       return;
     }
     const room = access.rooms.get(roomId);
-    if (!room || (room.password &&
-        !validRoomToken(secretBuffer, roomId, url.searchParams.get('ticket')))) {
+    if (!room) {
+      rejectUpgrade(socket, 404, 'Not Found');
+      return;
+    }
+    if (room.password &&
+        !validRoomToken(secretBuffer, roomId, url.searchParams.get('ticket'))) {
       rejectUpgrade(socket, 401, 'Unauthorized');
       return;
     }

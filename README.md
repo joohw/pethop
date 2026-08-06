@@ -14,9 +14,9 @@
 - 每个网络状态帧携带当前皮肤的 `assetHash`；远端换宠物时会显示提示，素材更新不会回滚移动状态或场景 tick。
 - 宠物间使用椭圆近似刚体碰撞；远程宠物的位置不会被本机直接改写。
 - 支持 PNG、JPEG、WebP，以及 `.pet.json` / `.zip` 宠物包。
-- 内置 WebSocket 协议 v4，可同步宠物素材、状态、方向、速度、显示器局部归一化坐标和服务器权威场景进度。
+- 内置 WebSocket 协议 v5，可同步宠物素材、状态、方向、速度、显示器局部归一化坐标和客户端场景进度；中继服务器只负责通信转发、状态缓存、合帧、背压和压缩。
 - 远程互动目前只有 `punch` 和 `heart`。
-- 内置确定性跳跃模式和滑雪大冒险；跳跃模式包含下蹲、空中障碍和更强碰撞/落地反馈，滑雪大冒险包含跳台地形、洞穴/桥梁/屋顶场景段、长按空翻、输入缓冲、宽容落地和贴坡障碍。同一服务器上同一种游戏同时只有一个进度，其他玩家不会被强制切换场景，主动进入后会恢复服务器最新 `sceneTick`、地图距离、障碍和随机数状态并立即一起游玩。场景没有房主，创建者退出后仍可继续。
+- 内置确定性跳跃模式和滑雪大冒险；跳跃模式包含下蹲、空中障碍和更强碰撞/落地反馈，滑雪大冒险包含跳台地形、洞穴/桥梁/屋顶场景段、长按空翻、输入缓冲、宽容落地和贴坡障碍。同一服务器上同一种游戏同时只有一个进度，其他玩家不会被强制切换场景，主动进入后会恢复创建者客户端发布的最新 `sceneTick`、地图距离、障碍和随机数状态并立即一起游玩。小游戏规则与动作只存在于客户端，扩展游戏不要求更新服务器。
 - 游戏场景使用按 `petId` 路由的通用输入事件，统一支持瞬时、按住、释放和连续值输入。
 - 默认场景支持自动抓住左右屏幕边缘，并以镜像 Transform 共用一张贴墙姿态。
 - 场景通过 `pet.pose` 分享场景姿态和通用基础姿态；进入游戏后桌面坐标保持不变，未进入同一会话的玩家会在宠物原位置看到具体游戏名称，右键可选择“一起玩”，加入后才按场景坐标显示其他宠物的跳跃、翻转或复活。
@@ -39,7 +39,7 @@ npm start
 npm run dev
 ```
 
-该命令同时启动 Vite、Electron、`127.0.0.1:17000` 宠联网主服务器和 `127.0.0.1:17001` 房间节点。主服务器位于 `server/main-server/`，负责设备会话登录、房间目录、节点荷载采集和调度；房间节点位于 `server/room-server/`，负责实际 HTTP 房间能力、WebSocket 中继和荷载状态输出。二者与桌面端自带的局域网 WebSocket `17654` 都是不同进程。`ui/` 修改由 Vite 热更新，`src/`、`package.json` 或内置宠物资源修改后 Electron 会自动重启。`npm start` 不会附带启动任何宠联网服务。
+该命令启动 Vite 和 Electron，并默认连接线上宠联网控制面 `https://api.pet-hop.online`。桌面端只连接控制面；创建或加入房间时，控制面会选择健康房间节点并返回其绝对 WebSocket 地址。`npm run dev` 不再启动本地主服或本地房间服；需要开发服务端时，分别使用下方的 `npm run server` 和 `npm run room-server`。`ui/` 修改由 Vite 热更新，`src/`、`package.json` 或内置宠物资源修改后 Electron 会自动重启。
 
 常用检查：
 
@@ -56,7 +56,7 @@ PETHOP_ROOM_SECRET="replace-with-at-least-32-bytes" npm run room-server
 PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 ```
 
-控制面默认监听 `0.0.0.0:17000`，房间节点默认监听 `0.0.0.0:17001`。桌面端先登录控制面；创建房间时，控制面从上报健康状态的节点中选择荷载最低者，并返回该节点的绝对 WebSocket 地址，客户端不经控制面代理实时消息。房间最后一名成员退出后自动注销，不写数据库或磁盘。宠联网主服务器地址只在设置页配置，未来正式发布时可内置隐藏。部署与安全边界见 [`docs/EPHEMERAL_ROOM_SERVER.md`](docs/EPHEMERAL_ROOM_SERVER.md)。
+控制面默认监听 `0.0.0.0:17000`，房间节点默认监听 `0.0.0.0:17001`。桌面端先登录控制面；创建房间时，控制面从上报健康状态的节点中选择荷载最低者，并返回该节点的绝对 WebSocket 地址，客户端不经控制面代理实时消息。房间最后一名成员退出 3 分钟后自动注销，不写数据库或磁盘。管理界面不提供主服务器设置；正式版固定使用 `https://api.pet-hop.online`。开发环境可设置 `PETHOP_PETNET_CONTROL_SERVER_URL`，通过 `npm run dev` 启动时也可使用 `PETHOP_DEV_PETNET_CONTROL_URL=http://127.0.0.1:17000`。部署与安全边界见 [`docs/EPHEMERAL_ROOM_SERVER.md`](docs/EPHEMERAL_ROOM_SERVER.md)。
 
 启动应用后：
 
@@ -148,8 +148,7 @@ src/
 ├── game-runtime.js      游戏注册、模式切换、会话序号和远端事件入口
 ├── runner-game.js       固定步进的跳跃跑酷实现
 ├── ski-adventure-game.js 固定步进的确定性雪坡、滑雪和障碍实现
-├── network-manager.js   WebSocket v4 的服务端、客户端、路由和校验
-├── server-scene-coordinator.js 服务器权威场景推进和检查点
+├── network-manager.js   WebSocket v5 的通用中继、客户端、路由和校验
 ├── preload.js           桌宠覆盖层的安全 IPC 桥
 └── management-preload.js 管理中心的安全 IPC 桥
 ui/
@@ -157,7 +156,7 @@ ui/
 └── src/routes/          网络、宠物属性、宠物包、详情和设置页面
 scripts/
 ├── dev.mjs              Vite 与 Electron 联合开发入口
-├── mock-client.js       协议 v4 模拟客户端
+├── mock-client.js       协议 v5 模拟客户端
 └── network-smoke.js     两个网络管理器的端到端冒烟测试
 test/                    Node 测试
 docs/                    架构、状态机、协议和发布文档
@@ -166,7 +165,7 @@ docs/                    架构、状态机、协议和发布文档
 ## 文档
 
 - [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md)：22 个宠物状态、转换条件和副作用。
-- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v4 消息与处理规则。
+- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v5 消息与处理规则。
 - [`docs/GAME_FRAMEWORK.md`](docs/GAME_FRAMEWORK.md)：游戏模式分层、Runner 实现及联机扩展契约。
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：当前对等架构与未来中心房间服务方向。
 - [`docs/ROADMAP.md`](docs/ROADMAP.md)：pethop 产品化、公网互动、Steamworks 集成和 Steam 发售路线。
@@ -188,7 +187,7 @@ npm run dist:mac
 
 ## 已知边界
 
-- 默认 Electron LAN 模式无账号认证、TLS 强制、访问控制、NAT 穿透和反作弊；临时服务器只有能力令牌隔离，不提供可信账号身份或房间持久化。
+- 默认 Electron LAN 模式无账号认证、TLS 强制、访问控制、NAT 穿透和反作弊；临时房间服务器只有能力令牌隔离，不提供可信账号身份或房间持久化，也不会承担权威模拟。未来反作弊与可信结果由独立中间件提供。
 - 协议解析是手写的宽松运行时校验，尚无共享 JSON Schema。
 - 接收端目前只验证 `state` 是字符串，没有验证它属于状态机枚举。
 - `sling-moving` 已定义并可渲染，但当前代码没有进入该状态的生产转换。

@@ -1,8 +1,8 @@
-# PetHop 局域网发现与 WebSocket 宠物事件协议 v4
+# PetHop 局域网发现与 WebSocket 宠物事件协议 v5
 
 本文记录 `src/network-manager.js` 当前实际接受和发送的协议，不是未来房间协议。设备通过 UDP 自动发现，再使用 WebSocket 文本帧交换 JSON；服务端关闭压缩并把单连接 `maxPayload` 设为 3 MiB。
 
-独立的 `server/main-server/` 控制面负责登录、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v4 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。不新增消息外层类型，也不改变下文 LAN `hello` 的信任模型，详细边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
+独立的 `server/main-server/` 控制面负责登录、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v5 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。不新增消息外层类型，也不改变下文 LAN `hello` 的信任模型，详细边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
 
 ## 范围和信任模型
 
@@ -113,10 +113,10 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 
 强制检查：
 
-- `protocolVersion === 4`
+- `protocolVersion === 5`
 - `userId` 和 `petId` 是字符串
 
-协议 4 把 Runner 与滑雪的共享世界进度迁移到中继服务器，并要求场景检查点带服务器权威标记。协议 3 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。宠物 atlas profile 仍使用 pethop v3 格式，这与网络协议版本相互独立。
+协议 5 移除了中继中的具体游戏模拟，场景检查点改由会话创建者客户端发布；协议 4 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。宠物 atlas profile 仍使用 pethop v3 格式，这与网络协议版本相互独立。
 
 `displayName` 会去除首尾空白并截断至 40 个字符。素材无效时不会拒绝握手，而是把素材记为 `null`。用户修改显示名称后，后续 `pet.snapshot` 或 `pet.pose` 可携带新名称；中继会更新该已认证连接的显示名称，并继续强制 `ownerId/petId` 与 `hello` 身份一致，因此无需新增消息类型或升级协议。
 
@@ -385,18 +385,18 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 - `actorPetId` 和 `actorOwnerId` 是字符串；入站连接必须与 `hello` 身份一致。
 - 可选 `payload` 必须是对象，序列化后不超过 16 KB。
 
-每个 `PetRelayServer` 按 `gameId` 缓存一个活动会话，因此同一服务器可同时运行一个 Runner 和一个滑雪进度，但不能运行两个 Runner 进度。服务器先收到的 `session.start` 生效；冲突发送方会收到已有 `session.start` 和最新检查点。仍在桌面场景的客户端只缓存会话，不会被远程事件自动拉入游戏；用户主动进入同一种游戏时才发送 `session.join`。
+每个 `PetRelayServer` 按 `gameId` 缓存一个活动会话，但不识别或加载该游戏的实现。服务器先收到的 `session.start` 生效；冲突发送方会收到已有 `session.start` 和最新客户端状态。仍在桌面场景的客户端只缓存会话，不会被远程事件自动拉入游戏；用户主动进入同一种游戏时才发送 `session.join`。
 
-`session.end` 表示发送者退出参与者集合，不表示房主关闭场景。场景没有房主：创建者退出后，只要还有参与者，服务器仍继续推进；最后一个参与者退出或断线时，服务器才广播权威 `session.end` 并清除缓存。弹弓属于 `default` 桌面状态机，不创建游戏会话。
+`session.end` 表示发送者退出参与者集合，不表示房主关闭场景。创建者退出后，只要还有参与者，中继仍保留通用会话；最后一个参与者退出或断线时，中继清除会话和状态缓存。弹弓属于 `default` 桌面状态机，不创建游戏会话。
 
-服务器使用已有的 `state` 事件发布可恢复场景检查点：
+会话创建者客户端使用已有的 `state` 事件发布可恢复场景检查点：
 
 ```json
 {
   "kind": "state",
   "payload": {
     "scope": "scene",
-    "authority": "server",
+    "authority": "creator",
     "version": 1,
     "sceneTick": 480,
     "snapshot": {
@@ -415,7 +415,7 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 }
 ```
 
-`ServerSceneCoordinator` 使用固定 120 Hz 游戏步进，并由中继每 50 ms 推进和发布一次检查点。服务器事件的 `actorPetId`/`actorOwnerId` 使用 `server:<serverId>`，`payload.authority` 必须为 `"server"`。中继拒绝所有客户端提交的 `scope: "scene"` 检查点；最新服务器检查点会在新连接握手和 `session.join` 时重放。客户端只恢复共享世界，不覆盖本机宠物物理、碰撞动画或进入后 3 秒无敌状态。整个 `payload` 仍受 16 KB 上限约束。
+会话创建者以固定间隔发布 `payload.authority: "creator"` 的检查点。中继不解析 `sceneTick`、快照结构或小游戏动作，只验证通用事件信封和 16 KB payload 上限，然后转发并缓存最新 `state`；最新状态会在新连接握手和 `session.join` 时重放。接收端只接受会话创建者的场景检查点，且不覆盖本机宠物物理、碰撞动画或进入后 3 秒无敌状态。WebSocket 双端对超过 1 KB 的消息协商 per-message deflate，并关闭上下文复用以限制每条连接的内存占用。
 
 客户端只把游戏事件发送到当前选定的游戏服务器，不再向所有 P2P 出站连接复制。通过局域网设备连接时，连接目标的中继成为游戏服务器；若双方同时互连，则按稳定的设备 `userId` 选择一方，并主动关闭落选的冗余出站 WebSocket，避免同时停留在两个中继或形成两个场景权威源。没有远端游戏服务器时使用本机回环中继。
 
@@ -448,8 +448,6 @@ WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
 | `network:lan-disconnect-peer` | management renderer → main | 退出指定局域网设备 |
 | `petnet:connect-url` | management renderer → main | 连接完整宠联网 WebSocket 地址；无密码房间可裸连，带密码房间要求票据，并等待实际握手结果 |
 | `petnet:disconnect` | management renderer → main | 退出当前宠联网房间；不影响局域网监听、发现或连接 |
-| `petnet:get-settings` | management renderer → main | 读取设置页中的宠联网主服务器地址 |
-| `petnet:set-server-url` | management renderer → main | 校验并保存宠联网主服务器地址 |
 | `petnet:create-room` | management renderer → main | 通过宠联网 HTTP API 创建可选密码房间并连接 |
 | `petnet:join-room` | management renderer → main | 使用房间 ID 和可选密码获取连接地址；仅带密码房间签发票据 |
 | `petnet:remove-room-password` | management renderer → main | 使用房主凭据删除临时房间密码 |

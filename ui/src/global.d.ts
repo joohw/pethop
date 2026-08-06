@@ -2,7 +2,6 @@ import type {
   DesktopUpdateStatus,
   NavigatePayload,
   NetworkStatus,
-  PetnetSettings,
   PetnetJoinRequest,
   PetnetRemovePasswordRequest,
   PetnetRoomConnection,
@@ -26,8 +25,6 @@ declare global {
       disconnectLanPeer(userId: string): Promise<Result>;
       connectPetnetUrl(value: string): Promise<Result>;
       disconnectPetnet(): Promise<Result>;
-      getPetnetSettings(): Promise<PetnetSettings>;
-      setPetnetServerUrl(value: string): Promise<Result<PetnetSettings>>;
       createPetnetRoom(options: PetnetRoomRequest): Promise<Result<PetnetRoomConnection>>;
       joinPetnetRoom(options: PetnetJoinRequest): Promise<Result<PetnetRoomConnection>>;
       removePetnetRoomPassword(
