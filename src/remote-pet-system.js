@@ -13,6 +13,7 @@
   }
 
   const SWITCHING_PET_STATUS = '正在切换宠物…';
+  const SWITCHING_PET_STATUS_DURATION_MS = 15000;
 
   function completeRemoteAssetStatus(remote, { changedExistingAsset, skinName, now }) {
     if (changedExistingAsset) {
@@ -20,7 +21,7 @@
       remote.statusExpiresAt = now + 2800;
       return;
     }
-    if (remote.statusLabel === SWITCHING_PET_STATUS && remote.statusExpiresAt === null) {
+    if (remote.statusLabel === SWITCHING_PET_STATUS) {
       remote.statusLabel = null;
       remote.statusExpiresAt = null;
     }
@@ -28,7 +29,7 @@
 
   function failRemoteAssetStatus(remote, { changedExistingAsset, now }) {
     if (changedExistingAsset ||
-        (remote.statusLabel === SWITCHING_PET_STATUS && remote.statusExpiresAt === null)) {
+        remote.statusLabel === SWITCHING_PET_STATUS) {
       remote.statusLabel = '新宠物素材加载失败';
       remote.statusExpiresAt = now + 2800;
     }
@@ -99,7 +100,7 @@
           !snapshot.asset) {
         existing.pendingAssetHash = expectedAssetHash;
         existing.statusLabel = SWITCHING_PET_STATUS;
-        existing.statusExpiresAt = null;
+        existing.statusExpiresAt = this.now() + SWITCHING_PET_STATUS_DURATION_MS;
       }
       if (existing) this.applyAsset(existing, snapshot.asset);
       if (existing && !options.force && Number(snapshot.seq) <= previousSequence) {
@@ -378,6 +379,17 @@
       this.pets.delete(petId);
       this.poseBuffer.remove(petId);
       this.desktopSnapshots.delete(petId);
+    }
+
+    failAsset(petId, assetHash) {
+      const remote = this.pets.get(petId);
+      if (!remote || remote.pendingAssetHash !== assetHash) return false;
+      remote.pendingAssetHash = null;
+      failRemoteAssetStatus(remote, {
+        changedExistingAsset: Boolean(remote.assetHash),
+        now: this.now()
+      });
+      return true;
     }
   }
 

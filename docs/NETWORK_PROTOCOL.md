@@ -148,6 +148,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 
 - 局域网内联素材：`hash` 和 `dataUrl` 是字符串。v4 使用 `application/zip`，上限 10 MiB；兼容的 v3 atlas 使用 `image/png`、`image/jpeg` 或 `image/webp`，上限 2 MiB。
 - 宠联网 CDN 素材：`hash` 是 64 位小写 SHA-256，`mimeType` 为上述类型，`assetId` 必须严格等于由哈希和 MIME 派生的 `pet-assets/sha256/{前两位}/{hash}.{ext}`，并且不得携带 `dataUrl`。
+- 为兼容只在快照中保留 `assetHash` 的旧房间节点，客户端可按内容寻址规则重建 v4 ZIP 引用，下载后仍必须校验 SHA-256，并从 bundle manifest 构建运行时 profile。
 - 可选 `profile` 必须是合法 pethop v3/v4 配置。v4 的 `states[*].animation.frames[*]` 必须提供 bundle 内 `image` 和归一化逐帧 `collider`；碰撞体仅允许 ellipse 或 3–16 点的严格凸 polygon。
 
 Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，不接受对端提交的任意下载 URL。下载结果按 MIME 限制为 2 MiB 或 10 MiB，并复核 SHA-256；v4 bundle 还会在主进程校验 ZIP 路径、manifest 与帧引用，再把已物化的图片 Data URL 交给隔离 renderer 解码。

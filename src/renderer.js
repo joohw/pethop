@@ -23,19 +23,25 @@
     placeholder.width = 192;
     placeholder.height = 208;
     const placeholderContext = placeholder.getContext('2d', { alpha: true });
-    placeholderContext.fillStyle = '#ff8a24';
+    const fill = placeholderContext.createLinearGradient(58, 38, 132, 178);
+    fill.addColorStop(0, '#ffb13b');
+    fill.addColorStop(0.48, '#ff8a24');
+    fill.addColorStop(1, '#ed6416');
+    placeholderContext.fillStyle = fill;
     placeholderContext.beginPath();
-    placeholderContext.moveTo(46, 70);
-    placeholderContext.lineTo(48, 34);
-    placeholderContext.lineTo(78, 57);
-    placeholderContext.quadraticCurveTo(96, 49, 114, 57);
-    placeholderContext.lineTo(144, 34);
-    placeholderContext.lineTo(146, 70);
-    placeholderContext.bezierCurveTo(162, 84, 168, 108, 162, 138);
-    placeholderContext.bezierCurveTo(157, 169, 134, 187, 96, 187);
-    placeholderContext.bezierCurveTo(58, 187, 35, 169, 30, 138);
-    placeholderContext.bezierCurveTo(24, 108, 30, 84, 46, 70);
+    placeholderContext.moveTo(96, 28);
+    placeholderContext.bezierCurveTo(65, 28, 45, 65, 40, 112);
+    placeholderContext.bezierCurveTo(35, 160, 57, 184, 96, 184);
+    placeholderContext.bezierCurveTo(135, 184, 157, 160, 152, 112);
+    placeholderContext.bezierCurveTo(147, 65, 127, 28, 96, 28);
     placeholderContext.closePath();
+    placeholderContext.fill();
+    const shine = placeholderContext.createLinearGradient(66, 48, 92, 104);
+    shine.addColorStop(0, 'rgba(255, 255, 255, 0.5)');
+    shine.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    placeholderContext.fillStyle = shine;
+    placeholderContext.beginPath();
+    placeholderContext.ellipse(73, 76, 13, 28, 0.45, 0, Math.PI * 2);
     placeholderContext.fill();
     return placeholder;
   }
@@ -910,7 +916,7 @@
     remote.pendingAssetHash = assetHash;
     if (changedExistingAsset) {
       remote.statusLabel = '正在切换宠物…';
-      remote.statusExpiresAt = null;
+      remote.statusExpiresAt = performance.now() + 15000;
     }
     const loadAnimations = asset.mimeType === 'application/zip'
       ? loadAnimationSet(asset.profile, loadImageSource)
@@ -2134,6 +2140,9 @@
 
   window.desktopPet.onRemotePet(receiveRemotePet);
   window.desktopPet.onRemotePetPose(receiveRemotePose);
+  window.desktopPet.onRemotePetAssetFailed((failure) => {
+    if (failure) remotePetSystem.failAsset(failure.petId, failure.assetHash);
+  });
   window.desktopPet.onRemotePetRemoved((petId) => remotePetSystem.remove(petId));
   window.desktopPet.onPetInteraction(applyInteraction);
   window.desktopPet.onGameEvent((event) => {

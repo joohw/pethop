@@ -13,6 +13,7 @@ const {
 const { PetNetworkManager } = require('../src/network-manager');
 const {
   assetObjectKey,
+  contentAddressedAsset,
   publicAssetUrl,
   validCdnAsset
 } = require('../src/pet-asset-reference');
@@ -33,6 +34,16 @@ function testImage() {
     dataUrl: `data:image/webp;base64,${data.toString('base64')}`
   };
 }
+
+test('content-addressed bundle references can be reconstructed from assetHash alone', () => {
+  const hash = 'a'.repeat(64);
+  assert.deepEqual(contentAddressedAsset(hash), {
+    hash,
+    mimeType: 'application/zip',
+    assetId: `pet-assets/sha256/aa/${hash}.zip`
+  });
+  assert.throws(() => contentAddressedAsset('legacy-hash'), /invalid-asset-hash/);
+});
 
 test('R2 asset references are content addressed and do not contain image bytes', () => {
   const image = testImage();

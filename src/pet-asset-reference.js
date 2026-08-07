@@ -33,6 +33,16 @@ function assetObjectKey(hashValue, mimeTypeValue) {
   return `pet-assets/sha256/${hash.slice(0, 2)}/${hash}.${MIME_EXTENSIONS[mimeType]}`;
 }
 
+function contentAddressedAsset(hashValue, mimeTypeValue = 'application/zip') {
+  const hash = normalizeAssetHash(hashValue);
+  const mimeType = normalizeAssetMimeType(mimeTypeValue);
+  return {
+    hash,
+    mimeType,
+    assetId: assetObjectKey(hash, mimeType)
+  };
+}
+
 function validCdnAsset(asset) {
   if (!asset || typeof asset !== 'object' || Array.isArray(asset)) return false;
   try {
@@ -68,6 +78,7 @@ module.exports = {
   MAX_NETWORK_BUNDLE_BYTES,
   MIME_EXTENSIONS,
   assetObjectKey,
+  contentAddressedAsset,
   normalizeAssetHash,
   normalizeAssetMimeType,
   normalizeAssetPublicBaseUrl,

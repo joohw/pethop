@@ -29,7 +29,7 @@ const {
   uploadPetnetAsset
 } = require('./petnet-client');
 const { RemoteAssetCache } = require('./remote-asset-cache');
-const { validCdnAsset } = require('./pet-asset-reference');
+const { contentAddressedAsset, validCdnAsset } = require('./pet-asset-reference');
 const {
   LEGACY_PET_PACKAGE_FORMAT_VERSION,
   PET_PACKAGE_FORMAT_VERSION,
@@ -485,8 +485,10 @@ function materializeNetworkAsset(asset) {
   }
   const manifest = JSON.parse(files.get(manifestName).toString('utf8'));
   if (Number(manifest.formatVersion) !== PET_PACKAGE_FORMAT_VERSION ||
-      manifest.id !== asset.profile?.id ||
-      Number(asset.profile?.formatVersion) !== PET_PACKAGE_FORMAT_VERSION) {
+      (asset.profile && (
+        manifest.id !== asset.profile.id ||
+        Number(asset.profile.formatVersion) !== PET_PACKAGE_FORMAT_VERSION
+      ))) {
     throw new Error('宠物 bundle 与网络 profile 不一致');
   }
   const manifestDirectory = path.posix.dirname(manifestName);
@@ -932,10 +934,20 @@ function createNetworkManager() {
         targetDisplayId: assignedDisplay.id
       });
     }
-    if (pet.asset?.assetId && !pet.asset.dataUrl) {
-      const request = { hash: pet.asset.hash };
+    let downloadableAsset = validCdnAsset(pet.asset) ? pet.asset : null;
+    if (!downloadableAsset && remoteAssetCache.publicBaseUrl && pet.assetHash) {
+      try {
+        downloadableAsset = contentAddressedAsset(pet.assetHash, 'application/zip');
+      } catch {
+        // Older room servers can publish a non-content-addressed assetHash.
+      }
+    }
+    if (downloadableAsset) {
+      const currentRequest = remoteAssetRequests.get(pet.petId);
+      if (currentRequest?.hash === downloadableAsset.hash) return;
+      const request = { hash: downloadableAsset.hash };
       remoteAssetRequests.set(pet.petId, request);
-      remoteAssetCache.resolveWithRetry(pet.asset, {
+      remoteAssetCache.resolveWithRetry(downloadableAsset, {
         shouldRetry: () => remoteAssetRequests.get(pet.petId) === request &&
           networkManager.remoteRoutes.has(pet.petId)
       }).then((asset) => {
@@ -951,7 +963,17 @@ function createNetworkManager() {
         }
       }).catch((error) => {
         if (remoteAssetRequests.get(pet.petId) === request) {
-          console.error(`PETNET_ASSET_DOWNLOAD_FAILED ${pet.asset.hash} ${error.message}`);
+          console.error(`PETNET_ASSET_DOWNLOAD_FAILED ${downloadableAsset.hash} ${error.message}`);
+          if (overlay && !overlay.isDestroyed()) {
+            overlay.webContents.send('network:remote-pet-asset-failed', {
+              petId: pet.petId,
+              assetHash: downloadableAsset.hash
+            });
+          }
+        }
+      }).finally(() => {
+        if (remoteAssetRequests.get(pet.petId) === request) {
+          remoteAssetRequests.delete(pet.petId);
         }
       });
     }

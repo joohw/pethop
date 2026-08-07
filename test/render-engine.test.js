@@ -17,6 +17,29 @@ const {
 } = require('../src/remote-pet-system');
 const { PetCanvasRenderer } = require('../src/pet-canvas-renderer');
 
+function createRemoteSystem({ now = () => 0 } = {}) {
+  const poses = new Map();
+  return new RemotePetPresentationSystem({
+    poseBuffer: {
+      update: () => true,
+      get: (petId) => poses.get(petId) || null,
+      all: () => [...poses.values()],
+      remove: (petId) => poses.delete(petId),
+      clearSession: () => {}
+    },
+    defaultImage: {},
+    defaultCollider: { radiusX: 40, radiusY: 40, offsetX: 0, offsetY: 0 },
+    statePlaying: 'playing',
+    basePoseForState: () => 'idle',
+    targetForRemote: () => ({ x: 0, y: 0, vx: 0, vy: 0 }),
+    applyAsset: () => false,
+    getActiveScene: () => ({ gameId: 'default', sessionId: 'desktop-default' }),
+    isSameSceneSession: () => false,
+    isNetworkSyncedScene: () => false,
+    now
+  });
+}
+
 test('render engine runs global systems before the active scene and selects one branch', () => {
   const calls = [];
   const context = {
@@ -417,7 +440,32 @@ test('remote presentation switches the same cached pose from desktop to scene sp
     space: { u: 0.2, v: 0.3 }
   }), true);
   assert.equal(system.pets.get('pet-b').statusLabel, '正在切换宠物…');
-  assert.equal(system.pets.get('pet-b').statusExpiresAt, null);
+  assert.equal(system.pets.get('pet-b').statusExpiresAt, 16000);
+});
+
+test('remote asset failure ends the pending switch and ignores stale failures', () => {
+  let now = 1000;
+  const system = createRemoteSystem({ now: () => now });
+  system.receive({
+    petId: 'pet-b',
+    ownerId: 'user-b',
+    seq: 1,
+    state: 'idle',
+    direction: 1,
+    space: { u: 0.2, v: 0.3 }
+  });
+  const remote = system.pets.get('pet-b');
+  remote.assetHash = 'old-asset';
+  remote.pendingAssetHash = 'new-asset';
+  remote.statusLabel = '正在切换宠物…';
+  remote.statusExpiresAt = 16000;
+
+  assert.equal(system.failAsset('pet-b', 'stale-asset'), false);
+  assert.equal(remote.pendingAssetHash, 'new-asset');
+  assert.equal(system.failAsset('pet-b', 'new-asset'), true);
+  assert.equal(remote.pendingAssetHash, null);
+  assert.equal(remote.statusLabel, '新宠物素材加载失败');
+  assert.equal(remote.statusExpiresAt, 3800);
 });
 
 test('initial remote asset completion clears a delayed switching status', () => {
