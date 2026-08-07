@@ -117,6 +117,14 @@ class R2AssetStore {
     return operation;
   }
 
+  async find({ hash, mimeType }) {
+    const key = assetObjectKey(hash, mimeType);
+    const head = await this.request('HEAD', key);
+    if (head.status === 404) return null;
+    if (!head.ok) throw new Error(`r2-head-failed:${head.status}`);
+    return { assetId: key, publicBaseUrl: this.publicBaseUrl };
+  }
+
   async putOnce(key, { mimeType, data }) {
     const head = await this.request('HEAD', key);
     if (head.status !== 404 && !head.ok) throw new Error(`r2-head-failed:${head.status}`);

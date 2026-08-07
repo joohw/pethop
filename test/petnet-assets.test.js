@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { createPetnetControlServer } = require('../server/main-server/control-server');
@@ -15,7 +16,11 @@ const {
   publicAssetUrl,
   validCdnAsset
 } = require('../src/pet-asset-reference');
-const { loginPetnet, uploadPetnetAsset } = require('../src/petnet-client');
+const {
+  loginPetnet,
+  lookupPetnetAsset,
+  uploadPetnetAsset
+} = require('../src/petnet-client');
 const { RemoteAssetCache } = require('../src/remote-asset-cache');
 
 function testImage() {
@@ -67,8 +72,30 @@ test('R2 store signs HEAD and PUT and marks new objects immutable', async () => 
   assert.equal(result.assetId, assetObjectKey(image.hash, image.mimeType));
 });
 
+test('R2 store finds an existing content-addressed object without downloading it', async () => {
+  const image = testImage();
+  const requests = [];
+  const store = new R2AssetStore({
+    accountId: 'account-id',
+    accessKeyId: 'access-key',
+    secretAccessKey: 'secret-key',
+    bucket: 'pethop-assets',
+    publicBaseUrl: 'https://assets.example.com',
+    fetchImpl: async (_url, options) => {
+      requests.push(options.method);
+      return { ok: true, status: 200 };
+    }
+  });
+  assert.deepEqual(await store.find(image), {
+    assetId: assetObjectKey(image.hash, image.mimeType),
+    publicBaseUrl: 'https://assets.example.com'
+  });
+  assert.deepEqual(requests, ['HEAD']);
+});
+
 test('authenticated control API validates and stores an uploaded asset', async () => {
   const stored = [];
+  const available = new Set();
   const image = testImage();
   const control = createPetnetControlServer({
     host: '127.0.0.1',
@@ -76,8 +103,18 @@ test('authenticated control API validates and stores an uploaded asset', async (
     secret: 'petnet-control-test-secret-at-least-32-bytes',
     roomServerUrls: ['http://127.0.0.1:1'],
     assetStore: {
+      publicBaseUrl: 'https://assets.example.com',
+      async find(value) {
+        return available.has(`${value.hash}:${value.mimeType}`)
+          ? {
+              assetId: assetObjectKey(value.hash, value.mimeType),
+              publicBaseUrl: 'https://assets.example.com'
+            }
+          : null;
+      },
       async put(value) {
         stored.push(value);
+        available.add(`${value.hash}:${value.mimeType}`);
         return {
           assetId: assetObjectKey(value.hash, value.mimeType),
           publicBaseUrl: 'https://assets.example.com'
@@ -93,6 +130,12 @@ test('authenticated control API validates and stores an uploaded asset', async (
       userId: 'asset-owner',
       displayName: 'Asset Owner'
     });
+    assert.equal(session.assetPublicBaseUrl, 'https://assets.example.com');
+    assert.equal(await lookupPetnetAsset({
+      serverUrl,
+      accessToken: session.accessToken,
+      asset: image
+    }), null);
     const uploaded = await uploadPetnetAsset({
       serverUrl,
       accessToken: session.accessToken,
@@ -106,8 +149,31 @@ test('authenticated control API validates and stores an uploaded asset', async (
     });
     assert.equal(uploaded.asset.dataUrl, undefined);
     assert.equal(uploaded.asset.assetId, assetObjectKey(image.hash, image.mimeType));
+    assert.deepEqual(await lookupPetnetAsset({
+      serverUrl,
+      accessToken: session.accessToken,
+      asset: image
+    }), uploaded);
   } finally {
     await control.close();
+  }
+});
+
+test('asset lookup treats an older control plane 404 as a cache miss', async () => {
+  const server = http.createServer((_request, response) => {
+    response.writeHead(404, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ error: 'not-found' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    assert.equal(await lookupPetnetAsset({
+      serverUrl: `http://127.0.0.1:${address.port}`,
+      accessToken: 'legacy-session',
+      asset: testImage()
+    }), null);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
   }
 });
 
@@ -140,6 +206,82 @@ test('remote asset cache verifies SHA-256 and reuses the disk copy', async () =>
     assert.equal(first.dataUrl, image.dataUrl);
     assert.equal(second.dataUrl, image.dataUrl);
     assert.equal(downloads, 1);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('remote asset cache downloads different room assets in parallel', async () => {
+  const values = ['room-asset-a', 'room-asset-b'].map((value) => {
+    const data = Buffer.from(value);
+    const hash = crypto.createHash('sha256').update(data).digest('hex');
+    return {
+      data,
+      asset: {
+        hash,
+        mimeType: 'image/webp',
+        assetId: assetObjectKey(hash, 'image/webp')
+      }
+    };
+  });
+  const byAssetId = new Map(values.map((value) => [value.asset.assetId, value]));
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'pethop-assets-parallel-'));
+  let active = 0;
+  let maximumActive = 0;
+  try {
+    const cache = new RemoteAssetCache({
+      directory,
+      fetchImpl: async (url) => {
+        const entry = [...byAssetId.entries()].find(([assetId]) => String(url).endsWith(assetId))?.[1];
+        assert.ok(entry);
+        active += 1;
+        maximumActive = Math.max(maximumActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        active -= 1;
+        return new Response(entry.data, {
+          status: 200,
+          headers: { 'content-type': entry.asset.mimeType }
+        });
+      }
+    });
+    cache.setPublicBaseUrl('https://assets.example.com');
+    await Promise.all(values.map(({ asset }) => cache.resolve(asset)));
+    assert.equal(maximumActive, 2);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('remote asset cache retries a new room member asset with bounded backoff', async () => {
+  const image = testImage();
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'pethop-assets-retry-'));
+  let downloads = 0;
+  const delays = [];
+  const asset = {
+    hash: image.hash,
+    mimeType: image.mimeType,
+    assetId: assetObjectKey(image.hash, image.mimeType)
+  };
+  try {
+    const cache = new RemoteAssetCache({
+      directory,
+      fetchImpl: async () => {
+        downloads += 1;
+        if (downloads < 3) return new Response('', { status: 503 });
+        return new Response(image.data, {
+          status: 200,
+          headers: { 'content-type': image.mimeType }
+        });
+      }
+    });
+    cache.setPublicBaseUrl('https://assets.example.com');
+    const resolved = await cache.resolveWithRetry(asset, {
+      retryDelayMs: 10,
+      delayImpl: async (delay) => delays.push(delay)
+    });
+    assert.equal(resolved.dataUrl, image.dataUrl);
+    assert.equal(downloads, 3);
+    assert.deepEqual(delays, [10, 20]);
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
   }

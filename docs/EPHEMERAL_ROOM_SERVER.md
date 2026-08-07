@@ -122,6 +122,8 @@ internal/metrics      连接数、房间数、消息速率和延迟
 
 `.github/workflows/deploy-petnet-room.yml` 与 `.github/workflows/deploy-petnet-control.yml` 分别部署房间节点和控制面，可以使用同一台机器，也可以使用两台机器。两个 workflow 都会独立构建并推送同一个 `pethop-petnet` Linux 镜像，且只重启自己负责的容器。应先部署房间节点，再部署控制面；控制面只有成功访问并发现房间节点后才算部署完成。
 
+控制面部署健康检查通过后，workflow 会运行 `npm run seed:built-in-assets`。脚本为四个内置宠物生成与桌面端完全相同的确定性 bundle，先按 hash 查询 R2，缺失时并行上传，已存在时直接复用；因此重复部署不会重复写入对象。
+
 两个服务不再要求固定的 `PETHOP_CONTROL_SECRET` 或 `PETHOP_ROOM_SECRET`。未配置时，每个进程会在启动时生成安全随机密钥；由于当前登录会话、房间目录、房间和带密码房间连接票据本来就是纯内存状态，进程重启后这些状态都会失效。
 
 两个 GitHub Environment 都需要配置相同名称的镜像仓库与 SSH Secrets；也可以把它们设为 Repository Secrets：

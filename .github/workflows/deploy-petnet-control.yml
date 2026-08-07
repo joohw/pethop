@@ -36,6 +36,7 @@ jobs:
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
       R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+      PETNET_CONTROL_PUBLIC_URL: ${{ vars.PETNET_CONTROL_PUBLIC_URL || 'https://api.pet-hop.online' }}
       IMAGE_TAG: ${{ inputs.image_tag }}
     steps:
       - uses: actions/checkout@v5
@@ -46,7 +47,7 @@ jobs:
           set -euo pipefail
           test -f server/Dockerfile
           test -f server/main-server/main.js
-          for name in DOCKER_REGISTRY DOCKER_USERNAME DOCKER_PASSWORD SSH_USERNAME SSH_PASSWORD SSH_HOST CONTROL_HOST_PORT ROOM_PUBLIC_IP ROOM_PUBLIC_PORT R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET R2_PUBLIC_BASE_URL; do
+          for name in DOCKER_REGISTRY DOCKER_USERNAME DOCKER_PASSWORD SSH_USERNAME SSH_PASSWORD SSH_HOST CONTROL_HOST_PORT ROOM_PUBLIC_IP ROOM_PUBLIC_PORT R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET R2_PUBLIC_BASE_URL PETNET_CONTROL_PUBLIC_URL; do
             if [[ -z "${!name:-}" ]]; then
               echo "::error::Missing required deployment configuration: ${name}"
               exit 1
@@ -158,3 +159,11 @@ jobs:
             echo "control plane did not discover the room server" >&2
             docker logs --tail 100 pethop-control-server >&2 || true
             exit 1
+
+      - name: Publish built-in pet assets by content hash
+        shell: bash
+        env:
+          PETHOP_PETNET_CONTROL_SERVER_URL: ${{ env.PETNET_CONTROL_PUBLIC_URL }}
+        run: |
+          set -euo pipefail
+          npm run seed:built-in-assets

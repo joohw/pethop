@@ -188,7 +188,8 @@
           remote.animations,
           animationName,
           animationElapsed,
-          remote.direction
+          remote.direction,
+          remote.image
         );
         if (!(image?.naturalWidth || image?.width)) continue;
         const walking = remote.state === this.states.WALK_LEFT ||

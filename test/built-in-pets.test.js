@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { discoverBuiltInPets } = require('../src/built-in-pets');
+const { builtInPetNetworkAsset } = require('../src/built-in-pet-assets');
 
 function writeManifest(root, directory, filename, manifest) {
   const petDirectory = path.join(root, directory);
@@ -61,4 +62,18 @@ test('invalid non-default pet manifests are skipped with a warning', (context) =
   assert.deepEqual(pets.map((pet) => pet.id), ['orange-owl']);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /formatVersion/);
+});
+
+test('deployment assets use the same stable hashes as the desktop client', () => {
+  const root = path.join(__dirname, '..', 'assets', 'pets');
+  const assets = Object.fromEntries(discoverBuiltInPets(root).map((pet) => [
+    pet.id,
+    builtInPetNetworkAsset(pet.manifestPath).hash
+  ]));
+  assert.deepEqual(assets, {
+    'orange-owl': 'ad39908e713b7eeec47105284e8205db89c249cba4fc5a183f839e062dd0444c',
+    'aurora-owl': '79205fb0ee0ea8dc379b149939039020a146264c5df99157adfdaeeb7d9627ad',
+    'delivery-penguin': 'e4c7f8543bafdd454bbcc60ef4bece68df2a71b1f959eca812bcddc3974331fe',
+    'firework-rabbit': 'de799a294473eed7212f12ac42d428bae583736e825572343747a3ca36f92bc7'
+  });
 });

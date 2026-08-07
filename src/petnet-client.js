@@ -101,7 +101,12 @@ async function requestJson(serverUrl, pathname, { method = 'GET', body, accessTo
     });
     const value = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(ERROR_MESSAGES.get(value.error) || `宠联网请求失败（${response.status}）`);
+      const error = new Error(
+        ERROR_MESSAGES.get(value.error) || `宠联网请求失败（${response.status}）`
+      );
+      error.statusCode = response.status;
+      error.code = value.error;
+      throw error;
     }
     return value;
   } catch (error) {
@@ -121,7 +126,53 @@ async function loginPetnet({ serverUrl: value, userId, displayName } = {}) {
   if (typeof session.accessToken !== 'string' || !session.accessToken) {
     throw new Error('宠联网登录响应无效');
   }
-  return { ...session, serverUrl };
+  return {
+    ...session,
+    serverUrl,
+    ...(session.assetPublicBaseUrl
+      ? { assetPublicBaseUrl: normalizeAssetPublicBaseUrl(session.assetPublicBaseUrl) }
+      : {})
+  };
+}
+
+async function lookupPetnetAsset({
+  serverUrl: value,
+  accessToken,
+  asset
+} = {}) {
+  const serverUrl = normalizePetnetServerUrl(value);
+  if (!accessToken) throw new Error('请先登录宠联网');
+  const expectedAssetId = assetObjectKey(asset?.hash, asset?.mimeType);
+  let result;
+  try {
+    result = await requestJson(
+      serverUrl,
+      `/v1/assets/${asset.hash}?mimeType=${encodeURIComponent(asset.mimeType)}`,
+      { accessToken }
+    );
+  } catch (error) {
+    // Control planes released before the hash lookup endpoint return 404.
+    // Treat that as a cache miss so a newer dev client can still use the old PUT API.
+    if (error.statusCode === 404) return null;
+    throw error;
+  }
+  if (result.exists === false && result.hash === asset.hash && result.mimeType === asset.mimeType) {
+    return null;
+  }
+  const publicBaseUrl = normalizeAssetPublicBaseUrl(result.publicBaseUrl);
+  if (result.exists !== true || result.hash !== asset.hash || result.mimeType !== asset.mimeType ||
+      result.assetId !== expectedAssetId) {
+    throw new Error('宠物素材查询响应无效');
+  }
+  return {
+    asset: {
+      hash: asset.hash,
+      mimeType: asset.mimeType,
+      assetId: result.assetId,
+      ...(asset.profile ? { profile: asset.profile } : {})
+    },
+    publicBaseUrl
+  };
 }
 
 async function uploadPetnetAsset({
@@ -283,6 +334,7 @@ module.exports = {
   issuePetnetRoomTicket,
   joinPetnetRoom,
   loginPetnet,
+  lookupPetnetAsset,
   normalizeRoomId,
   normalizePetnetServerUrl,
   removePetnetRoomPassword,

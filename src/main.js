@@ -18,15 +18,18 @@ const { alignDesktopBoundsToViewport } = require('./screen-space');
 const { PetNetworkManager } = require('./network-manager');
 const {
   createPetnetRoom,
+  getPetnetRoom,
   issuePetnetRoomTicket,
   joinPetnetRoom,
   loginPetnet,
+  lookupPetnetAsset,
   normalizePetnetServerUrl,
   removePetnetRoomPassword,
   roomConnectionFromWebSocketUrl,
   uploadPetnetAsset
 } = require('./petnet-client');
 const { RemoteAssetCache } = require('./remote-asset-cache');
+const { validCdnAsset } = require('./pet-asset-reference');
 const {
   LEGACY_PET_PACKAGE_FORMAT_VERSION,
   PET_PACKAGE_FORMAT_VERSION,
@@ -91,6 +94,8 @@ let petProfileSelection = { kind: 'built-in', id: DEFAULT_BUILT_IN_PET_ID };
 let selectedDisplayId = null;
 const remoteDisplayAssignments = new Map();
 const remoteAssetRequests = new Map();
+const petnetAssetReferences = new Map();
+const petnetAssetUploads = new Map();
 let isQuitting = false;
 let availableDesktopUpdate = null;
 let desktopUpdateDialogOpen = false;
@@ -769,11 +774,17 @@ function activatePetProfile(profile, preference, selection) {
   petProfileSelection = selection;
   fs.mkdirSync(path.dirname(petPreferencePath()), { recursive: true });
   fs.writeFileSync(petPreferencePath(), JSON.stringify(preference, null, 2), 'utf8');
-  networkManager?.setAsset(profileNetworkAsset());
+  const asset = profileNetworkAsset(profile);
+  networkManager?.setAsset(asset);
   if (networkManager?.petnetSession && !networkManager.petnetSession.stopped) {
-    preparePetnetAsset().catch((error) => {
-      console.error(`PETNET_ASSET_UPLOAD_FAILED ${error.message}`);
-    });
+    const cached = petnetAssetReferences.get(petnetAssetCacheKey(asset));
+    if (cached) {
+      publishPreparedPetnetAsset(asset, cached);
+    } else {
+      prepareSelectedPetnetAsset(asset).catch((error) => {
+        console.error(`PETNET_ASSET_UPLOAD_FAILED ${error.message}`);
+      });
+    }
   }
   sendPetProfile();
   refreshTrayMenu();
@@ -922,9 +933,13 @@ function createNetworkManager() {
       });
     }
     if (pet.asset?.assetId && !pet.asset.dataUrl) {
-      remoteAssetRequests.set(pet.petId, pet.asset.hash);
-      remoteAssetCache.resolve(pet.asset).then((asset) => {
-        if (remoteAssetRequests.get(pet.petId) === asset.hash &&
+      const request = { hash: pet.asset.hash };
+      remoteAssetRequests.set(pet.petId, request);
+      remoteAssetCache.resolveWithRetry(pet.asset, {
+        shouldRetry: () => remoteAssetRequests.get(pet.petId) === request &&
+          networkManager.remoteRoutes.has(pet.petId)
+      }).then((asset) => {
+        if (remoteAssetRequests.get(pet.petId) === request &&
             networkManager.remoteRoutes.has(pet.petId) &&
             overlay && !overlay.isDestroyed()) {
           const materialized = materializeNetworkAsset(asset);
@@ -935,7 +950,9 @@ function createNetworkManager() {
           });
         }
       }).catch((error) => {
-        console.error(`PETNET_ASSET_DOWNLOAD_FAILED ${pet.asset.hash} ${error.message}`);
+        if (remoteAssetRequests.get(pet.petId) === request) {
+          console.error(`PETNET_ASSET_DOWNLOAD_FAILED ${pet.asset.hash} ${error.message}`);
+        }
       });
     }
   };
@@ -1927,26 +1944,97 @@ ipcMain.handle('network:lan-disconnect-peer', (_event, userId) => {
 
 async function loginToPetnet() {
   if (!networkManager) throw new Error('网络服务尚未初始化');
-  return loginPetnet({
+  const session = await loginPetnet({
     serverUrl: petnetControlServerUrl,
     userId: networkManager.identity.userId,
     displayName: networkManager.identity.displayName
   });
+  if (session.assetPublicBaseUrl) {
+    remoteAssetCache.setPublicBaseUrl(session.assetPublicBaseUrl);
+  }
+  return session;
+}
+
+function petnetAssetCacheKey(asset) {
+  return `${petnetControlServerUrl}\n${asset.hash}`;
+}
+
+async function cachePetnetAsset(session, asset) {
+  const key = petnetAssetCacheKey(asset);
+  const cached = petnetAssetReferences.get(key);
+  if (cached) return cached;
+  const pending = petnetAssetUploads.get(key);
+  if (pending) return pending;
+  const operation = lookupPetnetAsset({
+    serverUrl: petnetControlServerUrl,
+    accessToken: session.accessToken,
+    asset
+  }).then((stored) => stored || uploadPetnetAsset({
+    serverUrl: petnetControlServerUrl,
+    accessToken: session.accessToken,
+    asset
+  })).then((uploaded) => {
+    petnetAssetReferences.set(key, uploaded);
+    return uploaded;
+  }).finally(() => {
+    petnetAssetUploads.delete(key);
+  });
+  petnetAssetUploads.set(key, operation);
+  return operation;
+}
+
+function publishPreparedPetnetAsset(sourceAsset, prepared) {
+  if (!networkManager || networkManager.asset?.hash !== sourceAsset.hash) return false;
+  remoteAssetCache.setPublicBaseUrl(prepared.publicBaseUrl);
+  if (!networkManager.setPetnetAsset(prepared.asset)) {
+    throw new Error('Invalid petnet asset reference');
+  }
+  return true;
+}
+
+async function prepareSelectedPetnetAsset(asset, session = null) {
+  const activeSession = session || await loginToPetnet();
+  const prepared = await cachePetnetAsset(activeSession, asset);
+  publishPreparedPetnetAsset(asset, prepared);
+  return activeSession;
 }
 
 async function preparePetnetAsset(session = null) {
   if (!networkManager) throw new Error('网络服务尚未初始化');
   const activeSession = session || await loginToPetnet();
-  const uploaded = await uploadPetnetAsset({
-    serverUrl: petnetControlServerUrl,
-    accessToken: activeSession.accessToken,
-    asset: profileNetworkAsset()
-  });
+  const currentAsset = profileNetworkAsset();
+  const uploaded = await cachePetnetAsset(activeSession, currentAsset);
   remoteAssetCache.setPublicBaseUrl(uploaded.publicBaseUrl);
   if (!networkManager.setPetnetAsset(uploaded.asset)) {
     throw new Error('宠物素材引用无效');
   }
   return activeSession;
+}
+
+async function prefetchPetnetAssets(assets) {
+  const uniqueAssets = new Map();
+  for (const asset of Array.isArray(assets) ? assets : []) {
+    if (validCdnAsset(asset)) uniqueAssets.set(asset.hash, asset);
+  }
+  await Promise.all([...uniqueAssets.values()].map((asset) => remoteAssetCache.resolve(asset)));
+}
+
+async function preparePetnetRoom(session, roomOperation) {
+  const currentAssetOperation = preparePetnetAsset(session).then(
+    (value) => ({ value }),
+    (error) => ({ error })
+  );
+  const room = await roomOperation;
+  if (!remoteAssetCache.publicBaseUrl) {
+    const outcome = await currentAssetOperation;
+    if (outcome.error) throw outcome.error;
+  }
+  const [outcome] = await Promise.all([
+    currentAssetOperation,
+    prefetchPetnetAssets(room.assets)
+  ]);
+  if (outcome.error) throw outcome.error;
+  return room;
 }
 
 async function connectToPetnetServer(value, { refreshUrl = null } = {}) {
@@ -2084,7 +2172,12 @@ ipcMain.handle('petnet:connect-url', async (_event, value) => {
       throw new Error('宠联网房间地址无效');
     }
     const connection = roomConnectionFromWebSocketUrl(value);
-    await preparePetnetAsset();
+    const session = await loginToPetnet();
+    await preparePetnetRoom(session, getPetnetRoom({
+      serverUrl: connection.roomServerUrl,
+      roomId: connection.roomId,
+      accessToken: session.accessToken
+    }));
     const url = await connectToPetnetServer(connection.websocketUrl, {
       refreshUrl: directPetnetRefreshUrl(connection)
     });
@@ -2110,13 +2203,13 @@ ipcMain.handle('petnet:rejoin-recent-room', async () => {
     if (recentRoom.hasPassword && !recentRoom.password) {
       throw new Error('旧的最近房间记录没有保存密码，请手动加入一次');
     }
-    const session = await preparePetnetAsset(await loginToPetnet());
-    const room = await joinPetnetRoom({
+    const session = await loginToPetnet();
+    const room = await preparePetnetRoom(session, joinPetnetRoom({
       roomId: recentRoom.roomId,
       password: recentRoom.password || undefined,
       serverUrl: petnetControlServerUrl,
       accessToken: session.accessToken
-    });
+    }));
     await connectToPetnetServer(room.websocketUrl, {
       refreshUrl: managedPetnetRefreshUrl({
         roomId: room.roomId,
@@ -2168,12 +2261,12 @@ ipcMain.handle('petnet:disconnect', () => {
 ipcMain.handle('petnet:create-room', async (_event, options) => {
   try {
     if (!networkManager) throw new Error('网络服务尚未初始化');
-    const session = await preparePetnetAsset(await loginToPetnet());
-    const room = await createPetnetRoom({
+    const session = await loginToPetnet();
+    const room = await preparePetnetRoom(session, createPetnetRoom({
       password: options?.password,
       serverUrl: petnetControlServerUrl,
       accessToken: session.accessToken
-    });
+    }));
     await connectToPetnetServer(room.websocketUrl, {
       refreshUrl: managedPetnetRefreshUrl({
         roomId: room.roomId,
@@ -2200,13 +2293,13 @@ ipcMain.handle('petnet:create-room', async (_event, options) => {
 ipcMain.handle('petnet:join-room', async (_event, options) => {
   try {
     if (!networkManager) throw new Error('网络服务尚未初始化');
-    const session = await preparePetnetAsset(await loginToPetnet());
-    const room = await joinPetnetRoom({
+    const session = await loginToPetnet();
+    const room = await preparePetnetRoom(session, joinPetnetRoom({
       roomId: options?.roomId,
       password: options?.password,
       serverUrl: petnetControlServerUrl,
       accessToken: session.accessToken
-    });
+    }));
     await connectToPetnetServer(room.websocketUrl, {
       refreshUrl: managedPetnetRefreshUrl({
         roomId: room.roomId,

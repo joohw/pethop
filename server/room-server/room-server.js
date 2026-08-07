@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const http = require('node:http');
 const { WebSocketServer } = require('ws');
 const { MAX_WEBSOCKET_PAYLOAD_BYTES, PetRelayServer } = require('../../src/network-manager');
+const { validCdnAsset } = require('../../src/pet-asset-reference');
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 17001;
@@ -347,10 +348,17 @@ class EphemeralRoomRegistry {
   roomStatus(roomId) {
     const room = this.rooms.get(roomId);
     const memberCount = room ? room.relay.memberCount() : 0;
+    const assetsByHash = new Map();
+    if (room) {
+      for (const asset of room.relay.assets.values()) {
+        if (validCdnAsset(asset)) assetsByHash.set(asset.hash, asset);
+      }
+    }
     return {
       memberCount,
       maxMembers: this.maxMembers,
-      full: memberCount >= this.maxMembers
+      full: memberCount >= this.maxMembers,
+      assets: [...assetsByHash.values()]
     };
   }
 

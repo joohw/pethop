@@ -318,7 +318,10 @@ function createPetnetControlServer({
         const session = issueSession(secretBuffer, { userId, displayName }, sessionTtlMs);
         jsonResponse(response, 200, {
           ...session,
-          user: { userId, displayName }
+          user: { userId, displayName },
+          ...(assetStore?.publicBaseUrl
+            ? { assetPublicBaseUrl: assetStore.publicBaseUrl }
+            : {})
         });
         return;
       }
@@ -378,6 +381,36 @@ function createPetnetControlServer({
         return;
       }
       const assetMatch = /^\/v1\/assets\/([a-fA-F0-9]{64})$/.exec(url.pathname);
+      if (request.method === 'GET' && assetMatch) {
+        requireSession(request, secretBuffer);
+        if (!assetStore || typeof assetStore.find !== 'function') {
+          throw new HttpError(503, 'asset-storage-unavailable');
+        }
+        let hash;
+        let mimeType;
+        try {
+          hash = normalizeAssetHash(assetMatch[1]);
+          mimeType = normalizeAssetMimeType(url.searchParams.get('mimeType'));
+        } catch (error) {
+          throw new HttpError(400, error.message);
+        }
+        let stored;
+        try {
+          stored = await assetStore.find({ hash, mimeType });
+        } catch {
+          throw new HttpError(503, 'asset-storage-unavailable');
+        }
+        jsonResponse(response, 200, stored
+          ? {
+              exists: true,
+              hash,
+              mimeType,
+              assetId: stored.assetId,
+              publicBaseUrl: stored.publicBaseUrl
+            }
+          : { exists: false, hash, mimeType });
+        return;
+      }
       if (request.method === 'PUT' && assetMatch) {
         requireSession(request, secretBuffer);
         if (!assetStore) throw new HttpError(503, 'asset-storage-unavailable');

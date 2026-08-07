@@ -6,8 +6,7 @@
   const hint = document.getElementById('hint');
   const sprite = new Image();
   sprite.src = '../assets/pet.png';
-  const remoteFallbackSprite = new Image();
-  remoteFallbackSprite.src = '../assets/pet.png';
+  const remoteFallbackSprite = createRemotePlaceholder();
   let localDisplayName = '我的宠物';
   let desktopUpdateStatus = { available: false, latestVersion: null, installing: false };
   let updatePromptBounds = null;
@@ -19,13 +18,41 @@
   const { buildAnimationSet, loadAnimationSet } = window.PetAnimation;
   const { NETWORK_GAME_IDS, gameLabel } = window.PetGameCatalog;
 
-  function frameFromAnimation(animations, name, elapsed = 0, direction = 1) {
+  function createRemotePlaceholder() {
+    const placeholder = document.createElement('canvas');
+    placeholder.width = 192;
+    placeholder.height = 208;
+    const placeholderContext = placeholder.getContext('2d', { alpha: true });
+    placeholderContext.fillStyle = '#ff8a24';
+    placeholderContext.beginPath();
+    placeholderContext.moveTo(46, 70);
+    placeholderContext.lineTo(48, 34);
+    placeholderContext.lineTo(78, 57);
+    placeholderContext.quadraticCurveTo(96, 49, 114, 57);
+    placeholderContext.lineTo(144, 34);
+    placeholderContext.lineTo(146, 70);
+    placeholderContext.bezierCurveTo(162, 84, 168, 108, 162, 138);
+    placeholderContext.bezierCurveTo(157, 169, 134, 187, 96, 187);
+    placeholderContext.bezierCurveTo(58, 187, 35, 169, 30, 138);
+    placeholderContext.bezierCurveTo(24, 108, 30, 84, 46, 70);
+    placeholderContext.closePath();
+    placeholderContext.fill();
+    return placeholder;
+  }
+
+  function frameFromAnimation(
+    animations,
+    name,
+    elapsed = 0,
+    direction = 1,
+    fallbackImage = null
+  ) {
     return window.PetAnimation.frameFromAnimation(
       animations,
       name,
       elapsed,
       direction,
-      localAnimations.get('idle')?.frames[0] || sprite
+      fallbackImage || localAnimations.get('idle')?.frames[0] || sprite
     );
   }
 

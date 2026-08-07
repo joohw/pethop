@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { WebSocket } = require('ws');
 const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
+const { assetObjectKey } = require('../src/pet-asset-reference');
 const {
   DEFAULT_EMPTY_ROOM_TTL_MS,
   DEFAULT_MAX_ROOM_MEMBERS,
@@ -62,13 +63,14 @@ function waitForClose(socket) {
   });
 }
 
-function sendHello(socket, suffix) {
+function sendHello(socket, suffix, asset = null) {
   socket.send(JSON.stringify({
     type: 'hello',
     protocolVersion: PROTOCOL_VERSION,
     userId: `owner-${suffix}`,
     petId: `pet-${suffix}`,
-    displayName: suffix
+    displayName: suffix,
+    ...(asset ? { asset } : {})
   }));
 }
 
@@ -109,10 +111,19 @@ test('ephemeral room server isolates rooms and deletes them when empty', async (
     const beta = await openWebSocket(`${wsBaseUrl}${roomA.websocketPath}`);
     const gamma = await openWebSocket(`${wsBaseUrl}${roomB.websocketPath}`);
     sockets.push(alpha, beta, gamma);
-    sendHello(alpha, 'alpha');
+    const alphaHash = 'a'.repeat(64);
+    const alphaAsset = {
+      hash: alphaHash,
+      mimeType: 'image/webp',
+      assetId: assetObjectKey(alphaHash, 'image/webp')
+    };
+    sendHello(alpha, 'alpha', alphaAsset);
     sendHello(beta, 'beta');
     sendHello(gamma, 'gamma');
     await waitUntil(() => roomServer.registry.status().roomCount === 2);
+    const roomStatus = await fetch(`${baseUrl}/v1/rooms/${roomA.roomId}`)
+      .then((response) => response.json());
+    assert.deepEqual(roomStatus.assets, [alphaAsset]);
 
     const betaMessages = [];
     const gammaMessages = [];
@@ -130,8 +141,9 @@ test('ephemeral room server isolates rooms and deletes them when empty', async (
     }));
 
     await waitUntil(() => betaMessages.some((message) =>
-      message.type === 'room.frame' &&
-      message.snapshots.some((pet) => pet.petId === 'pet-alpha')
+      (message.type === 'pet.snapshot' && message.pet.petId === 'pet-alpha') ||
+      (message.type === 'room.frame' &&
+        message.snapshots.some((pet) => pet.petId === 'pet-alpha'))
     ));
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(gammaMessages.some((message) => message.pet?.petId === 'pet-alpha'), false);
@@ -221,7 +233,8 @@ test('ephemeral rooms expose and enforce a 16-member limit by unique petId', asy
       hasPassword: false,
       memberCount: 16,
       maxMembers: 16,
-      full: true
+      full: true,
+      assets: []
     });
 
     const rejected = await openWebSocket(`${wsBaseUrl}${room.websocketPath}`);

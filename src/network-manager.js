@@ -1347,16 +1347,19 @@ class PetNetworkManager extends EventEmitter {
         ...(socketAsset ? { asset: socketAsset } : {})
       });
       if (this.localSnapshot) {
-        this.send(socket, {
+        this.send(socket, this.messageForSocket(socket, {
           type: 'pet.snapshot',
           pet: {
             ...this.withLocalIdentity(this.localSnapshot),
-            ...(socketAsset ? { asset: socketAsset } : {})
+            ...(this.asset ? { asset: this.asset } : {})
           }
-        });
+        }));
       }
       if (this.localPose) {
-        this.send(socket, { type: 'pet.pose', pose: this.localPose });
+        this.send(socket, this.messageForSocket(socket, {
+          type: 'pet.pose',
+          pose: this.localPose
+        }));
       }
       if (socket === this.gameServerSocket()) {
         for (const event of this.activeGameSessions.values()) {
@@ -1596,7 +1599,6 @@ class PetNetworkManager extends EventEmitter {
   setAsset(asset) {
     if (!this.validAsset(asset)) return false;
     this.asset = asset;
-    this.petnetAsset = null;
     this.pendingAsset = asset;
     if (this.localSnapshot) {
       const message = {
@@ -1813,12 +1815,25 @@ class PetNetworkManager extends EventEmitter {
   }
 
   messageForSocket(socket, message) {
-    if (message?.type !== 'pet.snapshot' || !message.pet?.asset) return message;
+    const valueKey = message?.type === 'pet.snapshot'
+      ? 'pet'
+      : message?.type === 'pet.pose'
+        ? 'pose'
+        : null;
+    if (!valueKey || !message[valueKey]) return message;
+    const value = { ...message[valueKey] };
+    const isPetnet = socket.meta?.networkMode === 'petnet';
     const asset = this.assetForSocket(socket);
-    const pet = { ...message.pet };
-    delete pet.asset;
-    if (asset) pet.asset = asset;
-    return { ...message, pet };
+
+    if (isPetnet) {
+      if (asset?.hash) value.assetHash = asset.hash;
+      else delete value.assetHash;
+    }
+    if (valueKey === 'pet' && value.asset) {
+      delete value.asset;
+      if (asset) value.asset = asset;
+    }
+    return { ...message, [valueKey]: value };
   }
 
   parseMessage(raw) {

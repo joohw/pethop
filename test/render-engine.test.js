@@ -518,6 +518,68 @@ test('remote pet switch status is drawn above the player and stacks with playing
   assert.equal(badgeYs[1] - badgeYs[2], 26);
 });
 
+test('remote pets use their orange placeholder instead of the local animation fallback', () => {
+  const placeholder = { width: 192, height: 208 };
+  const drawCalls = [];
+  let receivedFallback = null;
+  const noop = () => {};
+  const renderer = new PetCanvasRenderer({
+    context: {
+      save: noop,
+      restore: noop,
+      translate: noop,
+      rotate: noop,
+      scale: noop,
+      beginPath: noop,
+      roundRect: noop,
+      fill: noop,
+      fillText: noop,
+      measureText: () => ({ width: 20 }),
+      drawImage: (...args) => drawCalls.push(args)
+    },
+    petSize: 88,
+    states: {
+      WALK_LEFT: 'walk-left',
+      WALK_RIGHT: 'walk-right',
+      PUNCHED_LEFT: 'punched-left',
+      PUNCHED_RIGHT: 'punched-right',
+      HEART: 'heart',
+      PLAYING: 'playing'
+    },
+    stateLabels: {},
+    airborneStates: new Set(),
+    frameFromAnimation: (_animations, _name, _elapsed, _direction, fallback) => {
+      receivedFallback = fallback;
+      return fallback;
+    },
+    basePoseForState: () => 'idle',
+    getActiveScene: () => ({ gameId: 'default', sessionId: 'desktop-default' }),
+    isSameSceneSession: () => false,
+    sceneLabelForId: () => ''
+  });
+  const now = performance.now();
+  renderer.drawRemotePets(new Map([['pet-placeholder', {
+    displayName: 'Loading',
+    x: 80,
+    y: 90,
+    state: 'idle',
+    direction: 1,
+    hit: 0,
+    opacity: 1,
+    publicRotation: null,
+    presentationMode: 'desktop',
+    animations: new Map(),
+    animationElapsedOffset: 0,
+    animationStartedAt: now,
+    image: placeholder,
+    statusLabel: null,
+    statusExpiresAt: null
+  }]]), now);
+
+  assert.equal(receivedFallback, placeholder);
+  assert.equal(drawCalls[0][0], placeholder);
+});
+
 test('remote scene pets use the active scene render dimensions', () => {
   const drawCalls = [];
   const noop = () => {};

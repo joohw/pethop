@@ -644,6 +644,62 @@ test('pet switch before the first snapshot attaches the pending asset once', () 
   assert.equal(messages[1].pet.assetHash, asset.hash);
 });
 
+test('petnet publishes a switched asset only after its CDN reference is ready', () => {
+  const network = manager('device-a');
+  const lanMessages = [];
+  const petnetMessages = [];
+  const oldHash = 'a'.repeat(64);
+  const newHash = 'b'.repeat(64);
+  const localAsset = (hash) => ({
+    hash,
+    mimeType: 'image/webp',
+    dataUrl: 'data:image/webp;base64,AAAA'
+  });
+  const cdnAsset = (hash) => ({
+    hash,
+    mimeType: 'image/webp',
+    assetId: `pet-assets/sha256/${hash.slice(0, 2)}/${hash}.webp`
+  });
+  network.outbound.set('ws://lan.example', {
+    readyState: 1,
+    meta: { networkMode: 'lan' },
+    send: (value) => lanMessages.push(JSON.parse(value))
+  });
+  network.outbound.set('wss://petnet.example', {
+    readyState: 1,
+    meta: { networkMode: 'petnet' },
+    send: (value) => petnetMessages.push(JSON.parse(value))
+  });
+  network.asset = localAsset(oldHash);
+  network.petnetAsset = cdnAsset(oldHash);
+  network.localSnapshot = {
+    petId: 'pet-device-a',
+    ownerId: 'device-a',
+    seq: 1,
+    state: 'idle',
+    space: { u: 0.2, v: 0.4 }
+  };
+
+  assert.equal(network.setAsset(localAsset(newHash)), true);
+  assert.equal(lanMessages.at(-1).pet.assetHash, newHash);
+  assert.equal(lanMessages.at(-1).pet.asset.hash, newHash);
+  assert.equal(petnetMessages.at(-1).pet.assetHash, oldHash);
+  assert.equal(petnetMessages.at(-1).pet.asset.hash, oldHash);
+
+  const pendingPose = network.messageForSocket(
+    network.outbound.get('wss://petnet.example'),
+    {
+      type: 'pet.pose',
+      pose: { petId: 'pet-device-a', ownerId: 'device-a', assetHash: newHash }
+    }
+  );
+  assert.equal(pendingPose.pose.assetHash, oldHash);
+
+  assert.equal(network.setPetnetAsset(cdnAsset(newHash)), true);
+  assert.equal(petnetMessages.at(-1).pet.assetHash, newHash);
+  assert.equal(petnetMessages.at(-1).pet.asset.hash, newHash);
+});
+
 test('relay heartbeat terminates a client that stops answering pings', () => {
   const relay = new PetRelayServer({ heartbeatTimeoutMs: 20 });
   let pingCount = 0;

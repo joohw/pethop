@@ -33,6 +33,24 @@ class RemoteAssetCache {
     return { ...asset, dataUrl: await operation };
   }
 
+  async resolveWithRetry(asset, {
+    attempts = 3,
+    retryDelayMs = 500,
+    shouldRetry = () => true,
+    delayImpl = (delay) => new Promise((resolve) => setTimeout(resolve, delay))
+  } = {}) {
+    if (!Number.isInteger(attempts) || attempts < 1) throw new Error('invalid-retry-attempts');
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        return await this.resolve(asset);
+      } catch (error) {
+        if (attempt >= attempts || !shouldRetry({ attempt, error })) throw error;
+        await delayImpl(retryDelayMs * (2 ** (attempt - 1)));
+      }
+    }
+    throw new Error('asset-download-failed');
+  }
+
   cachePath(asset) {
     return path.join(this.directory, `${asset.hash}.${MIME_EXTENSIONS[asset.mimeType]}`);
   }
