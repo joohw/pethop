@@ -35,9 +35,25 @@ export default async function RoomInvitePage({ params }: InvitePageProps) {
 
       <section className="invite-card">
         <div className="invite-pets" aria-hidden="true">
-          <span><img src="/owl.png" alt="" width={112} height={112} /></span>
+          <span>
+            <img
+              className="invite-pet-image invite-pet-image--owl"
+              src="/owl.png"
+              alt=""
+              width={112}
+              height={112}
+            />
+          </span>
           <i>···</i>
-          <span><img src="/delivery-penguin.webp" alt="" width={112} height={112} /></span>
+          <span>
+            <img
+              className="invite-pet-image"
+              src="/delivery-penguin.webp"
+              alt=""
+              width={112}
+              height={112}
+            />
+          </span>
         </div>
         <h1>朋友邀请你来串门</h1>
         <InviteActions roomId={roomId} />

@@ -89,6 +89,8 @@ test("renders a validated room invitation with app and installer fallbacks", asy
   assert.doesNotMatch(html, /<code>/);
   assert.match(html, new RegExp(roomId));
   assert.match(html, new RegExp(`pethop://join\\?roomId=${roomId}`));
+  assert.match(html, /class="invite-pet-image invite-pet-image--owl"/);
+  assert.match(html, /class="invite-pet-image"[^>]*src="\/delivery-penguin\.webp"/);
   assert.match(html, /\/delivery-penguin\.webp/);
   assert.doesNotMatch(html, /\/(?:panda|silver-cat|round-ghost)\.png/);
   assert.match(html, /href="\/download\/windows"/);
