@@ -1439,9 +1439,7 @@
     if (!isKeyboardGameActive()) return;
     if (event.code === 'Space' || event.code === 'ArrowUp') {
       event.preventDefault();
-      if (!event.repeat) {
-        gameRuntime.input({ control: 'jump', phase: 'trigger' });
-      }
+      if (!event.repeat) gameRuntime.input({ control: 'jump', phase: 'start' });
     } else if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
       event.preventDefault();
       if (!event.repeat) gameRuntime.input({
@@ -1471,6 +1469,7 @@
     if (!isKeyboardGameActive()) return;
     if (event.code === 'Space' || event.code === 'ArrowUp') {
       event.preventDefault();
+      gameRuntime.input({ control: 'jump', phase: 'stop' });
     } else if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
       event.preventDefault();
       gameRuntime.input({

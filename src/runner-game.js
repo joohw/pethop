@@ -23,6 +23,22 @@
   const HIT_RECOVERY_SECONDS = 1.15;
   const STANDING_PLAYER = Object.freeze({ width: 62, height: 68 });
   const DUCKING_PLAYER = Object.freeze({ width: 78, height: 44 });
+  const RUNNER_GRAVITY = 2200;
+  const RUNNER_APEX_GRAVITY = 1450;
+  const RUNNER_FALL_GRAVITY = 2500;
+  const RUNNER_JUMP_SPEED = 840;
+  const RUNNER_JUMP_CUT_SPEED = -360;
+  const COYOTE_TIME = 0.08;
+  const JUMP_BUFFER_TIME = 0.1;
+  const LANDING_SQUASH_SECONDS = 0.12;
+
+  function loadGamePhysics() {
+    if (typeof globalThis !== 'undefined' && globalThis.PetGamePhysics) {
+      return globalThis.PetGamePhysics;
+    }
+    if (typeof require === 'function') return require('./game-physics');
+    throw new Error('Game physics runtime is unavailable');
+  }
 
   function seededRandom(seed) {
     let value = seed >>> 0;
@@ -38,13 +54,6 @@
       value = Number(next) >>> 0;
     };
     return random;
-  }
-
-  function intersects(a, b, inset = 7) {
-    return a.x + inset < b.x + b.width &&
-      a.x + a.width - inset > b.x &&
-      a.y + inset < b.y + b.height &&
-      a.y + a.height - inset > b.y;
   }
 
   function basePoseForPlayerState(state) {
@@ -92,6 +101,10 @@
       this.feedbackParticles = [];
       this.floatingTexts = [];
       this.screenShake = 0;
+      this.jumpHeld = false;
+      this.jumpBufferTimer = 0;
+      this.coyoteTimer = COYOTE_TIME;
+      this.landingSquashTimer = 0;
       this.player = {
         x: 140,
         y: 0,
@@ -101,14 +114,24 @@
         grounded: true,
         ducking: false
       };
+      this.physics = new (loadGamePhysics().ArcadeBody)({
+        gravity: RUNNER_GRAVITY,
+        x: this.player.x,
+        y: this.player.y,
+        width: this.player.width,
+        height: this.player.height
+      });
     }
 
     rules() {
       return {
-        version: 2,
+        version: 3,
         fixedHz: 120,
-        gravity: 2200,
-        jumpSpeed: 820,
+        gravity: RUNNER_GRAVITY,
+        jumpSpeed: RUNNER_JUMP_SPEED,
+        coyoteTime: COYOTE_TIME,
+        jumpBufferTime: JUMP_BUFFER_TIME,
+        jumpCutSpeed: RUNNER_JUMP_CUT_SPEED,
         controls: ['jump', 'duck'],
         obstacleTypes: ['cactus', 'rock', 'ptero']
       };
@@ -131,6 +154,10 @@
       this.player.width = STANDING_PLAYER.width;
       this.player.height = STANDING_PLAYER.height;
       this.playerState = PlayerState.RUN;
+      this.jumpHeld = false;
+      this.jumpBufferTimer = 0;
+      this.coyoteTimer = COYOTE_TIME;
+      this.syncPhysicsFromPlayer();
     }
 
     groundY() {
@@ -150,18 +177,41 @@
         this.setDucking(input.phase === 'start');
         return true;
       }
-      if (input.control !== 'jump' || input.phase !== 'trigger') return false;
+      if (input.control !== 'jump') return false;
+      if (input.phase === 'stop') {
+        this.jumpHeld = false;
+        this.jumpBufferTimer = 0;
+        if (!this.player.grounded && this.player.vy < RUNNER_JUMP_CUT_SPEED) {
+          this.player.vy = RUNNER_JUMP_CUT_SPEED;
+          this.syncPhysicsFromPlayer();
+        }
+        return true;
+      }
+      if (input.phase !== 'trigger' && input.phase !== 'start') return false;
       if (this.state === GameState.GAME_OVER) {
         this.restart();
       }
       if (this.state === GameState.READY) this.state = GameState.PLAYING;
-      if (!this.player.grounded) return false;
+      this.jumpHeld = input.phase === 'start';
+      if (!this.player.grounded && this.coyoteTimer <= 0) {
+        this.jumpBufferTimer = JUMP_BUFFER_TIME;
+        return true;
+      }
+      this.beginJump();
+      return true;
+    }
+
+    beginJump() {
       this.setDucking(false);
+      this.jumpBufferTimer = 0;
+      this.coyoteTimer = 0;
+      this.landingSquashTimer = 0;
       this.player.grounded = false;
-      this.player.vy = -820;
+      this.player.vy = -RUNNER_JUMP_SPEED;
+      this.physics.setGravity(RUNNER_GRAVITY);
+      this.physics.setVelocity(0, this.player.vy);
       this.playerState = PlayerState.JUMP_RISE;
       this.emitDust(this.player.x + this.player.width * 0.45, this.groundY() - 4, 7, '#f2d99a');
-      return true;
     }
 
     receive(event) {
@@ -186,6 +236,10 @@
       this.feedbackParticles = [];
       this.floatingTexts = [];
       this.screenShake = 0;
+      this.jumpHeld = false;
+      this.jumpBufferTimer = 0;
+      this.coyoteTimer = COYOTE_TIME;
+      this.landingSquashTimer = 0;
       this.resetPlayer();
     }
 
@@ -199,10 +253,25 @@
       this.player.height = ducking ? DUCKING_PLAYER.height : STANDING_PLAYER.height;
       this.player.x = centerX - this.player.width / 2;
       this.player.y = footY - this.player.height;
+      this.physics.setSize(this.player.width, this.player.height);
       if (this.player.grounded) {
         this.player.y = this.groundY() - this.player.height;
         this.playerState = ducking ? PlayerState.DUCK : PlayerState.RUN;
       }
+      this.syncPhysicsFromPlayer();
+    }
+
+    syncPhysicsFromPlayer() {
+      this.physics.setTopLeft(this.player.x, this.player.y);
+      this.physics.setVelocity(0, this.player.vy);
+    }
+
+    syncPlayerFromPhysics() {
+      const position = this.physics.topLeft();
+      const velocity = this.physics.velocity();
+      this.player.x = position.x;
+      this.player.y = position.y;
+      this.player.vy = velocity.vy;
     }
 
     update(dt) {
@@ -220,24 +289,34 @@
       this.score = Math.floor(this.elapsed * 10);
       this.speed = Math.min(720, 300 + this.elapsed * 8);
       this.updateFeedback(dt);
+      if (this.jumpBufferTimer > 0) {
+        this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
+      }
+      if (!this.player.grounded && this.coyoteTimer > 0) {
+        this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+      }
       if (this.invincibleTimer > 0) {
         this.invincibleTimer = Math.max(0, this.invincibleTimer - dt);
       }
 
       if (this.hitTimer > 0) {
         this.hitTimer = Math.max(0, this.hitTimer - dt);
-        this.player.vy += 1500 * dt;
-        this.player.y += this.player.vy * dt;
+        this.physics.setGravity(1500);
+        this.physics.step(dt);
+        this.syncPlayerFromPhysics();
         if (this.hitTimer === 0) {
+          this.physics.setGravity(RUNNER_GRAVITY);
           this.resetPlayer();
           this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
         }
       } else if (!this.player.grounded) {
-        this.player.vy += 2200 * dt;
-        this.player.y += this.player.vy * dt;
+        this.physics.setGravity(this.runnerAirGravity());
+        this.physics.step(dt);
+        this.syncPlayerFromPhysics();
         this.player.ducking = false;
         this.player.width = STANDING_PLAYER.width;
         this.player.height = STANDING_PLAYER.height;
+        this.physics.setSize(this.player.width, this.player.height);
         this.playerState = this.player.vy < 0
           ? PlayerState.JUMP_RISE
           : PlayerState.JUMP_FALL;
@@ -246,14 +325,22 @@
           this.player.y = groundTop;
           this.player.vy = 0;
           this.player.grounded = true;
+          this.coyoteTimer = COYOTE_TIME;
+          this.landingSquashTimer = LANDING_SQUASH_SECONDS;
+          this.syncPhysicsFromPlayer();
           this.playerState = PlayerState.LAND;
           this.emitDust(this.player.x + this.player.width * 0.5, this.groundY() - 3, 12, '#f4dfaa');
           this.emitFloatingText('落地!', this.player.x + this.player.width * 0.5, this.player.y - 10, '#fff2a8');
+          if (this.jumpBufferTimer > 0) this.beginJump();
         }
       } else if (this.player.ducking) {
         this.playerState = PlayerState.DUCK;
+        this.coyoteTimer = COYOTE_TIME;
       } else if (this.playerState === PlayerState.LAND) {
         this.playerState = PlayerState.RUN;
+        this.coyoteTimer = COYOTE_TIME;
+      } else {
+        this.coyoteTimer = COYOTE_TIME;
       }
 
       for (const obstacle of this.obstacles) obstacle.x -= this.speed * dt;
@@ -263,11 +350,17 @@
 
       if (this.hitTimer > 0 || this.invincibleTimer > 0) return;
       for (const obstacle of this.obstacles) {
-        if (intersects(this.player, obstacle)) {
+        if (loadGamePhysics().rectanglesOverlap(this.player, obstacle, { inset: 7 })) {
           this.beginHit();
           break;
         }
       }
+    }
+
+    runnerAirGravity() {
+      if (this.player.vy > 80) return RUNNER_FALL_GRAVITY;
+      if (Math.abs(this.player.vy) < 140) return RUNNER_APEX_GRAVITY;
+      return RUNNER_GRAVITY;
     }
 
     beginHit() {
@@ -277,6 +370,11 @@
       this.playerState = PlayerState.HIT;
       this.player.vy = -180;
       this.player.grounded = false;
+      this.jumpHeld = false;
+      this.jumpBufferTimer = 0;
+      this.coyoteTimer = 0;
+      this.physics.setSize(this.player.width, this.player.height);
+      this.syncPhysicsFromPlayer();
       this.screenShake = 0.28;
       this.emitImpact(this.player.x + this.player.width * 0.5, this.player.y + this.player.height * 0.55);
       this.emitFloatingText('碰撞!', this.player.x + this.player.width * 0.5, this.player.y - 12, '#ffd2bd');
@@ -326,6 +424,7 @@
 
     updateFeedback(dt) {
       this.screenShake = Math.max(0, this.screenShake - dt);
+      this.landingSquashTimer = Math.max(0, this.landingSquashTimer - dt);
       for (const particle of this.feedbackParticles) {
         particle.age += dt;
         particle.x += particle.vx * dt;
@@ -561,6 +660,11 @@
       if (this.playerState === PlayerState.JUMP_FALL) ctx.rotate(0.1);
       if (this.playerState === PlayerState.HIT) {
         ctx.rotate(0.55 + (HIT_RECOVERY_SECONDS - this.hitTimer) * 4.2);
+      }
+      if (this.landingSquashTimer > 0 && this.player.grounded) {
+        const ratio = this.landingSquashTimer / LANDING_SQUASH_SECONDS;
+        ctx.translate(0, this.player.height * 0.06 * ratio);
+        ctx.scale(1 + 0.1 * ratio, 1 - 0.13 * ratio);
       }
       if (this.invincibleTimer > 0 && this.hitTimer === 0) {
         ctx.globalAlpha = Math.floor(this.invincibleTimer * 10) % 2 === 0 ? 0.38 : 1;

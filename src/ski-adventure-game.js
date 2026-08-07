@@ -29,9 +29,22 @@
   const PERFECT_LANDING_TOLERANCE = 0.32;
   const COYOTE_TIME = 0.1;
   const JUMP_BUFFER_TIME = 0.12;
+  const SKI_APEX_GRAVITY = 1120;
+  const SKI_RISE_GRAVITY = 1420;
+  const SKI_FALL_GRAVITY = 1680;
+  const SLOPE_JUMP_BOOST = 180;
+  const LANDING_COMPRESSION_SECONDS = 0.16;
   const JUMP_FEATURE_SPACING = 1850;
   const SCENE_FEATURE_SPACING = 2600;
   const SCENE_FEATURE_LENGTH = 690;
+
+  function loadGamePhysics() {
+    if (typeof globalThis !== 'undefined' && globalThis.PetGamePhysics) {
+      return globalThis.PetGamePhysics;
+    }
+    if (typeof require === 'function') return require('./game-physics');
+    throw new Error('Game physics runtime is unavailable');
+  }
 
   function seededRandom(seed) {
     let value = seed >>> 0;
@@ -130,6 +143,7 @@
       this.obstacleSerial = 0;
       this.obstacles = [];
       this.flipDirection = 0;
+      this.trickInputUsed = false;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
@@ -144,6 +158,8 @@
       this.trickScore = 0;
       this.lastLanding = null;
       this.landingMessageTimer = 0;
+      this.landingCompressionTimer = 0;
+      this.landingCompression = 0;
       this.feedbackParticles = [];
       this.floatingTexts = [];
       this.screenShake = 0;
@@ -157,14 +173,27 @@
         grounded: true,
         rotation: 0
       };
+      this.physics = new (loadGamePhysics().ArcadeBody)({
+        gravity: 1500,
+        x: this.player.x,
+        y: this.player.y,
+        width: this.player.width,
+        height: this.player.height
+      });
     }
 
     rules() {
       return {
-        version: 5,
+        version: 6,
         fixedHz: 120,
         gravity: 1500,
         jumpSpeed: 760,
+        gravityProfile: {
+          rise: SKI_RISE_GRAVITY,
+          apex: SKI_APEX_GRAVITY,
+          fall: SKI_FALL_GRAVITY
+        },
+        slopeJumpBoost: SLOPE_JUMP_BOOST,
         terrainVersion: 4,
         speedRange: [MIN_SKI_SPEED, MAX_SKI_SPEED],
         controls: ['jump', 'rotate-backward', 'rotate-forward'],
@@ -233,6 +262,9 @@
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
       this.flipDirection = 0;
+      this.landingCompressionTimer = 0;
+      this.landingCompression = 0;
+      this.syncPhysicsFromPlayer();
     }
 
     handleInput(input, context) {
@@ -243,6 +275,7 @@
         const direction = input.control === 'rotate-backward' ? -1 : 1;
         if (input.phase === 'start' || input.phase === 'trigger') {
           this.flipDirection = direction;
+          if (!this.player.grounded) this.trickInputUsed = true;
           return true;
         }
         if (input.phase === 'stop') {
@@ -269,11 +302,22 @@
     }
 
     beginJump() {
+      const takeoffSlope = this.terrainSlope(this.player.x);
+      const slopeBoost = clamp(Math.sin(takeoffSlope), 0, 0.72);
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
       this.coyoteTimer = 0;
+      this.trickInputUsed = false;
+      this.landingCompressionTimer = 0;
+      this.landingCompression = 0;
       this.player.grounded = false;
-      this.player.vy = -760;
+      this.player.rotation = takeoffSlope;
+      this.player.vy = -760 - slopeBoost * SLOPE_JUMP_BOOST;
+      this.physics.setGravity(SKI_RISE_GRAVITY);
+      this.syncPhysicsFromPlayer();
+      if (slopeBoost > 0.12) {
+        this.speedPulse = Math.min(1, this.speedPulse + slopeBoost * 0.24);
+      }
       this.trickRotation = 0;
       this.lastAirRotation = this.player.rotation;
       this.completedFlips = 0;
@@ -310,6 +354,8 @@
       this.trickScore = 0;
       this.lastLanding = null;
       this.landingMessageTimer = 0;
+      this.landingCompressionTimer = 0;
+      this.landingCompression = 0;
       this.feedbackParticles = [];
       this.floatingTexts = [];
       this.screenShake = 0;
@@ -351,20 +397,23 @@
 
       if (this.deathTimer > 0) {
         this.deathTimer = Math.max(0, this.deathTimer - dt);
-        this.player.vy += 1500 * dt;
-        this.player.y += this.player.vy * dt;
+        this.physics.setGravity(1500);
+        this.physics.step(dt);
+        this.syncPlayerFromPhysics();
         this.player.rotation += 5.2 * dt;
         if (this.deathTimer === 0) this.respawnFromTopLeft();
       } else if (this.tumbleTimer > 0) {
         this.tumbleTimer = Math.max(0, this.tumbleTimer - dt);
-        this.player.vy += 1550 * dt;
-        this.player.y += this.player.vy * dt;
+        this.physics.setGravity(1550);
+        this.physics.step(dt);
+        this.syncPlayerFromPhysics();
         this.player.rotation += 4.4 * dt;
         this.playerState = PlayerState.TUMBLE;
         const groundTop = this.terrainY(this.player.x) - this.player.height;
         if (this.player.y >= groundTop) {
           this.player.y = groundTop;
           this.player.vy = 0;
+          this.syncPhysicsFromPlayer();
         }
         if (this.tumbleTimer === 0) {
           this.player.grounded = true;
@@ -374,8 +423,9 @@
       } else {
         const groundTop = this.terrainY(this.player.x) - this.player.height;
         if (!this.player.grounded) {
-          this.player.vy += 1500 * dt;
-          this.player.y += this.player.vy * dt;
+          this.physics.setGravity(this.skiAirGravity());
+          this.physics.step(dt);
+          this.syncPlayerFromPhysics();
           const naturalForwardTilt = this.player.vy < 0 ? 0.16 : 0.54;
           const activeFlip = this.flipDirection * 9.4;
           this.player.rotation += (
@@ -389,13 +439,18 @@
               : PlayerState.JUMP_FALL;
           if (this.player.y >= groundTop - 14 && this.player.vy >= 0) {
             const slope = this.terrainSlope(this.player.x);
+            if (!this.trickInputUsed) this.player.rotation = slope;
             const landingError = Math.abs(angleDifference(this.player.rotation, slope));
+            const impactSpeed = this.player.vy;
             if (landingError <= LANDING_TOLERANCE) {
               this.player.rotation += angleDifference(slope, this.player.rotation) * 0.45;
             }
             this.player.y = groundTop;
             this.player.vy = 0;
             this.player.grounded = true;
+            this.landingCompression = clamp((impactSpeed - 260) / 900, 0.08, 0.24);
+            this.landingCompressionTimer = LANDING_COMPRESSION_SECONDS;
+            this.syncPhysicsFromPlayer();
             this.resolveLanding(slope);
             this.coyoteTimer = COYOTE_TIME;
             if (this.jumpBufferTimer > 0 &&
@@ -406,6 +461,8 @@
           }
         } else {
           this.player.y = groundTop;
+          this.player.vy = 0;
+          this.syncPhysicsFromPlayer();
           this.player.rotation = this.terrainSlope(this.player.x);
           this.coyoteTimer = COYOTE_TIME;
           this.playerState = this.playerState === PlayerState.LAND
@@ -431,10 +488,11 @@
       for (const obstacle of this.obstacles) {
         const x = obstacle.worldX;
         const y = this.terrainY(obstacle.worldX) - obstacle.height;
-        if (playerBox.x < x + obstacle.width &&
-            playerBox.x + playerBox.width > x &&
-            playerBox.y < y + obstacle.height &&
-            playerBox.y + playerBox.height > y) {
+        if (loadGamePhysics().rectanglesOverlap(
+          playerBox,
+          { x, y, width: obstacle.width, height: obstacle.height },
+          { inset: 0, rotationB: this.terrainSlope(obstacle.worldX) }
+        )) {
           this.hitObstacle(obstacle);
           break;
         }
@@ -457,6 +515,12 @@
       const response = target > this.speed ? 0.75 : 1.05;
       this.speed += (target - this.speed) * response * dt;
       this.speed = clamp(this.speed, MIN_SKI_SPEED, MAX_SKI_SPEED);
+    }
+
+    skiAirGravity() {
+      if (this.player.vy > 90) return SKI_FALL_GRAVITY;
+      if (Math.abs(this.player.vy) < 150) return SKI_APEX_GRAVITY;
+      return SKI_RISE_GRAVITY;
     }
 
     trackAirTrick() {
@@ -508,9 +572,13 @@
       this.player.vy = -90;
       this.player.grounded = false;
       this.flipDirection = 0;
+      this.physics.setGravity(1550);
+      this.syncPhysicsFromPlayer();
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
+      this.landingCompressionTimer = 0;
+      this.landingCompression = 0;
       this.combo = 0;
       this.lastLanding = { kind: reason, flips: 0, combo: 0, bonus: 0 };
       this.landingMessageTimer = 1;
@@ -537,9 +605,13 @@
       this.player.vy = -180;
       this.player.grounded = false;
       this.flipDirection = 0;
+      this.physics.setGravity(1500);
+      this.syncPhysicsFromPlayer();
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
+      this.landingCompressionTimer = 0;
+      this.landingCompression = 0;
       this.combo = 0;
       this.trickRotation = 0;
       this.completedFlips = 0;
@@ -563,6 +635,22 @@
       this.invincibleTimer = 3;
       this.tumbleTimer = 0;
       this.flipDirection = 0;
+      this.landingCompressionTimer = 0;
+      this.landingCompression = 0;
+      this.physics.setGravity(1500);
+      this.syncPhysicsFromPlayer();
+    }
+
+    syncPhysicsFromPlayer() {
+      this.physics.setTopLeft(this.player.x, this.player.y);
+      this.physics.setVelocity(0, this.player.vy);
+    }
+
+    syncPlayerFromPhysics() {
+      const position = this.physics.topLeft();
+      const velocity = this.physics.velocity();
+      this.player.y = position.y;
+      this.player.vy = velocity.vy;
     }
 
     spawnObstacle() {
@@ -603,6 +691,7 @@
 
     updateFeedback(dt) {
       this.screenShake = Math.max(0, this.screenShake - dt);
+      this.landingCompressionTimer = Math.max(0, this.landingCompressionTimer - dt);
       if (this.state === GameState.PLAYING &&
           this.player.grounded &&
           this.deathTimer === 0 &&
@@ -794,6 +883,12 @@
       ctx.rotate(this.playerState === PlayerState.HIT
         ? this.player.rotation + 0.8
         : this.player.rotation);
+      if (this.landingCompressionTimer > 0 && this.player.grounded) {
+        const ratio = this.landingCompressionTimer / LANDING_COMPRESSION_SECONDS;
+        const compression = this.landingCompression * ratio;
+        ctx.translate(0, this.player.height * 0.12 * compression);
+        ctx.scale(1 + compression * 0.16, 1 - compression * 0.22);
+      }
       if (this.invincibleTimer > 0 && this.deathTimer === 0) {
         ctx.globalAlpha = Math.floor(this.invincibleTimer * 10) % 2 === 0 ? 0.38 : 1;
       }
