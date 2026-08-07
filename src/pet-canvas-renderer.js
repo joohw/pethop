@@ -69,31 +69,22 @@
     drawDevelopmentDisplayBoundary(display, enabled, viewport = null) {
       if (!enabled || !display) return false;
       const lineWidth = 4;
-      // Keep the whole stroke inside the transparent window. In particular,
-      // macOS clips pixels that touch the lower WindowServer boundary even
-      // when the stroke's center line is technically inside the canvas.
+      // Draw the configured movement area's outer edge at its real coordinates.
+      // Canvas clipping intentionally hides a macOS full-screen top edge that
+      // lies behind the menu bar; the edge becomes visible when avoidance moves
+      // the area below the menu bar.
       const inset = lineWidth;
-      const left = Math.max(display.x, 0);
-      const top = Math.max(display.y, 0);
-      const right = Math.min(
-        display.x + display.width,
-        Number(viewport?.width) || display.x + display.width
-      );
-      const bottom = Math.min(
-        display.y + display.height,
-        Number(viewport?.height) || display.y + display.height
-      );
-      if (right <= left || bottom <= top) return false;
+      if (display.width <= 0 || display.height <= 0) return false;
       const ctx = this.context;
       ctx.save();
       ctx.strokeStyle = '#ff0000';
       ctx.lineWidth = lineWidth;
       ctx.setLineDash([]);
       ctx.strokeRect(
-        left + inset,
-        top + inset,
-        Math.max(0, right - left - inset * 2),
-        Math.max(0, bottom - top - inset * 2)
+        display.x + inset,
+        display.y + inset,
+        Math.max(0, display.width - inset * 2),
+        Math.max(0, display.height - inset * 2)
       );
       ctx.restore();
       return true;

@@ -270,7 +270,7 @@ test('canvas renderer draws the development boundary inside the selected display
     width: 800,
     height: 625
   }, true, { width: 800, height: 600 });
-  assert.deepEqual(rectangles, [[4, 4, 792, 592]]);
+  assert.deepEqual(rectangles, [[4, -21, 792, 617]]);
 
   rectangles.length = 0;
   assert.equal(renderer.drawDevelopmentDisplayBoundary({

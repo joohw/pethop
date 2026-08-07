@@ -92,7 +92,7 @@ let managementWindow;
 let networkManager;
 let remoteAssetCache;
 let lanDiscoveryEnabled = true;
-let avoidSystemBars = false;
+let avoidSystemBars = true;
 let petnetControlServerUrl = PRODUCTION_PETNET_CONTROL_SERVER_URL;
 let lanDiscoveryToggleOperation = Promise.resolve();
 let petProfile;
@@ -356,7 +356,7 @@ function loadAppSettings() {
     const saved = JSON.parse(fs.readFileSync(appSettingsPath(), 'utf8'));
     return { avoidSystemBars: saved.avoidSystemBars === true };
   } catch {
-    return { avoidSystemBars: false };
+    return { avoidSystemBars: true };
   }
 }
 

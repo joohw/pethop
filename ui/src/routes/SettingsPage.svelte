@@ -34,7 +34,6 @@
     <div>
       <dt>
         避开系统栏
-        <small>Windows 避开任务栏；macOS 避开菜单栏，但仍可覆盖 Dock。</small>
       </dt>
       <dd>
         <label class="switch" title="让宠物避开系统栏">

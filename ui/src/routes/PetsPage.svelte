@@ -137,7 +137,7 @@
     </div>
     {#if installedPets.length === 0}
       <div class="empty-state large">
-        尚未导入宠物包。支持 `.zip`、`.pet.json` 和普通 JSON manifest。
+        尚未导入宠物包。目前仅支持 `.zip` 格式。
       </div>
     {:else}
       <div class="pet-grid">

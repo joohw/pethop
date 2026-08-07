@@ -92,6 +92,27 @@ test('system bar avoidance excludes the macOS menu bar but keeps the Dock availa
   });
 });
 
+test('macOS menu-bar avoidance moves the full pet outline below the system bar', () => {
+  const display = {
+    x: 0,
+    y: -25,
+    width: 1512,
+    height: 982,
+    workArea: { x: 0, y: 0, width: 1512, height: 932 }
+  };
+  const collider = { radiusX: 40, radiusY: 44, offsetX: 3, offsetY: -2 };
+  const fullScreenTravel = travelBounds(display, collider);
+  const safeDisplay = {
+    ...display,
+    movementArea: { x: 0, y: 0, width: 1512, height: 957 }
+  };
+  const systemSafeTravel = travelBounds(safeDisplay, collider);
+
+  assert.equal(fullScreenTravel.minY, 21);
+  assert.equal(systemSafeTravel.minY, 46);
+  assert.equal(systemSafeTravel.minY - fullScreenTravel.minY, 25);
+});
+
 test('movement bounds prefer a configured system-safe area', () => {
   const display = {
     x: 0,
