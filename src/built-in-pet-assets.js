@@ -22,7 +22,6 @@ function normalizeResourcePath(value) {
 
 function deterministicBundle(manifest, resources) {
   const zip = new AdmZip();
-  const fixedTime = new Date('1980-01-01T00:00:00.000Z');
   zip.addFile(
     `${manifest.id}.pet.json`,
     Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
@@ -32,7 +31,13 @@ function deterministicBundle(manifest, resources) {
   )) {
     zip.addFile(resourcePath, data);
   }
-  for (const entry of zip.getEntries()) entry.header.time = fixedTime;
+  for (const entry of zip.getEntries()) {
+    entry.header.timeval = 0x00210000;
+    entry.header.method = 0;
+    entry.header.made = 20;
+    entry.header.inAttr = 0;
+    entry.header.attr = 0;
+  }
   return zip.toBuffer();
 }
 
