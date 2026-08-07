@@ -12,6 +12,7 @@
     RoomInvite
   } from '../types';
 
+  const developmentMode = import.meta.env.DEV;
   let { mode }: { mode: 'lan' | 'petnet' } = $props();
   let status = $state<NetworkStatus | null>(null);
   let petnetAddress = $state('');
@@ -385,7 +386,8 @@
         </div>
       {/if}
 
-      <div class="network-card-section">
+      {#if developmentMode}
+      <div class="network-card-section direct-petnet-room">
         <div class="panel-heading">
           <div>
             <h2>直连宠联网房间</h2>
@@ -427,6 +429,7 @@
           {/if}
         {/if}
       </div>
+      {/if}
 
       {#if !petnetRoomVisible}
         <div class:single-action={Boolean(currentRoom)} class="network-card-section petnet-actions">

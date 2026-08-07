@@ -210,7 +210,7 @@ export default function Home() {
       </section>
 
       <section className="section features-section" id="games">
-        <div className="section-heading">
+        <div className="section-heading">哦高
           <h2>互动小游戏</h2>
           <p>
             桌面也是宠物们的游乐场，和朋友们一起分个高下吧。

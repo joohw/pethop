@@ -79,6 +79,10 @@ export interface DesktopUpdateStatus {
   installing: boolean;
 }
 
+export interface AppSettings {
+  avoidSystemBars: boolean;
+}
+
 export type PetKind = 'built-in' | 'installed' | 'external';
 
 export interface PetEllipseColliderPreview {

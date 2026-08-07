@@ -30,6 +30,9 @@ contextBridge.exposeInMainWorld('desktopPet', {
   onRemotePetAssetFailed: (callback) => {
     ipcRenderer.on('network:remote-pet-asset-failed', (_event, value) => callback(value));
   },
+  onRemotePetAssetProgress: (callback) => {
+    ipcRenderer.on('network:remote-pet-asset-progress', (_event, value) => callback(value));
+  },
   onRemotePetRemoved: (callback) => {
     ipcRenderer.on('network:remote-pet-removed', (_event, value) => callback(value));
   },

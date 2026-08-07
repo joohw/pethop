@@ -786,6 +786,18 @@ class PetRelayServer {
     return disconnected;
   }
 
+  disconnectAllExcept(userId, reason = 'user-disconnect') {
+    let disconnected = 0;
+    for (const socket of this.clients) {
+      if (!isOpen(socket) ||
+          !socket.meta.authenticated ||
+          socket.meta.userId === userId) continue;
+      socket.close(1000, reason);
+      disconnected += 1;
+    }
+    return disconnected;
+  }
+
   countClientsExcept(userId) {
     return [...this.clients].filter((socket) =>
       isOpen(socket) &&
@@ -1251,6 +1263,35 @@ class PetNetworkManager extends EventEmitter {
     const inboundCount = this.relayServer.disconnectUser(userId, 'user-disconnect');
     this.emitStatus();
     return outboundCount + inboundCount > 0;
+  }
+
+  hasActiveRoomConnection() {
+    if (this.petnetSession && !this.petnetSession.stopped) return true;
+    if (this.relayServer.countClientsExcept(this.identity.userId) > 0) return true;
+    return [...this.outbound.values()].some((socket) =>
+      !socket.meta?.localRelay &&
+      (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)
+    );
+  }
+
+  disconnectActiveRoom() {
+    let disconnected = this.disconnectPetnetServer();
+    for (const [url, socket] of this.outbound) {
+      if (socket.meta?.localRelay) continue;
+      socket.meta.intentionalClose = true;
+      socket.lastError = null;
+      if (this.gameServerUrl === url) this.gameServerUrl = null;
+      this.outbound.delete(url);
+      if (socket.readyState !== WebSocket.CLOSING && socket.readyState !== WebSocket.CLOSED) {
+        socket.close(1000, 'user-disconnect');
+      }
+      disconnected = true;
+    }
+    if (this.relayServer.disconnectAllExcept(this.identity.userId, 'user-disconnect') > 0) {
+      disconnected = true;
+    }
+    this.emitStatus();
+    return disconnected;
   }
 
   removeStalePeers(now = Date.now()) {

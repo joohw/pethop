@@ -24,12 +24,33 @@
       primary: shiftRect(desktop.primary),
       displays: desktop.displays.map((display) => ({
         ...shiftRect(display),
-        workArea: shiftRect(display.workArea)
+        workArea: shiftRect(display.workArea),
+        ...(display.movementArea
+          ? { movementArea: shiftRect(display.movementArea) }
+          : {})
       }))
     };
   }
 
   function movementBounds(display) {
+    return display.movementArea || display;
+  }
+
+  function systemBarMovementBounds(display, platform, avoidSystemBars) {
+    if (!avoidSystemBars || !display?.workArea) return display;
+    if (platform === 'win32') return { ...display.workArea };
+    if (platform === 'darwin') {
+      const menuBarHeight = Math.max(
+        0,
+        Math.min(display.height, display.workArea.y - display.y)
+      );
+      return {
+        x: display.x,
+        y: display.y + menuBarHeight,
+        width: display.width,
+        height: Math.max(0, display.height - menuBarHeight)
+      };
+    }
     return display;
   }
 
@@ -106,6 +127,7 @@
     movementBounds,
     pointToRelative,
     relativeToPoint,
+    systemBarMovementBounds,
     travelBounds
   };
 });

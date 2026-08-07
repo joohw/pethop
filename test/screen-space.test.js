@@ -7,6 +7,7 @@ const {
   movementBounds,
   pointToRelative,
   relativeToPoint,
+  systemBarMovementBounds,
   travelBounds
 } = require('../src/screen-space');
 
@@ -56,6 +57,51 @@ test('desktop movement uses the physical display and may overlap the macOS Dock'
   assert.equal(movement, display);
   assert.equal(travel.minY, 44);
   assert.equal(travel.minY + travel.height, display.height - collider.radiusY);
+});
+
+test('system bar avoidance uses the Windows work area', () => {
+  const display = {
+    x: 0,
+    y: 0,
+    width: 1920,
+    height: 1080,
+    workArea: { x: 0, y: 0, width: 1920, height: 1040 }
+  };
+
+  assert.deepEqual(
+    systemBarMovementBounds(display, 'win32', true),
+    display.workArea
+  );
+  assert.equal(systemBarMovementBounds(display, 'win32', false), display);
+});
+
+test('system bar avoidance excludes the macOS menu bar but keeps the Dock available', () => {
+  const display = {
+    x: 0,
+    y: 0,
+    width: 1512,
+    height: 982,
+    workArea: { x: 80, y: 25, width: 1432, height: 907 }
+  };
+
+  assert.deepEqual(systemBarMovementBounds(display, 'darwin', true), {
+    x: 0,
+    y: 25,
+    width: 1512,
+    height: 957
+  });
+});
+
+test('movement bounds prefer a configured system-safe area', () => {
+  const display = {
+    x: 0,
+    y: 0,
+    width: 1920,
+    height: 1080,
+    movementArea: { x: 0, y: 0, width: 1920, height: 1040 }
+  };
+
+  assert.equal(movementBounds(display), display.movementArea);
 });
 
 test('pose colliders merge around their real alpha centers', () => {

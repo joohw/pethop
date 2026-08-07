@@ -8,6 +8,9 @@ function subscribe(channel, callback) {
 
 contextBridge.exposeInMainWorld('pethopAdmin', {
   getVersion: () => ipcRenderer.invoke('app:get-version'),
+  getAppSettings: () => ipcRenderer.invoke('app:get-settings'),
+  setAvoidSystemBars: (enabled) =>
+    ipcRenderer.invoke('app:set-avoid-system-bars', enabled),
   getDesktopUpdateStatus: () => ipcRenderer.invoke('update:get-status'),
   installDesktopUpdate: () => ipcRenderer.invoke('update:install', { confirmed: true }),
   onDesktopUpdateStatus: (callback) => subscribe('update:status', callback),

@@ -15,13 +15,17 @@
   const SWITCHING_PET_STATUS = '正在切换宠物…';
   const SWITCHING_PET_STATUS_DURATION_MS = 15000;
 
+  function isAssetLoadingStatus(label) {
+    return label === SWITCHING_PET_STATUS || String(label || '').startsWith('正在下载');
+  }
+
   function completeRemoteAssetStatus(remote, { changedExistingAsset, skinName, now }) {
     if (changedExistingAsset) {
       remote.statusLabel = `已切换为 ${skinName || '新宠物'}`;
       remote.statusExpiresAt = now + 2800;
       return;
     }
-    if (remote.statusLabel === SWITCHING_PET_STATUS) {
+    if (isAssetLoadingStatus(remote.statusLabel)) {
       remote.statusLabel = null;
       remote.statusExpiresAt = null;
     }
@@ -29,7 +33,7 @@
 
   function failRemoteAssetStatus(remote, { changedExistingAsset, now }) {
     if (changedExistingAsset ||
-        remote.statusLabel === SWITCHING_PET_STATUS) {
+        isAssetLoadingStatus(remote.statusLabel)) {
       remote.statusLabel = '新宠物素材加载失败';
       remote.statusExpiresAt = now + 2800;
     }
@@ -389,6 +393,24 @@
         changedExistingAsset: Boolean(remote.assetHash),
         now: this.now()
       });
+      return true;
+    }
+
+    updateAssetProgress(petId, assetHash, progress = {}) {
+      const remote = this.pets.get(petId);
+      if (!remote || remote.assetHash === assetHash ||
+          (remote.pendingAssetHash && remote.pendingAssetHash !== assetHash)) return false;
+      remote.pendingAssetHash = assetHash;
+      const percent = typeof progress.percent === 'number' ? progress.percent : Number.NaN;
+      if (Number.isFinite(percent)) {
+        remote.statusLabel = `正在下载 ${Math.max(0, Math.min(100, Math.round(percent)))}%`;
+      } else {
+        const receivedBytes = Math.max(0, Number(progress.receivedBytes) || 0);
+        remote.statusLabel = receivedBytes > 0
+          ? `正在下载 ${(receivedBytes / 1024 / 1024).toFixed(1)} MB`
+          : '正在下载…';
+      }
+      remote.statusExpiresAt = null;
       return true;
     }
   }

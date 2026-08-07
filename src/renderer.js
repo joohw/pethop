@@ -478,11 +478,14 @@
     gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
     syncRemoteScenePresentations();
     window.desktopPet.setGameInputMode(false);
+    syncPetCursor();
     setInteractive(petHovered || Boolean(remoteHovered));
   }
 
   function startGameMode(gameId, options = {}) {
     pointerMode = null;
+    petHovered = false;
+    syncPetCursor();
     setInteractive(true);
     window.desktopPet.setGameInputMode(true);
     if (NETWORK_SYNCED_GAME_IDS.has(gameId)) {
@@ -1224,6 +1227,7 @@
     pet.rotation = 0;
     settleTime = 0;
     fsm.transition(State.IDLE, reason);
+    syncPetCursor();
   }
 
   function finishSlingshotFlight() {
@@ -1276,6 +1280,19 @@
     window.desktopPet.setInteractive(value);
   }
 
+  function syncPetCursor() {
+    const root = document.documentElement;
+    const cursorEnabled = !isKeyboardGameActive();
+    root.classList.toggle(
+      'pet-cursor-hover',
+      cursorEnabled && !updatePromptHovered && petHovered && !pointerMode
+    );
+    root.classList.toggle(
+      'pet-cursor-grabbing',
+      cursorEnabled && Boolean(pointerMode)
+    );
+  }
+
   function beginPointer(event) {
     if (isKeyboardGameActive()) {
       gameRuntime.input({ control: 'jump', phase: 'trigger' });
@@ -1296,6 +1313,7 @@
       pet.vy = 0;
       fsm.transition(State.DRAG_HOLD, 'free-drag-start');
     }
+    syncPetCursor();
   }
 
   function updatePointer(event) {
@@ -1355,11 +1373,17 @@
       }
     }
     pointerMode = null;
+    petHovered = petHitTest(event.clientX, event.clientY);
+    syncPetCursor();
     setInteractive(hitTest(event.clientX, event.clientY));
   }
 
   window.addEventListener('mousemove', (event) => {
     if (isKeyboardGameActive()) {
+      petHovered = false;
+      updatePromptHovered = false;
+      remoteHovered = null;
+      syncPetCursor();
       setInteractive(true);
       return;
     }
@@ -1368,6 +1392,7 @@
     remoteHovered = remotePetAt(event.clientX, event.clientY)?.petId || null;
     if (pointerMode) updatePointer(event);
     else setInteractive(updatePromptHovered || petHovered || Boolean(remoteHovered));
+    syncPetCursor();
   });
 
   window.addEventListener('mousedown', (event) => {
@@ -2039,7 +2064,7 @@
 
   function drawDevelopmentDisplayBoundary() {
     const visible = petCanvasRenderer.drawDevelopmentDisplayBoundary(
-      selectedDisplay(),
+      window.PetScreenSpace.movementBounds(selectedDisplay()),
       desktop.developmentMode === true,
       { width: window.innerWidth, height: window.innerHeight }
     );
@@ -2142,6 +2167,11 @@
   window.desktopPet.onRemotePetPose(receiveRemotePose);
   window.desktopPet.onRemotePetAssetFailed((failure) => {
     if (failure) remotePetSystem.failAsset(failure.petId, failure.assetHash);
+  });
+  window.desktopPet.onRemotePetAssetProgress((progress) => {
+    if (progress) {
+      remotePetSystem.updateAssetProgress(progress.petId, progress.assetHash, progress);
+    }
   });
   window.desktopPet.onRemotePetRemoved((petId) => remotePetSystem.remove(petId));
   window.desktopPet.onPetInteraction(applyInteraction);

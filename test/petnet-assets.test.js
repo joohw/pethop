@@ -222,6 +222,45 @@ test('remote asset cache verifies SHA-256 and reuses the disk copy', async () =>
   }
 });
 
+test('remote asset cache reports download byte progress', async () => {
+  const image = testImage();
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'pethop-assets-progress-'));
+  const progressEvents = [];
+  const asset = {
+    hash: image.hash,
+    mimeType: image.mimeType,
+    assetId: assetObjectKey(image.hash, image.mimeType)
+  };
+  try {
+    const cache = new RemoteAssetCache({
+      directory,
+      fetchImpl: async () => new Response(image.data, {
+        status: 200,
+        headers: {
+          'content-type': image.mimeType,
+          'content-length': String(image.data.length)
+        }
+      })
+    });
+    cache.setPublicBaseUrl('https://assets.example.com');
+    await cache.resolve(asset, {
+      onProgress: (progress) => progressEvents.push(progress)
+    });
+    assert.deepEqual(progressEvents[0], {
+      receivedBytes: 0,
+      totalBytes: image.data.length,
+      percent: 0
+    });
+    assert.deepEqual(progressEvents.at(-1), {
+      receivedBytes: image.data.length,
+      totalBytes: image.data.length,
+      percent: 100
+    });
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('remote asset cache downloads different room assets in parallel', async () => {
   const values = ['room-asset-a', 'room-asset-b'].map((value) => {
     const data = Buffer.from(value);

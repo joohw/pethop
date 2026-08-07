@@ -24,3 +24,11 @@ test('petnet page displays the most recently connected room', () => {
   assert.match(networkPage, /再次加入/);
   assert.match(networkPage, /rejoinRecentPetnetRoom\(\)/);
 });
+
+test('direct petnet room connection is only displayed in development mode', () => {
+  assert.match(networkPage, /const developmentMode = import\.meta\.env\.DEV;/);
+  assert.match(
+    networkPage,
+    /\{#if developmentMode\}\s*<div class="network-card-section direct-petnet-room">/
+  );
+});

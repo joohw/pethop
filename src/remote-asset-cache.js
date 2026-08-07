@@ -22,27 +22,50 @@ class RemoteAssetCache {
     this.publicBaseUrl = normalizeAssetPublicBaseUrl(value);
   }
 
-  async resolve(asset) {
+  async resolve(asset, { onProgress = () => {} } = {}) {
     if (!validCdnAsset(asset) || !this.publicBaseUrl) throw new Error('invalid-cdn-asset');
     const cached = this.memory.get(asset.hash);
     if (cached) return { ...asset, dataUrl: cached };
     const existing = this.inflight.get(asset.hash);
-    if (existing) return { ...asset, dataUrl: await existing };
-    const operation = this.load(asset).finally(() => this.inflight.delete(asset.hash));
-    this.inflight.set(asset.hash, operation);
-    return { ...asset, dataUrl: await operation };
+    if (existing) {
+      existing.listeners.add(onProgress);
+      try {
+        return { ...asset, dataUrl: await existing.operation };
+      } finally {
+        existing.listeners.delete(onProgress);
+      }
+    }
+    const listeners = new Set([onProgress]);
+    const reportProgress = (progress) => {
+      for (const listener of listeners) {
+        try {
+          listener(progress);
+        } catch {
+          // UI progress must never interrupt download, verification, or caching.
+        }
+      }
+    };
+    const operation = this.load(asset, reportProgress)
+      .finally(() => this.inflight.delete(asset.hash));
+    this.inflight.set(asset.hash, { operation, listeners });
+    try {
+      return { ...asset, dataUrl: await operation };
+    } finally {
+      listeners.delete(onProgress);
+    }
   }
 
   async resolveWithRetry(asset, {
     attempts = 3,
     retryDelayMs = 500,
     shouldRetry = () => true,
+    onProgress = () => {},
     delayImpl = (delay) => new Promise((resolve) => setTimeout(resolve, delay))
   } = {}) {
     if (!Number.isInteger(attempts) || attempts < 1) throw new Error('invalid-retry-attempts');
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
-        return await this.resolve(asset);
+        return await this.resolve(asset, { onProgress });
       } catch (error) {
         if (attempt >= attempts || !shouldRetry({ attempt, error })) throw error;
         await delayImpl(retryDelayMs * (2 ** (attempt - 1)));
@@ -55,7 +78,7 @@ class RemoteAssetCache {
     return path.join(this.directory, `${asset.hash}.${MIME_EXTENSIONS[asset.mimeType]}`);
   }
 
-  async load(asset) {
+  async load(asset, onProgress = () => {}) {
     const filePath = this.cachePath(asset);
     let data;
     let replaceInvalidCache = false;
@@ -66,7 +89,7 @@ class RemoteAssetCache {
         throw new Error('invalid-cached-asset');
       }
     } catch {
-      data = await this.download(asset);
+      data = await this.download(asset, onProgress);
       await fs.mkdir(this.directory, { recursive: true });
       if (replaceInvalidCache) {
         await fs.writeFile(filePath, data);
@@ -86,7 +109,7 @@ class RemoteAssetCache {
       crypto.createHash('sha256').update(data).digest('hex') === asset.hash;
   }
 
-  async download(asset) {
+  async download(asset, onProgress = () => {}) {
     const response = await this.fetchImpl(publicAssetUrl(this.publicBaseUrl, asset.assetId), {
       method: 'GET',
       redirect: 'error'
@@ -96,6 +119,7 @@ class RemoteAssetCache {
     if (contentType && contentType !== asset.mimeType) throw new Error('asset-content-type-mismatch');
     const declaredLength = Number(response.headers.get('content-length') || 0);
     if (declaredLength > maxAssetBytes(asset.mimeType)) throw new Error('asset-download-too-large');
+    onProgress({ receivedBytes: 0, totalBytes: declaredLength || null, percent: 0 });
     const chunks = [];
     let length = 0;
     const reader = response.body?.getReader();
@@ -109,9 +133,15 @@ class RemoteAssetCache {
         throw new Error('asset-download-too-large');
       }
       chunks.push(Buffer.from(value));
+      onProgress({
+        receivedBytes: length,
+        totalBytes: declaredLength || null,
+        percent: declaredLength > 0 ? Math.min(100, (length / declaredLength) * 100) : null
+      });
     }
     const data = Buffer.concat(chunks, length);
     if (!this.validData(asset, data)) throw new Error('asset-hash-mismatch');
+    onProgress({ receivedBytes: length, totalBytes: declaredLength || length, percent: 100 });
     return data;
   }
 }

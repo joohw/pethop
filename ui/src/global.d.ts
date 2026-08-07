@@ -1,4 +1,5 @@
 import type {
+  AppSettings,
   DesktopUpdateStatus,
   NavigatePayload,
   NetworkStatus,
@@ -27,6 +28,8 @@ declare global {
     };
     pethopAdmin: {
       getVersion(): Promise<string>;
+      getAppSettings(): Promise<AppSettings>;
+      setAvoidSystemBars(enabled: boolean): Promise<Result<AppSettings>>;
       getDesktopUpdateStatus(): Promise<DesktopUpdateStatus>;
       installDesktopUpdate(): Promise<Result>;
       onDesktopUpdateStatus(callback: (status: DesktopUpdateStatus) => void): () => void;

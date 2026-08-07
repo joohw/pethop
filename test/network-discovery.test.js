@@ -1027,6 +1027,36 @@ test('disconnecting a peer closes its outbound and inbound connections', () => {
   assert.deepEqual(inbound, [{ userId: 'device-z', reason: 'user-disconnect' }]);
 });
 
+test('active room detection and exit cover petnet plus LAN connections', () => {
+  const network = manager('device-a');
+  const closed = [];
+  const socket = (networkMode, userId) => {
+    const value = {
+      readyState: 1,
+      lastError: null,
+      meta: { networkMode, peerUserId: userId, authenticated: true, userId },
+      close: (code, reason) => {
+        value.readyState = 3;
+        closed.push({ networkMode, userId, code, reason });
+      }
+    };
+    return value;
+  };
+  network.outbound.set('wss://room.example', socket('petnet', 'device-b'));
+  network.outbound.set('ws://192.168.1.27:17654', socket('lan', 'device-c'));
+  network.relayServer.clients.add(socket('lan-inbound', 'device-d'));
+
+  assert.equal(network.hasActiveRoomConnection(), true);
+  assert.equal(network.disconnectActiveRoom(), true);
+  assert.equal(network.hasActiveRoomConnection(), false);
+  assert.equal(network.outbound.size, 0);
+  assert.deepEqual(
+    closed.map(({ networkMode }) => networkMode).sort(),
+    ['lan', 'lan-inbound', 'petnet']
+  );
+  assert.ok(closed.every(({ code, reason }) => code === 1000 && reason === 'user-disconnect'));
+});
+
 test('discovery ignores self and incompatible protocols without connecting', () => {
   const network = manager('device-z');
   network.connect = () => assert.fail('discovery must not connect without a user action');

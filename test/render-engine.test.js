@@ -468,6 +468,26 @@ test('remote asset failure ends the pending switch and ignores stale failures', 
   assert.equal(remote.statusExpiresAt, 3800);
 });
 
+test('remote asset progress replaces switching status with a live percentage', () => {
+  const system = createRemoteSystem();
+  system.receive({
+    petId: 'pet-b',
+    ownerId: 'user-b',
+    seq: 1,
+    state: 'idle',
+    direction: 1,
+    space: { u: 0.2, v: 0.3 }
+  });
+  const remote = system.pets.get('pet-b');
+
+  assert.equal(system.updateAssetProgress('pet-b', 'new-asset', { percent: 37.6 }), true);
+  assert.equal(remote.pendingAssetHash, 'new-asset');
+  assert.equal(remote.statusLabel, '正在下载 38%');
+  assert.equal(remote.statusExpiresAt, null);
+  assert.equal(system.updateAssetProgress('pet-b', 'stale-asset', { percent: 50 }), false);
+  assert.equal(remote.statusLabel, '正在下载 38%');
+});
+
 test('initial remote asset completion clears a delayed switching status', () => {
   const remote = {
     assetHash: null,
