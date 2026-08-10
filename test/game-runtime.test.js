@@ -84,6 +84,34 @@ test('scene avatar binding derives the public pose from a local entity', () => {
   });
 });
 
+test('runtime calls an optional scene collision hook without knowing its physics engine', () => {
+  const calls = [];
+  const registry = new GameRegistry();
+  registry.register('freeform-scene', () => ({
+    resolveActorCollisions(context) {
+      calls.push(context);
+      return [{ kind: 'custom-contact' }];
+    }
+  }));
+  registry.register('no-physics-scene', () => ({}));
+  const runtime = new GameModeRuntime({ registry });
+  runtime.start('freeform-scene', { announce: false, sessionId: 'freeform-session' });
+  const localEntity = { id: 'local' };
+  const candidates = new Map([['other', { id: 'other' }]]);
+
+  assert.deepEqual(runtime.resolveActorCollisions(localEntity, candidates, { speed: 12 }), [
+    { kind: 'custom-contact' }
+  ]);
+  assert.equal(calls[0].localEntity, localEntity);
+  assert.equal(calls[0].candidates, candidates);
+  assert.equal(calls[0].speed, 12);
+  assert.equal(calls[0].gameId, 'freeform-scene');
+  assert.equal(calls[0].sessionId, 'freeform-session');
+
+  runtime.start('no-physics-scene', { announce: false });
+  assert.deepEqual(runtime.resolveActorCollisions(localEntity, candidates), []);
+});
+
 test('scene runtime delegates network transforms to the active coordinate system', () => {
   const coordinates = new SceneCoordinateSystem({
     version: 3,

@@ -1,13 +1,13 @@
 # PetHop 局域网发现与 WebSocket 宠物事件协议 v12
 
-本文记录 `src/network-manager.js` 当前实际接受和发送的协议。设备通过 UDP 自动发现，再使用 WebSocket 文本帧交换 JSON；WebSocket 协商压缩并把单连接 `maxPayload` 设为 14 MiB，以容纳 10 MiB 目录式宠物包 bundle 的 Base64 握手。解码后的素材仍单独执行 10 MiB/2 MiB 限制。
+本文记录 `src/network-manager.js` 当前实际接受和发送的协议。设备可通过 UDP 自动发现或由用户输入局域网地址，再使用 WebSocket 文本帧交换 JSON；WebSocket 协商压缩并把单连接 `maxPayload` 设为 14 MiB，以容纳 10 MiB 目录式宠物包 bundle 的 Base64 握手。解码后的素材仍单独执行 10 MiB/2 MiB 限制。
 
 独立的 `server/main-server/` 控制面负责登录、R2 素材上传、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v12 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位。协议 v12 将 `pet.pose` 的视口归一化 `sceneSpace` 替换为由场景坐标系统编码的完整 `transform`；v11 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`。
 
 ## 范围和信任模型
 
 - 每个应用自动监听固定 WebSocket 端口 `17654`，同时在 UDP `17655` 上发现同一局域网内的 PetHop。
-- 局域网页只允许用户点击自动发现的设备。宠联网页接收房间服务签发的完整 `ws://` / `wss://` 地址：无密码房间只需房间路径，带密码房间必须包含短期票据；应用本机监听端口仍固定为 `17654`。
+- 局域网页允许用户点击自动发现的设备，或输入裸 IP、主机名及完整 `ws://` / `wss://` 地址；未显式指定端口时使用 `17654`。宠联网开发直连框收到不含 `/v1/rooms/` 的地址时也路由到同一局域网连接入口；房间服务签发的完整地址继续按宠联网处理，无密码房间只需房间路径，带密码房间必须包含短期票据。
 - `PetRelayServer` 是无宠物身份的轻量中继，按 `petId` 分开保存素材、最后快照和场景姿态并向其他连接广播。
 - 服务机器上的宠物通过回环 WebSocket 作为普通客户端接入中继，不存在“服务端宠物”专用发布或素材回退路径。
 - 宠物所有者是状态和物理权威端。
@@ -500,6 +500,8 @@ WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
 | `network:game-event` | main → renderer | 交付远程游戏事件 |
 | `network:set-lan-discovery-enabled` | management renderer → main | 开启或关闭 UDP 局域网发现；不停止监听、现有连接或宠联网 |
 | `network:lan-connect-peer` | management renderer → main | 连接局域网自动发现的设备 |
+| `network:lan-connect-url` | management renderer → main | 连接用户输入的局域网 IP、主机名或 WebSocket 地址；裸地址默认端口为 `17654` |
+| `network:lan-disconnect-url` | management renderer → main | 断开指定的手动局域网连接 |
 | `network:lan-disconnect-peer` | management renderer → main | 退出指定局域网设备 |
 | `petnet:connect-url` | management renderer → main | 连接完整宠联网 WebSocket 地址；无密码房间可裸连，带密码房间要求票据，并等待实际握手结果 |
 | `petnet:disconnect` | management renderer → main | 退出当前宠联网房间；不影响局域网监听、发现或连接 |

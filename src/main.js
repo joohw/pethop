@@ -1473,7 +1473,7 @@ function createOverlay() {
               window.location.hash === '#/lan' &&
               Boolean(document.querySelector('.lan-discovery-control input[role="switch"]')) &&
               document.body.innerText.includes('局域网连接') &&
-              !document.querySelector('input[aria-label="局域网服务器地址"]');
+              Boolean(document.querySelector('input[aria-label="局域网服务器地址"]'));
             window.location.hash = '/pet';
             await new Promise((resolve) => setTimeout(resolve, 200));
             headerHeights.push(headerHeight());
@@ -2085,6 +2085,31 @@ ipcMain.handle('network:lan-disconnect-peer', (_event, userId) => {
     }
     if (!networkManager.disconnectDiscoveredPeer(userId)) {
       throw new Error('该设备当前未连接');
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle('network:lan-connect-url', (_event, value) => {
+  try {
+    if (typeof value !== 'string' || value.length > 2048) {
+      throw new Error('局域网服务器地址无效');
+    }
+    return { ok: true, url: networkManager.connectRemoteServer(value) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle('network:lan-disconnect-url', (_event, value) => {
+  try {
+    if (typeof value !== 'string' || value.length > 2048) {
+      throw new Error('局域网服务器地址无效');
+    }
+    if (!networkManager.disconnect(value)) {
+      throw new Error('该局域网服务器当前未连接');
     }
     return { ok: true };
   } catch (error) {

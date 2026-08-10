@@ -162,6 +162,33 @@ handleInput(input, {
 
 会话创建者会发布 `kind: "state"`、`payload.scope: "scene"`、`payload.authority: "creator"` 的场景检查点。Runner 检查点包含 `sceneTick`、时间、速度、障碍、生成间距和随机数状态；滑雪检查点包含 `sceneTick`、时间、距离、地形推进位置、障碍和随机数状态。中继把 payload 当作不透明数据，只缓存和重放最新状态；检查点只恢复共享世界，不覆盖客户端自己的宠物物理状态。
 
+## 可选场景 SDK 钩子
+
+物理不是场景必须声明的能力，也没有统一的引擎配置或角色属性 schema。场景可以在构造函数中创建任意引擎，并在自己的 `update()`、输入处理或其他方法中直接调用。只有需要接收组合层角色集合的场景，才选择实现 SDK 风格的可选钩子：
+
+```js
+class MyScene {
+  constructor() {
+    this.physics = createAnyPhysicsEngine();
+  }
+
+  update(dt) {
+    this.physics.step(dt);
+  }
+
+  // 可选；不实现就表示场景不需要组合层协助处理角色互撞。
+  resolveActorCollisions({ localEntity, candidates, velocityOverride }) {
+    return this.physics.resolve(localEntity, candidates, velocityOverride);
+  }
+}
+```
+
+- `GameModeRuntime.resolveActorCollisions()` 只检查当前场景是否实现同名方法；不存在时返回空接触集合。
+- 运行时不注册、持有或识别物理引擎，不定义 `solid`、碰撞组、掩码等通用物理字段，也不假设场景使用 Planck 或 Canvas physics。
+- 筛选候选角色、角色特性、碰撞层和求解方式都属于场景实现。需要这些概念的场景自行定义，不需要的场景不承担配置成本。
+- 默认桌面场景实现可选互撞钩子并调用 Canvas physics。Runner 与滑雪不实现该钩子；它们继续在自己的更新代码中直接调用 Planck 适配器处理地面、坡面和障碍物，因此玩家之间不会互撞。
+- renderer 只把当前角色和候选集合交给运行时，不包含场景 ID 或物理引擎分支。未来 SDK 可以按同样方式增加其他可选场景钩子，而不把它们变成所有场景的声明负担。
+
 ## 场景姿态与基础姿态
 
 Runner、滑雪等游戏不再手写 `publicPose()`。它们通过 `SceneAvatarBinding` 声明本地

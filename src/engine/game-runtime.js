@@ -464,6 +464,19 @@
       };
     }
 
+    resolveActorCollisions(localEntity, candidates, context = {}) {
+      const game = this.active?.game || null;
+      if (typeof game?.resolveActorCollisions !== 'function') return [];
+      const contacts = game.resolveActorCollisions({
+        localEntity,
+        candidates,
+        ...context,
+        gameId: this.active?.gameId || null,
+        sessionId: this.active?.sessionId || null
+      });
+      return Array.isArray(contacts) ? contacts : [];
+    }
+
     join(event) {
       if (!event || event.kind !== 'session.start' ||
           !this.registry.has(event.gameId) ||

@@ -54,7 +54,7 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 - `engine/sprite.js` 负责 v4 独立帧加载、v3 atlas 帧切分、动画回退、播放索引，以及 sprite 原生的 `transform / collider / grid / anchor` 几何。开发调试层优先读取场景树 Sprite 节点的世界矩阵，把碰撞体、逻辑网格四角和锚点统一转换到世界坐标。Sprite engine 不感知网络传输。
 - `pet-canvas-renderer.js` 使用场景树组合本地/远程宠物、场景道具与 Sprite，并绘制名称、状态标签和爱心粒子；它不修改宠物位置或网络状态。Runner 与滑雪场景现有的程序化背景和角色绘制仍由各自场景拥有，后续可逐节点迁移到同一场景树，而无需改变帧循环。
 - `remote-pet-system.js` 管理远程副本、最后桌面快照、场景姿态缓存、`desktop/scene` 展示模式切换、命中测试和网络插值；它不解析传输消息，也不直接绘制 Canvas。
-- `engine/game-runtime.js` 继续负责场景生命周期、会话和结构化输入，不持有 Canvas 资源。
+- `engine/game-runtime.js` 继续负责场景生命周期、会话和结构化输入，不持有 Canvas 或物理引擎。物理由场景自行创建和调用；运行时只转发诸如 `resolveActorCollisions(context)` 这样的可选 SDK 钩子，钩子不存在即跳过，不要求场景声明引擎类型、角色特性或碰撞配置。
 
 跨场景系统必须在引擎公共 update 阶段推进。例如远程姿态插值不能放进 `default` 场景，否则进入 Runner 或滑雪后会停止更新。场景分支只负责合成与发布策略，不拥有桌面物理和协议解析。
 

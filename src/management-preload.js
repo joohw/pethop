@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('pethopAdmin', {
   setDisplayName: (value) => ipcRenderer.invoke('network:set-display-name', value),
   connectLanPeer: (userId) => ipcRenderer.invoke('network:lan-connect-peer', userId),
   disconnectLanPeer: (userId) => ipcRenderer.invoke('network:lan-disconnect-peer', userId),
+  connectLanUrl: (value) => ipcRenderer.invoke('network:lan-connect-url', value),
+  disconnectLanUrl: (value) => ipcRenderer.invoke('network:lan-disconnect-url', value),
   connectPetnetUrl: (value) => ipcRenderer.invoke('petnet:connect-url', value),
   getRecentPetnetRoom: () => ipcRenderer.invoke('petnet:get-recent-room'),
   rejoinRecentPetnetRoom: () => ipcRenderer.invoke('petnet:rejoin-recent-room'),

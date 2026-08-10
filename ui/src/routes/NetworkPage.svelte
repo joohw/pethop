@@ -15,6 +15,7 @@
   const developmentMode = import.meta.env.DEV;
   let { mode }: { mode: 'lan' | 'petnet' } = $props();
   let status = $state<NetworkStatus | null>(null);
+  let lanAddress = $state('');
   let petnetAddress = $state('');
   let createPassword = $state('');
   let createDialogOpen = $state(false);
@@ -43,6 +44,11 @@
   const petnetConnection = $derived(
     status?.outbound.find((connection) => connection.networkMode === 'petnet') || null
   );
+  const manualLanConnection = $derived(
+    status?.outbound.find(
+      (connection) => connection.networkMode === 'lan' && connection.manual
+    ) || null
+  );
   const petnetConnected = $derived(petnetConnection?.state === 'OPEN');
   const petnetRoomVisible = $derived(
     petnetConnection?.state === 'OPEN' ||
@@ -58,6 +64,10 @@
     const currentPetnetConnection = value.outbound.find(
       (connection) => connection.networkMode === 'petnet'
     );
+    const currentManualLanConnection = value.outbound.find(
+      (connection) => connection.networkMode === 'lan' && connection.manual
+    );
+    if (currentManualLanConnection) lanAddress = currentManualLanConnection.url;
     if (currentPetnetConnection) petnetAddress = currentPetnetConnection.url;
     else currentRoom = null;
     if (currentPetnetConnection?.error && !currentPetnetConnection.reconnecting) {
@@ -110,7 +120,20 @@
   async function connectPetnetAddress(event: SubmitEvent) {
     event.preventDefault();
     pendingAction = 'petnet-connect';
-    const result = await window.pethopAdmin.connectPetnetUrl(petnetAddress);
+    const address = petnetAddress.trim();
+    if (!address.includes('/v1/rooms/')) {
+      const lanResult = await window.pethopAdmin.connectLanUrl(address);
+      pendingAction = '';
+      if (!lanResult.ok) {
+        showToast(lanResult.error || '无法连接局域网服务器', 'error');
+        return;
+      }
+      lanAddress = lanResult.url || address;
+      showToast('已识别为局域网地址');
+      window.location.hash = '/lan';
+      return;
+    }
+    const result = await window.pethopAdmin.connectPetnetUrl(address);
     pendingAction = '';
     if (!result.ok) {
       showToast(result.error || '无法连接宠联网房间', 'error');
@@ -149,6 +172,28 @@
     pendingPeer = '';
     if (!result.ok) {
       showToast(result.error || (connected ? '无法断开设备' : '无法连接设备'), 'error');
+    }
+  }
+
+  async function connectLanAddress(event: SubmitEvent) {
+    event.preventDefault();
+    pendingAction = 'lan-connect-url';
+    const result = await window.pethopAdmin.connectLanUrl(lanAddress);
+    pendingAction = '';
+    if (!result.ok) {
+      showToast(result.error || '无法连接局域网服务器', 'error');
+      return;
+    }
+    lanAddress = result.url || lanAddress;
+  }
+
+  async function disconnectLanAddress() {
+    if (!manualLanConnection) return;
+    pendingAction = 'lan-disconnect-url';
+    const result = await window.pethopAdmin.disconnectLanUrl(manualLanConnection.url);
+    pendingAction = '';
+    if (!result.ok) {
+      showToast(result.error || '无法断开局域网服务器', 'error');
     }
   }
 
@@ -279,6 +324,51 @@
         </div>
       </div>
 
+      <div class="network-card-section manual-lan-connection">
+        <div class="panel-heading">
+          <div>
+            <h2>手动连接</h2>
+            <p>输入局域网 IP、主机名或 WebSocket 地址；未填写端口时使用 17654。</p>
+          </div>
+        </div>
+        {#if manualLanConnection}
+          <div class="room-summary">
+            <div>
+              <span>局域网服务器</span>
+              <strong>{manualLanConnection.url}</strong>
+              <small>{manualLanConnection.state === 'OPEN' ? '已连接' : '正在连接'}</small>
+            </div>
+            <button
+              class="button danger"
+              type="button"
+              disabled={pendingAction === 'lan-disconnect-url'}
+              onclick={() => void disconnectLanAddress()}
+            >
+              <SignOutIcon size={14} weight="bold" aria-hidden="true" />
+              {pendingAction === 'lan-disconnect-url' ? '断开中…' : '断开'}
+            </button>
+          </div>
+        {:else}
+          <form class="inline-form" onsubmit={connectLanAddress}>
+            <input
+              aria-label="局域网服务器地址"
+              placeholder="192.168.43.135"
+              maxlength="2048"
+              bind:value={lanAddress}
+              required
+            >
+            <button
+              class="button primary"
+              type="submit"
+              disabled={pendingAction === 'lan-connect-url'}
+            >
+              <PlugIcon size={16} weight="bold" aria-hidden="true" />
+              {pendingAction === 'lan-connect-url' ? '连接中…' : '连接'}
+            </button>
+          </form>
+        {/if}
+      </div>
+
       <div class="network-card-section">
         <div class="panel-heading">
           <div>
@@ -391,7 +481,7 @@
         <div class="panel-heading">
           <div>
             <h2>直连宠联网房间</h2>
-            <p>无密码房间可粘贴只含房间 ID 的裸地址；带密码房间地址还必须包含短期票据。</p>
+            <p>房间地址按宠联网连接；裸 IP 或不含房间路径的地址会自动作为局域网节点连接。</p>
           </div>
         </div>
         {#if petnetRoomVisible}
@@ -410,7 +500,7 @@
           <form class="inline-form" onsubmit={connectPetnetAddress}>
             <input
               aria-label="宠联网房间 WebSocket 地址"
-              placeholder="ws://服务器:端口/v1/rooms/room_..."
+              placeholder="192.168.43.135 或 ws://服务器/v1/rooms/room_..."
               maxlength="2048"
               bind:value={petnetAddress}
               required

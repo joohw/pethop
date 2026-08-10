@@ -134,7 +134,11 @@
         width: this.player.width,
         height: this.player.height
       });
-      const { SceneAvatarBinding, SceneCoordinateSystem, blinkOpacity } = loadGameRuntime();
+      const {
+        SceneAvatarBinding,
+        SceneCoordinateSystem,
+        blinkOpacity
+      } = loadGameRuntime();
       this.coordinates = new SceneCoordinateSystem({
         version: 1,
         encodePosition: (transform) => {

@@ -32,3 +32,16 @@ test('direct petnet room connection is only displayed in development mode', () =
     /\{#if developmentMode\}\s*<div class="network-card-section direct-petnet-room">/
   );
 });
+
+test('LAN page accepts a bare IP address for manual connections', () => {
+  assert.match(networkPage, /aria-label="局域网服务器地址"/);
+  assert.match(networkPage, /placeholder="192\.168\.43\.135"/);
+  assert.match(networkPage, /connectLanUrl\(lanAddress\)/);
+  assert.match(networkPage, /disconnectLanUrl\(manualLanConnection\.url\)/);
+});
+
+test('petnet direct input routes addresses without a room path to LAN', () => {
+  assert.match(networkPage, /if \(!address\.includes\('\/v1\/rooms\/'\)\)/);
+  assert.match(networkPage, /const lanResult = await window\.pethopAdmin\.connectLanUrl\(address\)/);
+  assert.match(networkPage, /window\.location\.hash = '\/lan'/);
+});

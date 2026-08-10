@@ -328,7 +328,13 @@
     update: updateDefaultDesktop,
     draw: drawDefaultDesktop,
     publicPose: defaultDesktopPublicPose,
-    coordinates: desktopSceneCoordinates
+    coordinates: desktopSceneCoordinates,
+    resolveActorCollisions: ({ localEntity, candidates, velocityOverride }) =>
+      canvasPhysics?.resolveObstacles(
+        localEntity,
+        candidates,
+        velocityOverride || null
+      ) || []
   }));
   gameRegistry.register('runner', (options) => new window.PetRunnerGame.RunnerGame({
     ...options,
@@ -1750,10 +1756,14 @@
 
     const contacts = punchRecoveringBeforeUpdate
       ? []
-      : canvasPhysics.resolveObstacles(
+      : gameRuntime.resolveActorCollisions(
         pet,
         remotePets,
-        walkingBeforeUpdate ? { vx: walkingDirection * 36, vy: 0 } : null
+        {
+          velocityOverride: walkingBeforeUpdate
+            ? { vx: walkingDirection * 36, vy: 0 }
+            : null
+        }
       );
     if (walkingBeforeUpdate && contacts.length > 0 &&
         fsm.state !== State.IMPACT &&

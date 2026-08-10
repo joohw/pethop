@@ -44,6 +44,8 @@ declare global {
       setDisplayName(value: string): Promise<Result>;
       connectLanPeer(userId: string): Promise<Result>;
       disconnectLanPeer(userId: string): Promise<Result>;
+      connectLanUrl(value: string): Promise<Result>;
+      disconnectLanUrl(value: string): Promise<Result>;
       connectPetnetUrl(value: string): Promise<Result<RecentPetnetRoom>>;
       getRecentPetnetRoom(): Promise<RecentPetnetRoom | null>;
       rejoinRecentPetnetRoom(): Promise<Result<PetnetRoomConnection>>;

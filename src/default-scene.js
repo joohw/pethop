@@ -11,13 +11,15 @@
       draw = () => {},
       publicPose = () => null,
       handleInput = () => false,
-      coordinates = null
+      coordinates = null,
+      resolveActorCollisions = null
     } = {}) {
       this.updateDesktop = update;
       this.drawDesktop = draw;
       this.readPublicPose = publicPose;
       this.handleDesktopInput = handleInput;
       this.coordinates = coordinates;
+      this.resolveDesktopActorCollisions = resolveActorCollisions;
     }
 
     start() {}
@@ -38,6 +40,10 @@
 
     publicPose() {
       return this.readPublicPose();
+    }
+
+    resolveActorCollisions(context) {
+      return this.resolveDesktopActorCollisions?.(context) || [];
     }
 
     rules() {

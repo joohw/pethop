@@ -8,7 +8,8 @@ test('default desktop scene exposes the common scene lifecycle', () => {
     update: (dt) => calls.push(['update', dt]),
     draw: (context) => calls.push(['draw', context]),
     handleInput: (input) => input.control === 'drag',
-    publicPose: () => ({ scenePose: 'idle', basePose: 'idle' })
+    publicPose: () => ({ scenePose: 'idle', basePose: 'idle' }),
+    resolveActorCollisions: (context) => [{ context }]
   });
 
   scene.update(0.016);
@@ -17,5 +18,8 @@ test('default desktop scene exposes the common scene lifecycle', () => {
   assert.equal(scene.handleInput({ control: 'drag', phase: 'start' }), true);
   assert.deepEqual(scene.publicPose(), { scenePose: 'idle', basePose: 'idle' });
   assert.deepEqual(scene.rules(), { persistent: true, kind: 'desktop' });
+  assert.deepEqual(scene.resolveActorCollisions({ actor: 'local' }), [{
+    context: { actor: 'local' }
+  }]);
   assert.deepEqual(calls, [['update', 0.016], ['draw', 'canvas']]);
 });
