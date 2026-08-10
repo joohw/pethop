@@ -29,6 +29,24 @@ function sceneTransform(overrides = {}) {
   };
 }
 
+function sceneStartPayload(seed = 42) {
+  return { seed, fixedHz: 120, rules: {} };
+}
+
+function authorityActor(petId, ownerId, sceneTick = 0) {
+  return {
+    petId,
+    ownerId,
+    ackClientSeq: 0,
+    state: { version: 1, sceneTick },
+    pose: {
+      scenePose: 'run',
+      basePose: 'run',
+      transform: sceneTransform()
+    }
+  };
+}
+
 test('scene poses require a complete bounded scene transform', () => {
   const network = new PetNetworkManager({
     identity: { userId: 'owner-a', petId: 'pet-a', displayName: 'Alpha' }
@@ -189,7 +207,7 @@ test('relay keeps the first generic session for each game id', () => {
     seq: 1,
     sentAt: 1,
     kind: 'session.start',
-    payload: { seed: 42 }
+    payload: sceneStartPayload()
   });
 
   assert.equal(relay.acceptGameEvent(
@@ -222,7 +240,7 @@ test('relay can run one progress per different game id', () => {
     seq: 1,
     sentAt: 1,
     kind: 'session.start',
-    payload: { seed: 42 }
+    payload: sceneStartPayload()
   });
 
   assert.equal(relay.acceptGameEvent(
@@ -242,7 +260,7 @@ test('relay can run one progress per different game id', () => {
   assert.equal(replies.length, 0);
 });
 
-test('relay forwards and caches client state without knowing the game implementation', () => {
+test('relay validates authority and caches a scene checkpoint', () => {
   const relay = new PetRelayServer();
   const broadcasts = [];
   const replies = [];
@@ -258,23 +276,30 @@ test('relay forwards and caches client state without knowing the game implementa
     seq: 1,
     sentAt: 1,
     kind: 'session.start',
-    payload: { seed: 42 }
+    payload: sceneStartPayload()
   };
 
   assert.equal(relay.acceptGameEvent(socket, start), true);
-  const state = {
+  const checkpoint = {
     ...start,
-    eventId: 'client-state',
+    eventId: 'client-checkpoint',
     seq: 2,
-    kind: 'state',
-    payload: { codec: 'custom-v1', opaqueWorld: { x: 4 } }
+    kind: 'checkpoint',
+    payload: {
+      authorityPetId: 'pet-a',
+      authorityEpoch: 1,
+      checkpointVersion: 1,
+      sceneTick: 40,
+      world: { version: 1, sceneTick: 40, opaqueWorld: { x: 4 } },
+      actors: [authorityActor('pet-a', 'owner-a', 40)]
+    }
   };
-  assert.equal(relay.acceptGameEvent(socket, state), true);
-  assert.equal(relay.activeSceneStates.get('future-minigame'), state);
-  assert.equal(broadcasts.at(-1).event, state);
+  assert.equal(relay.acceptGameEvent(socket, checkpoint), true);
+  assert.equal(relay.activeSceneStates.get('future-minigame'), checkpoint);
+  assert.equal(broadcasts.at(-1).event, checkpoint);
   assert.equal(relay.acceptGameEvent(socket, {
-    ...state,
-    eventId: 'stale-client-state'
+    ...checkpoint,
+    eventId: 'stale-client-checkpoint'
   }), false);
 
   const guestSocket = { meta: { userId: 'guest', petId: 'guest-pet' } };
@@ -287,7 +312,7 @@ test('relay forwards and caches client state without knowing the game implementa
     kind: 'session.join',
     payload: {}
   }), true);
-  assert.equal(replies.at(-1).event, state);
+  assert.equal(replies.at(-1).event, checkpoint);
 });
 
 test('relay broadcasts one common room frame for multiple pets in a flush window', () => {
@@ -335,7 +360,7 @@ test('relay tracks generic session participants without running a game loop', ()
     seq: 1,
     sentAt: 1,
     kind: 'session.start',
-    payload: { seed: 42 }
+    payload: sceneStartPayload()
   };
   const event = (kind, actorPetId, actorOwnerId, seq, payload) => ({
     eventId: `${kind}-${actorPetId}-${seq}`,
@@ -358,7 +383,11 @@ test('relay tracks generic session participants without running a game loop', ()
     hostSocket,
     event('input', 'host-pet', 'host-owner', 2, {
       control: 'jump',
-      phase: 'trigger'
+      phase: 'trigger',
+      clientSeq: 1,
+      targetTick: 2,
+      authorityPetId: 'host-pet',
+      authorityEpoch: 1
     })
   ), true);
   assert.equal(relay.acceptGameEvent(
@@ -369,9 +398,36 @@ test('relay tracks generic session participants without running a game loop', ()
   ), true);
   assert.equal(relay.activeGameSessions.has('runner'), true);
   assert.deepEqual([...relay.gameSessionParticipants.get('runner')], ['guest-pet']);
+  assert.deepEqual(relay.gameAuthorities.get('runner'), {
+    petId: 'guest-pet',
+    ownerId: 'guest-owner',
+    epoch: 2,
+    latestTick: 0,
+    awaitingCheckpoint: true
+  });
   assert.equal(relay.acceptGameEvent(
     guestSocket,
-    event('session.end', 'guest-pet', 'guest-owner', 2, {
+    event('authority.frame', 'guest-pet', 'guest-owner', 2, {
+      authorityPetId: 'guest-pet',
+      authorityEpoch: 2,
+      sceneTick: 5,
+      actors: [authorityActor('guest-pet', 'guest-owner', 5)]
+    })
+  ), false);
+  assert.equal(relay.acceptGameEvent(
+    guestSocket,
+    event('checkpoint', 'guest-pet', 'guest-owner', 2, {
+      authorityPetId: 'guest-pet',
+      authorityEpoch: 2,
+      checkpointVersion: 1,
+      sceneTick: 5,
+      world: { version: 1, sceneTick: 5 },
+      actors: [authorityActor('guest-pet', 'guest-owner', 5)]
+    })
+  ), true);
+  assert.equal(relay.acceptGameEvent(
+    guestSocket,
+    event('session.end', 'guest-pet', 'guest-owner', 3, {
       reason: 'guest-left'
     })
   ), true);
@@ -533,10 +589,12 @@ test('valid LAN discovery records a peer and waits for an explicit connection', 
   assert.equal(network.status().discovery.peers[0].displayName, 'Nearby Mac');
   assert.deepEqual(connections, []);
   assert.equal(network.connectDiscoveredPeer('device-z'), 'ws://192.168.1.27:17654');
-  assert.deepEqual(connections, [{
-    url: 'ws://192.168.1.27:17654',
-    metadata: { peerUserId: 'device-z', gameServer: true }
-  }]);
+  assert.equal(connections.length, 1);
+  assert.equal(connections[0].url, 'ws://192.168.1.27:17654');
+  assert.equal(connections[0].metadata.peerUserId, 'device-z');
+  assert.equal(connections[0].metadata.gameServer, true);
+  assert.equal(connections[0].metadata.networkMode, 'lan');
+  assert.equal(connections[0].metadata.remoteSession, network.remoteSession);
 });
 
 test('connecting to another discovered server closes the previous remote server', () => {
@@ -563,10 +621,12 @@ test('connecting to another discovered server closes the previous remote server'
   assert.equal(network.connectDiscoveredPeer('device-z'), nextUrl);
   assert.equal(network.gameServerUrl, null);
   assert.deepEqual(closed, [{ code: 1000, reason: 'server-switch' }]);
-  assert.deepEqual(connections, [{
-    url: nextUrl,
-    metadata: { peerUserId: 'device-z', gameServer: true }
-  }]);
+  assert.equal(connections.length, 1);
+  assert.equal(connections[0].url, nextUrl);
+  assert.equal(connections[0].metadata.peerUserId, 'device-z');
+  assert.equal(connections[0].metadata.gameServer, true);
+  assert.equal(connections[0].metadata.networkMode, 'lan');
+  assert.equal(connections[0].metadata.remoteSession, network.remoteSession);
 });
 
 test('relay coalesces state, preserves topology, and drops replaceable frames for slow clients', () => {
@@ -802,10 +862,12 @@ test('connecting to a remote server address replaces the previous remote server'
   assert.equal(network.connectRemoteServer(nextUrl), nextUrl);
   assert.deepEqual(closed, [{ code: 1000, reason: 'server-switch' }]);
   assert.equal(network.outbound.has(previousUrl), false);
-  assert.deepEqual(connections, [{
-    url: nextUrl,
-    metadata: { gameServer: true, manual: true, networkMode: 'lan' }
-  }]);
+  assert.equal(connections.length, 1);
+  assert.equal(connections[0].url, nextUrl);
+  assert.equal(connections[0].metadata.gameServer, true);
+  assert.equal(connections[0].metadata.manual, true);
+  assert.equal(connections[0].metadata.networkMode, 'lan');
+  assert.equal(connections[0].metadata.remoteSession, network.remoteSession);
 });
 
 test('petnet connections are marked separately from LAN servers', () => {
@@ -823,7 +885,8 @@ test('petnet connections are marked separately from LAN servers', () => {
   assert.equal(connections[0].metadata.gameServer, true);
   assert.equal(connections[0].metadata.manual, true);
   assert.equal(connections[0].metadata.networkMode, 'petnet');
-  assert.equal(connections[0].metadata.petnetSession.url, url);
+  assert.equal(connections[0].metadata.remoteSession.url, url);
+  assert.equal(connections[0].metadata.remoteSession.networkMode, 'petnet');
 });
 
 test('outbound heartbeat terminates an unresponsive connection', () => {
@@ -847,29 +910,101 @@ test('outbound heartbeat terminates an unresponsive connection', () => {
   assert.match(socket.lastError, /响应/);
 });
 
-test('petnet reconnect refreshes the ticket before opening another socket', async () => {
+test('remote reconnect refreshes the address before opening another socket', async () => {
   const network = manager('device-a');
   network.reconnectBaseDelayMs = 1;
   network.reconnectMaxDelayMs = 1;
   const session = {
     stopped: false,
     url: 'wss://rooms.example.com/v1/rooms/room_old?ticket=old',
+    networkMode: 'petnet',
+    peerUserId: null,
     refreshUrl: async () => 'wss://rooms.example.com/v1/rooms/room_old?ticket=fresh',
     attempt: 0,
     timer: null,
     reconnecting: false,
     lastError: null
   };
-  network.petnetSession = session;
+  network.remoteSession = session;
   const connections = [];
   network.connect = (url, metadata) => connections.push({ url, metadata });
 
-  assert.equal(network.schedulePetnetReconnect(session, new Error('lost')), true);
+  assert.equal(network.scheduleRemoteReconnect(session, new Error('lost')), true);
   await new Promise((resolve) => setTimeout(resolve, 10));
 
   assert.equal(connections.length, 1);
   assert.match(connections[0].url, /ticket=fresh/);
-  assert.equal(connections[0].metadata.petnetSession, session);
+  assert.equal(connections[0].metadata.remoteSession, session);
+});
+
+test('discovered LAN reconnect uses the peer latest announced address', async () => {
+  const network = manager('device-a');
+  network.reconnectBaseDelayMs = 1;
+  network.reconnectMaxDelayMs = 1;
+  network.discoveredPeers.set('device-z', {
+    userId: 'device-z',
+    url: 'ws://192.168.1.20:17654'
+  });
+  const connections = [];
+  network.connect = (url, metadata) => {
+    connections.push({ url, metadata });
+    return url;
+  };
+
+  network.connectDiscoveredPeer('device-z');
+  const session = network.remoteSession;
+  network.discoveredPeers.get('device-z').url = 'ws://192.168.1.21:17654';
+
+  assert.equal(network.scheduleRemoteReconnect(session, new Error('lost')), true);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.equal(connections.at(-1).url, 'ws://192.168.1.21:17654');
+  assert.equal(connections.at(-1).metadata.networkMode, 'lan');
+  assert.equal(connections.at(-1).metadata.peerUserId, 'device-z');
+  assert.equal(connections.at(-1).metadata.remoteSession, session);
+});
+
+test('manual LAN reconnect reuses the normalized server address', async () => {
+  const network = manager('device-a');
+  network.reconnectBaseDelayMs = 1;
+  network.reconnectMaxDelayMs = 1;
+  const connections = [];
+  network.connect = (url, metadata) => {
+    connections.push({ url, metadata });
+    return url;
+  };
+
+  network.connectRemoteServer('192.168.1.20');
+  const session = network.remoteSession;
+
+  assert.equal(network.scheduleRemoteReconnect(session, new Error('lost')), true);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.equal(connections.at(-1).url, 'ws://192.168.1.20:17654');
+  assert.equal(connections.at(-1).metadata.networkMode, 'lan');
+  assert.equal(connections.at(-1).metadata.remoteSession, session);
+});
+
+test('disconnecting LAN while reconnecting cancels the shared remote session', async () => {
+  const network = manager('device-a');
+  network.reconnectBaseDelayMs = 5;
+  network.reconnectMaxDelayMs = 5;
+  const connections = [];
+  network.connect = (url, metadata) => {
+    connections.push({ url, metadata });
+    return url;
+  };
+
+  const url = network.connectRemoteServer('192.168.1.20');
+  const session = network.remoteSession;
+  assert.equal(network.scheduleRemoteReconnect(session, new Error('lost')), true);
+
+  assert.equal(network.disconnect(url), true);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+
+  assert.equal(network.remoteSession, null);
+  assert.equal(session.stopped, true);
+  assert.equal(connections.length, 1);
 });
 
 test('main-process snapshot sequences remain monotonic across renderer sequence resets', () => {
@@ -898,16 +1033,17 @@ test('disconnecting petnet closes only the active petnet connection', () => {
   const closed = [];
   const petnetSession = {
     stopped: false,
+    networkMode: 'petnet',
     timer: null,
     reconnecting: false,
     lastError: '连接失去响应'
   };
-  network.petnetSession = petnetSession;
+  network.remoteSession = petnetSession;
   network.gameServerUrl = petnetUrl;
   network.outbound.set(petnetUrl, {
     readyState: 1,
     lastError: '连接失去响应',
-    meta: { networkMode: 'petnet', petnetSession },
+    meta: { networkMode: 'petnet', remoteSession: petnetSession },
     close: (code, reason) => closed.push({ url: petnetUrl, code, reason })
   });
   network.outbound.set(lanUrl, {
@@ -945,7 +1081,7 @@ test('failed initial petnet connection is removed instead of reconnecting', asyn
     network.connectPetnetServerAndWait(url),
     /房间不存在/
   );
-  assert.equal(network.petnetSession, null);
+  assert.equal(network.remoteSession, null);
   assert.equal(network.outbound.has(url), false);
   assert.deepEqual(closed, [{ code: 1000, reason: 'user-disconnect' }]);
 });
@@ -1149,7 +1285,7 @@ test('game events use only the selected server socket', () => {
     sessionId: 'selected-server',
     seq: 1,
     kind: 'session.start',
-    payload: { seed: 42 }
+    payload: sceneStartPayload()
   }), true);
   assert.equal(deliveries.length, 1);
   assert.equal(deliveries[0].socket, remoteSocket);

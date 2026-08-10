@@ -681,11 +681,38 @@ test('remote presentation switches the same cached pose from desktop to the scen
   assert.equal(system.pets.get('pet-b').x, 90);
   assert.equal(system.pets.get('pet-b').y, 60);
 
+  assert.equal(system.applyAuthorityFrame({
+    gameId: 'runner',
+    sessionId: 'shared',
+    sceneTick: 24,
+    localPetId: 'pet-a',
+    actors: [{
+      petId: 'pet-b',
+      ownerId: 'user-b',
+      ackClientSeq: 1,
+      state: { version: 1, sceneTick: 24 },
+      pose: {
+        scenePose: 'runner-air',
+        basePose: 'jump',
+        transform: { ...pose.transform, x: 120, y: 48 }
+      }
+    }]
+  }), true);
+  assert.equal(system.pets.get('pet-b').authoritySceneTick, 24);
+  assert.equal(system.pets.get('pet-b').sceneTransform.x, 120);
+  assert.equal(system.receivePose({
+    ...pose,
+    seq: 3,
+    transform: { ...pose.transform, x: 500, y: 500 }
+  }), true);
+  system.sync();
+  assert.equal(system.pets.get('pet-b').sceneTransform.x, 120);
+
   system.pets.get('pet-b').assetHash = 'old-asset';
   assert.equal(system.receive({
     petId: 'pet-b',
     ownerId: 'user-b',
-    seq: 3,
+    seq: 4,
     state: 'idle',
     direction: 1,
     assetHash: 'new-asset',

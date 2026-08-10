@@ -827,7 +827,8 @@ function activatePetProfile(profile, preference, selection) {
   fs.writeFileSync(petPreferencePath(), JSON.stringify(preference, null, 2), 'utf8');
   const asset = profileNetworkAsset(profile);
   networkManager?.setAsset(asset);
-  if (networkManager?.petnetSession && !networkManager.petnetSession.stopped) {
+  if (networkManager?.remoteSession?.networkMode === 'petnet' &&
+      !networkManager.remoteSession.stopped) {
     const cached = petnetAssetReferences.get(petnetAssetCacheKey(asset));
     if (cached) {
       publishPreparedPetnetAsset(asset, cached);
@@ -2032,6 +2033,9 @@ ipcMain.handle('network:set-display-name', (_event, value) => {
 });
 ipcMain.handle('identity:get-display-name', () =>
   networkManager?.identity?.displayName || ''
+);
+ipcMain.handle('identity:get-pet-id', () =>
+  networkManager?.identity?.petId || ''
 );
 ipcMain.handle('network:connect-peer', (_event, userId) => {
   try {

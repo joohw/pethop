@@ -10,8 +10,9 @@ Electron / 菜单与 IPC
         ▼
 GameModeRuntime
 ├── GameRegistry：gameId → 工厂
-├── 会话：sessionId、角色、事件序号
-└── 网络端口：publish(event) / receive(event)
+├── 会话：sessionId、authorityPetId、authorityEpoch、sceneTick
+├── 主客户端：本机角色 + 每个远程参与者的权威模拟副本
+└── 网络端口：输入、权威帧、检查点、场景事件
         │
         ▼
 具体游戏 RunnerGame
@@ -50,6 +51,11 @@ registry.register('catch-ball', (options) => new CatchBallGame(options));
   sceneAvatar: SceneAvatarBinding,
   publicCamera(),
   handleInput(input, context),
+  queueAuthorityInput(input, targetTick, context),
+  exportSceneState(),
+  applySceneState(checkpoint),
+  exportActorState(),
+  applyActorState(actorState),
   receive(networkEvent),
   rules()
 }
@@ -57,7 +63,7 @@ registry.register('catch-ball', (options) => new CatchBallGame(options));
 
 `drawRemoteAccessory(context, remote)` 只绘制当前场景可从姿态派生的远端配件；例如滑雪场景在本地为远端宠物补画滑雪板。配件素材、Canvas 对象和独立坐标不得进入 `pet.pose`。
 
-运行时负责模式切换、会话 ID、本地事件序号、远端参与者序号和 `petId` 输入路由；具体游戏负责规则、模拟与绘制。场景必须实现 `handleInput`，运行时不接受字符串动作，也不会回退调用旧的 `input(action)`。
+运行时负责模式切换、会话 ID、本地事件序号、主客户端 epoch、预测输入、按 `petId` 建立权威模拟副本以及权威帧/检查点发布；具体游戏负责规则、模拟、状态导入导出与绘制。场景必须实现 `handleInput`，运行时不接受字符串动作，也不会回退调用旧的 `input(action)`。
 
 `default` 是特殊的常驻桌面场景：启动时不广播游戏会话，普通快照仍持续发布；弹弓也只改变桌面状态机，不产生 `session.start`。Runner、滑雪等特殊场景替换它，结束后再恢复它。已连接节点收到 Runner 或滑雪的 `session.start` 后只记录可加入会话，不切换本机场景；远端的场景 `pet.pose` 会把桌面副本标记为“游玩中”，但保持进入游戏前的桌面坐标，并通过共享游戏目录显示具体游戏名称。用户可从远端宠物右键菜单选择“一起玩”；renderer 会再次核对该宠物的 `gameId + sessionId` 与缓存的 `session.start` 一致，然后使用相同的 `gameId`、`sessionId` 和 `seed` 加入、应用已缓存的场景姿态并回复 `session.join`。如果两端几乎同时主动进入同一种游戏而产生了两个会话，节点按 `sessionId` 稳定排序并收敛到同一个会话；这只会迁移已经主动进入该游戏的客户端，不会把仍在桌面场景的客户端自动拉入。
 
@@ -91,7 +97,7 @@ registry.register('catch-ball', (options) => new CatchBallGame(options));
 
 ```js
 handleInput(input, {
-  source: 'local', // 或 remote
+  source: 'local', // 也可能是 prediction-replay 或 authority
   petId: 'pet_xxx',
   ownerId: 'user_xxx',
   pets: scenePetRegistry,
@@ -119,7 +125,7 @@ handleInput(input, {
 - 基础重力为 2200 DIP/s²，接近跳跃顶点时降到 1450 DIP/s²，下坠时升到 2500 DIP/s²。
 - 障碍生成使用会话种子，模拟采用固定 120 Hz 步进；Runner 规则版本 3 的角色重力、速度推进和矩形碰撞由 Planck 适配层驱动，落地会有短暂压缩反馈。
 
-固定步进和种子使相同规则、输入 tick 与初始条件可以复现相同关卡，为联机和回放提供基础。会话创建者客户端每 200 ms 发布一次带单调 `sceneTick` 的共享世界检查点，其他客户端用检查点恢复或校正进度。服务器只转发并缓存事件，不加载游戏实现。输入事件仍未携带逻辑 tick，因此这不是严格锁步联机。
+固定步进和种子使相同规则、输入 tick 与初始条件可以复现相同关卡，为联机和回放提供基础。主客户端以 120 Hz 推进每个参与者的权威 Runner 副本；普通客户端立即预测自己的输入，同时发送 `clientSeq + targetTick`。主客户端约每 50 ms 发布 actor 权威帧、每秒发布完整 checkpoint，普通客户端按 `ackClientSeq` 删除已确认输入并重放尚未确认的离散输入。服务器只选举主客户端、校验 epoch/tick、转发与缓存，不加载 Runner 实现。
 
 ## 滑雪大冒险当前规则
 
@@ -139,7 +145,7 @@ handleInput(input, {
 - 雪坡是种子与世界坐标的纯函数，障碍间距由种子随机序列生成，因此可重复模拟。角色持有真实 `x/y`，Canvas camera 以角色前方锚点跟随水平位置、以脚下坡面跟随垂直位置；地形、障碍和反馈粒子不做手工滚屏投影。
 - 当前不实现雪崩追逐。雪崩会让每个玩家出现独立压力结算，容易破坏同一服务器共享世界进度的联机一致性。
 
-进入同一会话的客户端共享 `sessionId`、种子、滑雪规则版本 6、坡度变速后的世界速度、地形、场景段、障碍、随机数推进状态和 `sceneTick`；各客户端仍只模拟自己的宠物，并通过 `pet.pose` 展示其他参与者。创建者客户端检查点负责共享进度，其他客户端在检查点之间继续固定步进模拟并由后续检查点纠偏。当前输入尚未携带逻辑 tick，因此这属于可信房间同步，不是严格锁步或防作弊模型；角色碰撞、空中特技、落地连击和动画仍由各宠物所有者模拟。
+进入同一会话的客户端共享 `sessionId`、种子、滑雪规则版本 6、坡度变速后的世界速度、地形、场景段、障碍、随机数推进状态和 `sceneTick`。主客户端持有每个玩家独立的滑雪角色模拟并发布 actor transform；普通客户端只预测自己的角色，其他玩家统一由权威帧驱动并经过展示插值。`pet.pose` 仍用于向未加入者展示“游玩中”和通用姿态，但同一共享会话中的位置会被权威 actor transform 接管。该模型是可信房间的主客户端权威，不是防作弊的服务器权威。
 
 ## 联网事件
 
@@ -153,14 +159,25 @@ handleInput(input, {
   kind: 'input',
   payload: {
     control: 'jump',
-    phase: 'trigger'
+    phase: 'trigger',
+    clientSeq: 18,
+    targetTick: 842,
+    authorityPetId: 'pet_host',
+    authorityEpoch: 3
   }
 }
 ```
 
 `PetNetworkManager` 为它补充 `eventId`、参与者身份和发送时间，再编码为 `game.event`。未来改用中心 WebSocket、HTTP 控制面或 WebRTC DataChannel 时，`GameModeRuntime` 只需替换 `publish/receive` 适配器。
 
-会话创建者会发布 `kind: "state"`、`payload.scope: "scene"`、`payload.authority: "creator"` 的场景检查点。Runner 检查点包含 `sceneTick`、时间、速度、障碍、生成间距和随机数状态；滑雪检查点包含 `sceneTick`、时间、距离、地形推进位置、障碍和随机数状态。中继把 payload 当作不透明数据，只缓存和重放最新状态；检查点只恢复共享世界，不覆盖客户端自己的宠物物理状态。
+共享游戏使用四类权威事件：
+
+- `authority.frame`：主客户端约 20 Hz 发布所有 actor 的状态、公开姿态和 `ackClientSeq`。
+- `checkpoint`：主客户端每秒发布完整共享世界和所有 actor 状态，用于迟加入和重连。
+- `scene.event`：主客户端发布命中、死亡或未来的场景破坏等离散事实。
+- `authority.change`：只允许中继生成；递增 `authorityEpoch` 并指定新的 `authorityPetId`。
+
+中继保存最新 checkpoint 和其后的有限事件尾部。主客户端退出时，中继清空旧 epoch 的恢复缓存、选出仍在线的下一位参与者，并进入“等待 checkpoint”状态；新主客户端必须先提交新 epoch 的 checkpoint，之后权威帧才会被接受。客户端和中继都拒绝旧 epoch、非当前主客户端、倒退 tick 或乱序 actor 事件。没有 `state` 兼容分支。
 
 ## 可选场景 SDK 钩子
 

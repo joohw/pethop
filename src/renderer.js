@@ -8,6 +8,7 @@
   sprite.src = '../assets/pet.png';
   const remoteFallbackSprite = createRemotePlaceholder();
   let localDisplayName = '我的宠物';
+  let localPetId = 'local';
   let desktopUpdateStatus = { available: false, latestVersion: null, installing: false };
   let updatePromptBounds = null;
   let localAnimations = new Map();
@@ -341,12 +342,13 @@
     viewport: () => selectedDisplay(),
     sprite,
     resolvePose: resolveActiveScenePose,
-    onFinish: (result) => gameRuntime.emit('state', {
-      phase: 'player-hit',
+    onFinish: options.authorityReplica ? () => {} : (result) => gameRuntime.publishSceneEvent(
+      'player.hit', {
       score: result.score,
       elapsed: result.elapsed,
       hitCount: result.hitCount
-    })
+      }
+    )
   }));
   gameRegistry.register('ski-adventure', (options) =>
     new window.PetSkiAdventure.SkiAdventureGame({
@@ -354,12 +356,12 @@
       viewport: () => selectedDisplay(),
       sprite,
       resolvePose: resolveActiveScenePose,
-      onPlayerDeath: (result) => gameRuntime.emit('state', {
-        phase: 'player-death',
+      onPlayerDeath: options.authorityReplica ? () => {} : (result) =>
+        gameRuntime.publishSceneEvent('player.death', {
         score: result.score,
         distance: result.distance,
         deathCount: result.deathCount
-      })
+        })
     })
   );
   const gameRuntime = new window.PetGameRuntime.GameModeRuntime({
@@ -368,13 +370,12 @@
       if (NETWORK_SYNCED_GAME_IDS.has(event.gameId)) {
         if (event.kind === 'session.start') {
           advertisedGameSessions.set(event.gameId, event);
-        } else if (event.kind === 'session.end' &&
-            advertisedGameSessions.get(event.gameId)?.sessionId === event.sessionId) {
-          advertisedGameSessions.delete(event.gameId);
         }
       }
       window.desktopPet.sendGameEvent(event);
     },
+    localPetId,
+    onAuthorityFrame: applyAuthorityFrame,
     onExit: () => restoreDefaultScene('scene-exit')
   });
   gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
@@ -1086,6 +1087,13 @@
 
   function receiveRemotePose(pose) {
     return remotePetSystem.receivePose(pose);
+  }
+
+  function applyAuthorityFrame(frame) {
+    return remotePetSystem.applyAuthorityFrame({
+      ...frame,
+      localPetId
+    });
   }
 
   function applyAdvertisedSceneState(session) {
@@ -2169,6 +2177,11 @@
   window.desktopPet.getDisplayName().then((value) => {
     if (typeof value === 'string' && value.trim()) localDisplayName = value.trim();
   });
+  window.desktopPet.getPetId().then((value) => {
+    if (typeof value !== 'string' || !value) return;
+    localPetId = value;
+    gameRuntime.setLocalPetId(value);
+  });
   window.desktopPet.onDisplayName((value) => {
     if (typeof value === 'string' && value.trim()) localDisplayName = value.trim();
   });
@@ -2218,11 +2231,13 @@
         applyAdvertisedSceneState(event);
         syncRemoteScenePresentations();
         setInteractive(true);
+      } else if (gameRuntime.active?.gameId === event.gameId &&
+          gameRuntime.active.sessionId === event.sessionId) {
+        gameRuntime.join(event);
       }
       return;
     }
-    if (event.kind === 'state' &&
-        event.payload?.scope === 'scene' &&
+    if (event.kind === 'checkpoint' &&
         NETWORK_SYNCED_GAME_IDS.has(event.gameId)) {
       const previous = advertisedSceneStates.get(event.gameId);
       if (!previous ||
@@ -2236,16 +2251,36 @@
       }
       return;
     }
-    if (event.kind === 'session.end' &&
+    if (event.kind === 'authority.change' &&
         NETWORK_SYNCED_GAME_IDS.has(event.gameId)) {
       const advertised = advertisedGameSessions.get(event.gameId);
       if (advertised?.sessionId === event.sessionId) {
-        advertisedGameSessions.delete(event.gameId);
+        advertisedGameSessions.set(event.gameId, {
+          ...advertised,
+          payload: {
+            ...advertised.payload,
+            authorityPetId: event.payload.authorityPetId,
+            authorityEpoch: event.payload.authorityEpoch
+          }
+        });
       }
-      if (advertisedSceneStates.get(event.gameId)?.sessionId === event.sessionId) {
-        advertisedSceneStates.delete(event.gameId);
+      gameRuntime.receive(event);
+      return;
+    }
+    if (event.kind === 'session.end' &&
+        NETWORK_SYNCED_GAME_IDS.has(event.gameId)) {
+      if (event.payload?.sessionClosed) {
+        const advertised = advertisedGameSessions.get(event.gameId);
+        if (advertised?.sessionId === event.sessionId) {
+          advertisedGameSessions.delete(event.gameId);
+        }
+        if (advertisedSceneStates.get(event.gameId)?.sessionId === event.sessionId) {
+          advertisedSceneStates.delete(event.gameId);
+        }
+        remotePetSystem.clearSession(event.gameId, event.sessionId);
+      } else {
+        remotePetSystem.restoreDesktop(event.actorPetId);
       }
-      remotePetSystem.clearSession(event.gameId, event.sessionId);
     }
     gameRuntime.receive(event);
     if (!gameRuntime.active) {

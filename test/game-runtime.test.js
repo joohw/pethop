@@ -223,7 +223,11 @@ test('runtime emits ordered session and input events', () => {
   assert.equal(events[0].sessionId, 'session-test');
   assert.deepEqual(events[1].payload, {
     control: 'jump',
-    phase: 'trigger'
+    phase: 'trigger',
+    clientSeq: 1,
+    targetTick: 2,
+    authorityPetId: 'local',
+    authorityEpoch: 1
   });
   assert.deepEqual(inputs, [{ control: 'jump', phase: 'trigger' }]);
 });
@@ -306,7 +310,13 @@ test('runtime joins a remote session with the advertised seed and session id', (
     kind: 'session.start',
     actorPetId: 'host-pet',
     actorOwnerId: 'host-owner',
-    payload: { seed: 71642 }
+    payload: {
+      seed: 71642,
+      fixedHz: 120,
+      rules: {},
+      authorityPetId: 'host-pet',
+      authorityEpoch: 1
+    }
   });
 
   assert.equal(joined, true);
@@ -316,14 +326,18 @@ test('runtime joins a remote session with the advertised seed and session id', (
   assert.deepEqual(events.map((event) => event.kind), ['session.join']);
 });
 
-test('runtime restores newer creator scene checkpoints and rejects stale ticks', () => {
+test('runtime restores newer authority checkpoints and rejects stale ticks', () => {
   const applied = [];
   const registry = new GameRegistry();
   registry.register('runner', () => ({
+    sceneTick: 0,
+    coordinates: new SceneCoordinateSystem(),
     applySceneState(snapshot) {
       applied.push(snapshot.sceneTick);
+      this.sceneTick = snapshot.sceneTick;
       return true;
-    }
+    },
+    applyActorState: () => true
   }));
   const runtime = new GameModeRuntime({ registry });
   const startEvent = {
@@ -333,52 +347,83 @@ test('runtime restores newer creator scene checkpoints and rejects stale ticks',
     kind: 'session.start',
     actorPetId: 'host-pet',
     actorOwnerId: 'host-owner',
-    payload: { seed: 71642 }
+    payload: {
+      seed: 71642,
+      fixedHz: 120,
+      rules: {},
+      authorityPetId: 'host-pet',
+      authorityEpoch: 1
+    }
   };
   runtime.join(startEvent);
   const checkpoint = (sceneTick, seq) => ({
     gameId: 'runner',
     sessionId: 'shared-runner',
     seq,
-    kind: 'state',
+    kind: 'checkpoint',
     actorPetId: 'host-pet',
     actorOwnerId: 'host-owner',
     payload: {
-      scope: 'scene',
-      authority: 'creator',
-      version: 1,
+      authorityPetId: 'host-pet',
+      authorityEpoch: 1,
+      checkpointVersion: 1,
       sceneTick,
-      snapshot: { sceneTick }
+      world: { sceneTick },
+      actors: [{
+        petId: 'local',
+        ownerId: 'local-owner',
+        ackClientSeq: 0,
+        state: { version: 1, sceneTick },
+        pose: { scenePose: 'run', basePose: 'run', transform: { x: 0 } }
+      }]
     }
   });
 
   assert.equal(runtime.receive(checkpoint(480, 2)), true);
   assert.equal(runtime.receive(checkpoint(479, 3)), false);
-  assert.equal(runtime.receive(checkpoint(480, 4)), false);
+  assert.equal(runtime.receive(checkpoint(480, 4)), true);
   assert.equal(runtime.receive(checkpoint(600, 5)), true);
-  assert.deepEqual(applied, [480, 600]);
+  assert.deepEqual(applied, [480, 480, 600]);
 });
 
-test('scene creator publishes client-owned checkpoints', () => {
+test('scene authority publishes checkpoints and state frames', () => {
   const events = [];
   let sceneTick = 12;
   const registry = new GameRegistry();
   registry.register('runner', () => ({
+    sceneTick,
+    coordinates: new SceneCoordinateSystem(),
+    publicPose: () => ({
+      scenePose: 'run',
+      basePose: 'run',
+      transform: { x: 1, y: 2, width: 10, height: 12 }
+    }),
+    exportActorState() {
+      return { version: 1, sceneTick: this.sceneTick };
+    },
     exportSceneState: () => ({ version: 1, sceneTick }),
-    update: () => { sceneTick += 1; }
+    update() {
+      sceneTick += 1;
+      this.sceneTick = sceneTick;
+    }
   }));
   const runtime = new GameModeRuntime({
     registry,
     makeSessionId: () => 'host-session',
     publish: (event) => events.push(event),
-    sceneStateIntervalSeconds: 0.2
+    authorityFrameIntervalSeconds: 0.2,
+    checkpointIntervalSeconds: 0.2
   });
   runtime.start('runner', { seed: 1 });
 
-  assert.deepEqual(events.map((event) => event.kind), ['session.start', 'state']);
-  assert.equal(events.at(-1).payload.authority, 'creator');
+  assert.deepEqual(events.map((event) => event.kind), ['session.start', 'checkpoint']);
+  assert.equal(events.at(-1).payload.authorityPetId, 'local');
   assert.equal(events.at(-1).payload.sceneTick, 12);
   runtime.update(0.2);
+  assert.deepEqual(events.slice(-2).map((event) => event.kind), [
+    'authority.frame',
+    'checkpoint'
+  ]);
   assert.equal(events.at(-1).payload.sceneTick, 13);
 });
 
@@ -400,7 +445,13 @@ test('runtime converges an already-started game to the advertised session', () =
     kind: 'session.start',
     actorPetId: 'remote-pet',
     actorOwnerId: 'remote-owner',
-    payload: { seed: 42 }
+    payload: {
+      seed: 42,
+      fixedHz: 120,
+      rules: {},
+      authorityPetId: 'remote-pet',
+      authorityEpoch: 1
+    }
   }), true);
   assert.equal(runtime.active.sessionId, 'canonical-runner');
   assert.deepEqual(events.map((event) => event.kind), [
@@ -426,7 +477,13 @@ test('every participant announces its own scene exit to the server', () => {
     kind: 'session.start',
     actorPetId: 'host-pet',
     actorOwnerId: 'host-owner',
-    payload: { seed: 42 }
+    payload: {
+      seed: 42,
+      fixedHz: 120,
+      rules: {},
+      authorityPetId: 'host-pet',
+      authorityEpoch: 1
+    }
   });
   runtime.stop('user-exit');
 
@@ -498,16 +555,21 @@ test('game physics detects rotated rectangle obstacle overlaps', () => {
   ), false);
 });
 
-test('runtime routes remote input to a scene with actor context', () => {
+test('scene authority queues remote input on the actor replica', () => {
   const received = [];
   const registry = new GameRegistry();
   registry.register('test-game', () => ({
-    handleInput(input, context) {
-      received.push({ input, petId: context.petId, source: context.source });
+    sceneTick: 0,
+    coordinates: new SceneCoordinateSystem(),
+    exportSceneState: () => ({ version: 1, sceneTick: 0 }),
+    applySceneState: () => true,
+    applyActorState: () => true,
+    queueAuthorityInput(input, targetTick, context) {
+      received.push({ input, targetTick, context });
       return true;
     }
   }));
-  const runtime = new GameModeRuntime({ registry });
+  const runtime = new GameModeRuntime({ registry, localPetId: 'host-pet' });
   runtime.start('test-game', {
     sessionId: 'shared',
     seed: 1,
@@ -522,27 +584,38 @@ test('runtime routes remote input to a scene with actor context', () => {
     seq: 1,
     payload: {
       control: 'jump',
-      phase: 'trigger'
+      phase: 'trigger',
+      clientSeq: 1,
+      targetTick: 4,
+      authorityPetId: 'host-pet',
+      authorityEpoch: 1
     }
   }), true);
   assert.deepEqual(received[0], {
     input: { control: 'jump', phase: 'trigger' },
-    petId: 'remote-pet',
-    source: 'remote'
+    targetTick: 4,
+    context: {
+      petId: 'remote-pet',
+      ownerId: 'remote-owner',
+      clientSeq: 1
+    }
   });
-  assert.equal(runtime.active.pets.get('remote-pet').ownerId, 'remote-owner');
+  assert.equal(runtime.active.authorityActors.get('remote-pet').ownerId, 'remote-owner');
 });
 
 test('runtime rejects duplicate or stale remote events per actor', () => {
   let receives = 0;
   const registry = new GameRegistry();
   registry.register('test-game', () => ({
-    handleInput() {
+    sceneTick: 0,
+    exportSceneState: () => ({ version: 1, sceneTick: 0 }),
+    applySceneState: () => true,
+    queueAuthorityInput() {
       receives += 1;
       return true;
     }
   }));
-  const runtime = new GameModeRuntime({ registry });
+  const runtime = new GameModeRuntime({ registry, localPetId: 'host-pet' });
   runtime.start('test-game', {
     sessionId: 'shared',
     seed: 1,
@@ -554,7 +627,14 @@ test('runtime rejects duplicate or stale remote events per actor', () => {
     actorPetId: 'remote-pet',
     kind: 'input',
     seq: 2,
-    payload: { control: 'jump', phase: 'trigger' }
+    payload: {
+      control: 'jump',
+      phase: 'trigger',
+      clientSeq: 1,
+      targetTick: 1,
+      authorityPetId: 'host-pet',
+      authorityEpoch: 1
+    }
   };
 
   assert.equal(runtime.receive(event), true);
@@ -809,18 +889,26 @@ test('runner ignores collisions for three seconds then animates a hit and respaw
   assert.ok(game.invincibleTimer > 2.8);
 });
 
-test('remote input starts runner and ski shared scene simulation', () => {
+test('authority-scheduled input drives runner and ski actor replicas', () => {
   const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
   const runner = new RunnerGame({ seed: 3, sessionId: 'runner-shared', viewport });
   const ski = new SkiAdventureGame({ seed: 3, sessionId: 'ski-shared', viewport });
   runner.start();
   ski.start();
-  const context = { source: 'remote', petId: 'remote-pet' };
+  const context = { petId: 'remote-pet' };
 
-  assert.equal(runner.handleInput({ control: 'jump', phase: 'trigger' }, context), true);
-  assert.equal(ski.handleInput({ control: 'jump', phase: 'trigger' }, context), true);
+  assert.equal(runner.queueAuthorityInput(
+    { control: 'jump', phase: 'trigger' }, 1, context
+  ), true);
+  assert.equal(ski.queueAuthorityInput(
+    { control: 'jump', phase: 'trigger' }, 1, context
+  ), true);
+  runner.step(1 / 120);
+  ski.step(1 / 120);
   assert.equal(runner.state, 'playing');
   assert.equal(ski.state, SkiGameState.PLAYING);
+  assert.ok(runner.player.vy < 0);
+  assert.ok(ski.player.vy < 0);
 });
 
 test('seeded random produces repeatable sequences', () => {

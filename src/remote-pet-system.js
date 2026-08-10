@@ -248,6 +248,8 @@
         sessionId: null,
         sceneTransform: null,
         presentationMode: 'desktop',
+        authoritySessionId: null,
+        authoritySceneTick: -1,
         stateAgeMs: Number(snapshot.stateAgeMs) || 0,
         stateReceivedAt: this.now(),
         animationKey: null,
@@ -285,9 +287,11 @@
         remote.sceneTransform = null;
         remote.scenePose = null;
         remote.presentationMode = 'desktop';
+        remote.authoritySessionId = null;
+        remote.authoritySceneTick = -1;
       }
-      remote.space = snapshot.space;
-      remote.targetDisplayId = snapshot.targetDisplayId;
+      remote.space = snapshot.space || remote.space;
+      remote.targetDisplayId = snapshot.targetDisplayId || remote.targetDisplayId;
       const target = this.targetForRemote(remote);
       if (!existing || options.snapPosition || returningToDesktop) {
         remote.x = target.x;
@@ -409,12 +413,75 @@
     receivePose(pose) {
       if (!this.poseBuffer.update(pose)) return false;
       if (this.isSameSceneSession(this.getActiveScene(), pose)) {
+        const existing = this.pets.get(pose.petId);
+        if (existing?.authoritySessionId === pose.sessionId) return true;
         return this.applyScenePose(pose);
       }
       if (this.isNetworkSyncedScene(pose.sceneId)) {
         return this.applyPlayingPresence(pose);
       }
       return false;
+    }
+
+    applyAuthorityFrame(frame) {
+      if (!frame || typeof frame !== 'object' ||
+          typeof frame.gameId !== 'string' ||
+          typeof frame.sessionId !== 'string' ||
+          !Number.isInteger(frame.sceneTick) ||
+          !Array.isArray(frame.actors)) return false;
+      const activeScene = this.getActiveScene();
+      if (!activeScene || activeScene.gameId !== frame.gameId ||
+          activeScene.sessionId !== frame.sessionId) return false;
+      let applied = false;
+      for (const actor of frame.actors) {
+        const actorPose = actor?.pose;
+        if (!actor || actor.petId === frame.localPetId || !actorPose?.transform) continue;
+        const existing = this.pets.get(actor.petId);
+        const sequence = Math.max(
+          Number(existing?.seq) || 0,
+          Number(actor.seq) || 0
+        );
+        const pose = {
+          petId: actor.petId,
+          ownerId: actor.ownerId || existing?.ownerId || actor.petId,
+          displayName: actor.displayName || existing?.displayName,
+          seq: sequence,
+          sentAt: Number(frame.sentAt) || this.now(),
+          sceneId: frame.gameId,
+          sessionId: frame.sessionId,
+          scenePose: actorPose.scenePose || 'playing',
+          basePose: actorPose.basePose || 'idle',
+          transform: { ...actorPose.transform },
+          publicPose: true,
+          state: this.statePlaying,
+          direction: Number(actorPose.transform.direction) < 0 ? -1 : 1,
+          space: existing?.space || null,
+          targetDisplayId: existing?.targetDisplayId
+        };
+        const enteringAuthority = existing?.authoritySessionId !== frame.sessionId;
+        this.receive(pose, {
+          force: true,
+          preserveSequence: true,
+          snapPosition: enteringAuthority,
+          skipDesktopCache: true
+        });
+        const remote = this.pets.get(actor.petId);
+        if (!remote) continue;
+        remote.sceneId = frame.gameId;
+        remote.sessionId = frame.sessionId;
+        remote.sceneTransform = { ...actorPose.transform };
+        remote.scenePose = pose.scenePose;
+        remote.basePose = pose.basePose;
+        remote.presentationMode = 'scene';
+        remote.authoritySessionId = frame.sessionId;
+        remote.authoritySceneTick = frame.sceneTick;
+        remote.opacity = Math.max(0, Math.min(1,
+          Number(actorPose.transform.opacity) || 0
+        ));
+        remote.publicRotation = Number(actorPose.transform.rotation) || 0;
+        applied = true;
+      }
+      return applied;
     }
 
     restoreDesktop(petId) {
@@ -437,6 +504,8 @@
       }
       for (const pose of this.poseBuffer.all()) {
         if (this.isSameSceneSession(this.getActiveScene(), pose)) {
+          const existing = this.pets.get(pose.petId);
+          if (existing?.authoritySessionId === pose.sessionId) continue;
           this.applyScenePose(pose);
         } else if (this.isNetworkSyncedScene(pose.sceneId)) {
           this.applyPlayingPresence(pose);

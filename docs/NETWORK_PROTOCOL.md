@@ -1,8 +1,8 @@
-# PetHop 局域网发现与 WebSocket 宠物事件协议 v12
+# PetHop 局域网发现与 WebSocket 宠物事件协议 v13
 
 本文记录 `src/network-manager.js` 当前实际接受和发送的协议。设备可通过 UDP 自动发现或由用户输入局域网地址，再使用 WebSocket 文本帧交换 JSON；WebSocket 协商压缩并把单连接 `maxPayload` 设为 14 MiB，以容纳 10 MiB 目录式宠物包 bundle 的 Base64 握手。解码后的素材仍单独执行 10 MiB/2 MiB 限制。
 
-独立的 `server/main-server/` 控制面负责登录、R2 素材上传、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v12 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位。协议 v12 将 `pet.pose` 的视口归一化 `sceneSpace` 替换为由场景坐标系统编码的完整 `transform`；v11 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`。
+独立的 `server/main-server/` 控制面负责登录、R2 素材上传、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v13 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位。协议 v13 引入共享游戏的主客户端 authority epoch、权威帧、检查点与事件尾部，并删除旧 `game.event/state`；v12 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`，不会进入兼容分支。
 
 ## 范围和信任模型
 
@@ -22,7 +22,7 @@
 {
   "type": "pethop.discovery",
   "discoveryVersion": 1,
-  "protocolVersion": 12,
+  "protocolVersion": 13,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -38,7 +38,7 @@
 - WebSocket 地址使用 UDP 数据包来源 IP 与消息中的固定监听端口组合，不接受消息提供任意主机名。
 - 周期广播和组播携带 `requestReply: true`。接收方会向 UDP 数据包来源 IP 和端口单播一次 `requestReply: false` 的发现回应；回应不会再次触发回应。该机制用于绕过 Windows 多网卡、VPN 或虚拟网卡造成的单向广播问题。
 - 发现消息只更新“附近设备”列表，不会自动建立 WebSocket。用户点击设备的“连接”按钮后，主进程根据已发现记录中的来源 IP 建立连接；选择另一台远端服务器前会关闭原远端出站连接，点击“退出”会关闭该设备对应的入站和出站连接。
-- 设备超过 10 秒没有再次广播时从“附近设备”列表移除；已经建立的 WebSocket 连接由其自身生命周期管理。
+- 设备超过 10 秒没有再次广播时从“附近设备”列表移除。用户建立的局域网出站 WebSocket 在非主动断线后按退避间隔自动重连；自动发现连接每次重试优先采用目标设备最近一次广播的地址，手动地址连接复用规范化后的原地址。主动断开、退出房间、切换服务器或关闭网络服务会取消重连。
 - UDP 发现信息未经认证，因此仅适用于可信局域网。防火墙或路由器禁用广播/组播时，设备可能无法互相发现。
 
 ## 会话时序
@@ -62,7 +62,7 @@ sequenceDiagram
 
 入站连接必须先发送有效 `hello`。无身份的连接发送其他消息会被忽略；协议版本或必要身份字段错误的 `hello` 会以关闭码 `1008` 和原因 `invalid-hello` 断开。
 
-WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；心跳不新增 JSON 外层消息类型，也不改变协议版本。桌面端检测到非主动断线后退避重连：无密码房间复用裸地址，带密码房间重新签发票据；主动退出则取消重连。
+WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；心跳不新增 JSON 外层消息类型，也不改变协议版本。桌面端的宠联网和局域网出站连接共用同一个内存连接会话与退避重连流程：局域网自动发现连接优先采用最近广播的地址，局域网手动连接与无密码宠联网房间复用原地址，带密码房间重新签发票据；主动退出则取消对应重连。
 
 ## 消息外层
 
@@ -85,7 +85,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 ```json
 {
   "type": "hello",
-  "protocolVersion": 12,
+  "protocolVersion": 13,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -135,7 +135,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 
 强制检查：
 
-- `protocolVersion === 12`
+- `protocolVersion === 13`
 - `userId` 和 `petId` 是字符串
 
 协议 9 接受 pethop v5 动作 profile，并继续接受 v4 目录帧与 v3 atlas。协议 8 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。
@@ -172,7 +172,7 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 {
   "type": "pet.snapshot",
   "pet": {
-  "protocolVersion": 12,
+  "protocolVersion": 13,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "displayName": "Alice-Mac",
@@ -334,7 +334,7 @@ vy = velocityV × travel.height
 {
   "type": "pet.pose",
   "pose": {
-    "protocolVersion": 12,
+    "protocolVersion": 13,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "seq": 1843,
@@ -411,14 +411,18 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
     "eventId": "UUID",
     "gameId": "runner",
     "sessionId": "UUID",
-    "seq": 2,
+    "seq": 18,
     "kind": "input",
     "actorPetId": "pet-actor",
     "actorOwnerId": "owner-actor",
     "sentAt": 1785200000000,
     "payload": {
       "control": "jump",
-      "phase": "trigger"
+      "phase": "trigger",
+      "clientSeq": 7,
+      "targetTick": 842,
+      "authorityPetId": "pet-host",
+      "authorityEpoch": 3
     }
   }
 }
@@ -430,7 +434,10 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 - `session.join`
 - `session.end`
 - `input`
-- `state`
+- `authority.frame`
+- `authority.change`
+- `checkpoint`
+- `scene.event`
 
 校验要求：
 
@@ -438,39 +445,42 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 - `sessionId` 是 1–100 字符的字符串。
 - `seq` 是大于 0 的整数。
 - `actorPetId` 和 `actorOwnerId` 是字符串；入站连接必须与 `hello` 身份一致。
-- 可选 `payload` 必须是对象，序列化后不超过 16 KB。
+- `payload` 必须是对象，序列化后不超过 64 KB。
+- `session.start` 必须携带 `seed`、`fixedHz: 120` 和规则对象。中继补充初始 `authorityPetId` 与 `authorityEpoch: 1`。
+- 除会话生命周期外的事件都必须携带当前 `authorityPetId + authorityEpoch`。客户端不得提交 `authority.change`。
+- `authority.frame`、`checkpoint` 和 `scene.event` 只能由当前主客户端发送，且 `sceneTick` 不得倒退。
 
-每个 `PetRelayServer` 按 `gameId` 缓存一个活动会话，但不识别或加载该游戏的实现。服务器先收到的 `session.start` 生效；冲突发送方会收到已有 `session.start` 和最新客户端状态。仍在桌面场景的客户端只缓存会话，不会被远程事件自动拉入游戏；用户主动进入同一种游戏时才发送 `session.join`。
+每个 `PetRelayServer` 按 `gameId` 保存一个活动会话、参与者集合、当前主客户端 lease、最新 checkpoint 和最多 256 条 checkpoint 后事件。中继不加载 Runner 或滑雪实现，也不执行 120 Hz 游戏物理。服务器先收到的 `session.start` 生效；冲突发送方会收到现有会话及恢复流。仍在桌面场景的客户端只缓存会话，用户主动进入同一种游戏时才发送空 payload 的 `session.join`。
 
-`session.end` 表示发送者退出参与者集合，不表示房主关闭场景。创建者退出后，只要还有参与者，中继仍保留通用会话；最后一个参与者退出或断线时，中继清除会话和状态缓存。弹弓属于 `default` 桌面状态机，不创建游戏会话。
+`session.end` 表示发送者退出参与者集合。当前主客户端退出或断线时，中继从仍在线参与者中选择下一位，递增 `authorityEpoch`，清除旧 epoch 的 checkpoint/事件尾部，并广播由中继生成的 `authority.change`。新主客户端必须先提交新 epoch 的 `checkpoint`；在此之前，中继拒绝其 `authority.frame` 和 `scene.event`。最后一位参与者离开时清除整个会话。弹弓属于 `default` 桌面状态机，不创建游戏会话。
 
-会话创建者客户端使用已有的 `state` 事件发布可恢复场景检查点：
+主客户端约每 50 ms 发布一次 `authority.frame`。`actors` 中每项包含角色状态、当前宠物包动作与场景坐标 transform，以及已经执行的输入序号：
 
 ```json
 {
-  "kind": "state",
+  "kind": "authority.frame",
   "payload": {
-    "scope": "scene",
-    "authority": "creator",
-    "version": 1,
+    "authorityPetId": "pet-host",
+    "authorityEpoch": 3,
     "sceneTick": 480,
-    "snapshot": {
-      "version": 1,
-      "sceneTick": 480,
-      "gameState": "playing",
-      "elapsed": 4,
-      "distance": 3040,
-      "speed": 760,
-      "nextObstacleX": 3800,
-      "obstacleSerial": 4,
-      "randomState": 1234,
-      "obstacles": []
-    }
+    "actors": [{
+      "petId": "pet-actor",
+      "ownerId": "owner-actor",
+      "ackClientSeq": 7,
+      "state": { "version": 1, "sceneTick": 480 },
+      "pose": {
+        "scenePose": "runner-air",
+        "basePose": "jump",
+        "transform": { "coordinateVersion": 1, "x": 312, "y": 220, "vx": 0, "vy": -360, "rotation": 0, "direction": 1, "width": 62, "height": 68, "scaleX": 1, "scaleY": 1, "opacity": 1 }
+      }
+    }]
   }
 }
 ```
 
-会话创建者以固定间隔发布 `payload.authority: "creator"` 的检查点。中继不解析 `sceneTick`、快照结构或小游戏动作，只验证通用事件信封和 16 KB payload 上限，然后转发并缓存最新 `state`；最新状态会在新连接握手和 `session.join` 时重放。接收端只接受会话创建者的场景检查点，且不覆盖本机宠物物理、碰撞动画或进入后 3 秒无敌状态。WebSocket 双端对超过 1 KB 的消息协商 per-message deflate，并关闭上下文复用以限制每条连接的内存占用。
+`checkpoint` 使用相同的 authority 信封与 actors 数组，并额外携带 `checkpointVersion: 1` 和完整 `world`。主客户端每秒发布；新连接和 `session.join` 按“`session.start` → checkpoint → checkpoint 后事件”恢复。`scene.event` 携带 `sceneTick + eventType + data`，用于命中、死亡、场景破坏等离散事实。普通客户端不会持续上传位置：它先在本机预测输入，再发送带 `clientSeq + targetTick` 的 `input`；主客户端在 120 Hz actor 副本中执行输入并通过 `ackClientSeq` 确认。接收端对本机角色做权威校正并重放未确认输入，对其他角色的权威 transform 使用约 100 ms 展示插值。
+
+同一共享会话内，`pet.pose` 只是场景存在和通用动作信号；一旦收到 authority actor，远程角色位置由 `authority.frame/checkpoint` 接管，后续 owner `pet.pose` 不再覆盖它。默认桌面场景仍保持宠物所有者权威。
 
 客户端只把游戏事件发送到当前选定的游戏服务器，不再向所有 P2P 出站连接复制。通过局域网设备连接时，连接目标的中继成为游戏服务器；若双方同时互连，则按稳定的设备 `userId` 选择一方，并主动关闭落选的冗余出站 WebSocket，避免同时停留在两个中继或形成两个场景权威源。没有远端游戏服务器时使用本机回环中继。
 
@@ -481,7 +491,7 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 - 可选 `value`：连续输入值。
 - 可选 `data`：不超过 4 KB 的场景专属对象。
 
-运行时使用网络层补充的 `actorPetId` 作为场景 `petId`，并把输入交给当前场景的 `handleInput(input, context)`。发送端已经在本地应用过输入，因此网络管理器不会把同一事件再次回送给本机渲染器。
+普通客户端立即把输入交给本机 `handleInput(input, { source: "local" })` 做预测。当前主客户端收到事件后按 `actorPetId` 找到对应权威模拟副本，通过 `queueAuthorityInput(input, targetTick, context)` 排入固定 tick；传输层不解释 `jump` 等具体控制。
 
 ## 内部 IPC 事件
 
@@ -489,6 +499,7 @@ WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
 
 | IPC | 方向 | 用途 |
 | --- | --- | --- |
+| `identity:get-pet-id` | renderer → main | 读取本机稳定 `petId`，用于共享游戏 authority actor 标识 |
 | `network:pet-snapshot` | renderer → main | 发布本机快照 |
 | `network:pet-pose` | renderer → main | 发布场景控制的本机公开姿态 |
 | `network:send-interaction` | renderer → main | 请求发送互动 |

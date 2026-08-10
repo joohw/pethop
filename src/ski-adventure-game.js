@@ -206,6 +206,7 @@
       this.floatingTexts = [];
       this.screenShake = 0;
       this.speedPulse = 0;
+      this.scheduledAuthorityInputs = [];
       this.player = {
         x: 175,
         y: 0,
@@ -268,6 +269,7 @@
 
     start() {
       this.state = GameState.PLAYING;
+      this.scheduledAuthorityInputs = [];
       this.resetPlayer();
     }
 
@@ -332,9 +334,7 @@
     }
 
     handleInput(input, context) {
-      if (context.source === 'remote') {
-        return true;
-      }
+      if (context.source === 'remote') return false;
       if (input.control === 'rotate-backward' || input.control === 'rotate-forward') {
         const direction = input.control === 'rotate-backward' ? -1 : 1;
         if (input.phase === 'start' || input.phase === 'trigger') {
@@ -365,6 +365,23 @@
       return true;
     }
 
+    queueAuthorityInput(input, targetTick, context = {}) {
+      if (!Number.isInteger(targetTick) || targetTick < 0) return false;
+      this.scheduledAuthorityInputs.push({ input, targetTick, context });
+      this.scheduledAuthorityInputs.sort((a, b) => a.targetTick - b.targetTick);
+      return true;
+    }
+
+    drainAuthorityInputs() {
+      while (this.scheduledAuthorityInputs[0]?.targetTick <= this.sceneTick) {
+        const pending = this.scheduledAuthorityInputs.shift();
+        this.handleInput(pending.input, {
+          ...pending.context,
+          source: 'authority'
+        });
+      }
+    }
+
     beginJump() {
       const takeoffSlope = this.terrainSlope(this.player.x);
       const slopeBoost = clamp(Math.sin(takeoffSlope), 0, 0.72);
@@ -390,7 +407,7 @@
     }
 
     receive(event) {
-      return event.kind === 'input' || event.kind === 'state';
+      return event.kind === 'scene.event';
     }
 
     restart() {
@@ -413,6 +430,7 @@
       this.deathCount = 0;
       this.trickRotation = 0;
       this.lastAirRotation = 0;
+      this.scheduledAuthorityInputs = [];
       this.completedFlips = 0;
       this.combo = 0;
       this.trickScore = 0;
@@ -438,6 +456,7 @@
     step(dt) {
       if (this.state !== GameState.PLAYING) return;
       this.sceneTick += 1;
+      this.drainAuthorityInputs();
       const area = this.viewport();
       this.elapsed += dt;
       this.player.x += this.speed * dt;
@@ -1307,6 +1326,67 @@
         randomState: this.random.getState(),
         obstacles: this.obstacles.map((obstacle) => ({ ...obstacle }))
       };
+    }
+
+    exportActorState() {
+      return {
+        version: 1,
+        sceneTick: this.sceneTick,
+        playerState: this.playerState,
+        player: { ...this.player },
+        deathTimer: this.deathTimer,
+        tumbleTimer: this.tumbleTimer,
+        invincibleTimer: this.invincibleTimer,
+        deathCount: this.deathCount,
+        flipDirection: this.flipDirection,
+        trickInputUsed: this.trickInputUsed,
+        coyoteTimer: this.coyoteTimer,
+        jumpBufferTimer: this.jumpBufferTimer,
+        jumpBufferHeld: this.jumpBufferHeld,
+        trickRotation: this.trickRotation,
+        lastAirRotation: this.lastAirRotation,
+        completedFlips: this.completedFlips,
+        combo: this.combo,
+        trickScore: this.trickScore,
+        landingCompressionTimer: this.landingCompressionTimer,
+        landingCompression: this.landingCompression
+      };
+    }
+
+    applyActorState(state) {
+      if (!state || state.version !== 1 ||
+          !Number.isInteger(state.sceneTick) || state.sceneTick < 0 ||
+          !Object.values(PlayerState).includes(state.playerState) ||
+          !state.player ||
+          !Number.isFinite(state.player.x) || !Number.isFinite(state.player.y) ||
+          !Number.isFinite(state.player.vy) || !Number.isFinite(state.player.rotation) ||
+          !Number.isFinite(state.player.width) || state.player.width <= 0 ||
+          !Number.isFinite(state.player.height) || state.player.height <= 0) return false;
+      this.scheduledAuthorityInputs = [];
+      this.sceneTick = state.sceneTick;
+      this.playerState = state.playerState;
+      Object.assign(this.player, {
+        x: state.player.x,
+        y: state.player.y,
+        vy: state.player.vy,
+        rotation: state.player.rotation,
+        width: state.player.width,
+        height: state.player.height,
+        grounded: Boolean(state.player.grounded)
+      });
+      for (const key of [
+        'deathTimer', 'tumbleTimer', 'invincibleTimer', 'deathCount',
+        'flipDirection', 'coyoteTimer', 'jumpBufferTimer', 'trickRotation',
+        'lastAirRotation', 'completedFlips', 'combo', 'trickScore',
+        'landingCompressionTimer', 'landingCompression'
+      ]) {
+        this[key] = Number(state[key]) || 0;
+      }
+      this.trickInputUsed = Boolean(state.trickInputUsed);
+      this.jumpBufferHeld = Boolean(state.jumpBufferHeld);
+      this.physics.setSize(this.player.width, this.player.height);
+      this.syncPhysicsFromPlayer();
+      return true;
     }
 
     applySceneState(snapshot) {

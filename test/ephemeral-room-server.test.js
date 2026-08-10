@@ -257,9 +257,9 @@ test('ephemeral rooms expose and enforce a 16-member limit by unique petId', asy
       }
     });
     network.connectPetnetServer(`${wsBaseUrl}${room.websocketPath}`);
-    await waitUntil(() => network.petnetSession?.stopped === true);
-    assert.equal(network.petnetSession.lastError, '房间已满（最多 16 人）');
-    assert.equal(network.petnetSession.reconnecting, false);
+    await waitUntil(() => network.remoteSession?.stopped === true);
+    assert.equal(network.remoteSession.lastError, '房间已满（最多 16 人）');
+    assert.equal(network.remoteSession.reconnecting, false);
     assert.deepEqual(
       network.status().outbound.map(({ state, error, reconnecting }) => ({
         state,

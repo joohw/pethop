@@ -1,6 +1,6 @@
 # 联网架构：当前实现与演进草案
 
-> 本文第一部分描述 `main` 已实现的局域网对等架构；“公网阶段结论”及其后内容是未来设计，不是当前可用的房间服务。当前线协议的准确字段与校验以 [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) 为准，宠物行为以 [STATE_MACHINE.md](STATE_MACHINE.md) 为准。
+> 本文区分当前已实现的局域网/临时房间架构与后续公网演进。当前线协议的准确字段与校验以 [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) 为准，宠物行为以 [STATE_MACHINE.md](STATE_MACHINE.md) 为准。
 
 ## 当前已实现：对等主机 + 客户端
 
@@ -10,9 +10,9 @@
 - 服务机器上的宠物也是普通 `PetNetworkManager` 客户端，通过 `127.0.0.1` 连接本机中继；它与其他设备使用相同的 `hello`、状态和素材发布路径。
 - 每台设备通过 UDP `17655` 广播与组播自动发现同一局域网中的 PetHop；用户在附近设备列表中点击连接，局域网页不接收手动服务器地址。
 - 局域网页的自动发现开关默认开启且只控制 UDP 发现。关闭发现不会停止 WebSocket 监听、现有连接或宠联网。
-- 宠物所有者是权威端：只在自己的电脑上执行完整状态机、拖拽和弹射模拟。
+- 默认桌面场景由宠物所有者权威模拟状态机、拖拽和弹射；Runner 与滑雪共享会话由房间选出的主客户端权威模拟所有参与者。
 - 局域网中继按每只宠物独立缓存内联素材和最后状态；宠联网控制面把 v4 ZIP bundle 或兼容 v3 atlas 按 SHA-256 上传到 R2，房间节点只缓存 `assetId`、哈希、MIME 与 profile。图片字节不进入公网 WebSocket，高频姿态也不携带素材引用。
-- `PetRelayServer` 不加载或运行任何小游戏实现。它只按 `gameId` 维护通用会话和参与者集合，校验 `game.event` 信封、转发事件并为迟加入者重放最新客户端状态。共享世界检查点由会话创建者客户端生成；新增或修改小游戏无需部署房间服务器。
+- `PetRelayServer` 不加载或运行任何小游戏实现。它按 `gameId` 维护会话、参与者、主客户端 authority epoch、最新 checkpoint 和有限事件尾部；主客户端退出时由中继迁移 lease，并要求新主先发布 checkpoint。新增或修改小游戏无需部署房间服务器。
 - 互动采用离散事件，目前仅允许 `punch` 和 `heart`。
 - 弹弓是 `default` 桌面场景中由用户显式启动的临时功能，不注册独立游戏场景，也不是拥有独立坐标的网络对象。它在飞行阶段关闭重力，使用固定恢复系数和全屏边界反弹；速度衰减到停止阈值后归零，再以 `sling-moving` 状态走回弹射起点并恢复普通桌面行为。
 - 宠物初始状态为 `idle`；加载或切换角色素材不会隐式进入弹射状态。
@@ -53,8 +53,8 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 - `desktop` 分支只发布普通桌面快照；`scene` 分支绘制同会话远程角色、场景内本地名称，并发布 `pet.pose`。新增场景复用 `scene` 分支，只有出现真正不同的合成策略时才注册新分支。
 - `engine/sprite.js` 负责 v4 独立帧加载、v3 atlas 帧切分、动画回退、播放索引，以及 sprite 原生的 `transform / collider / grid / anchor` 几何。开发调试层优先读取场景树 Sprite 节点的世界矩阵，把碰撞体、逻辑网格四角和锚点统一转换到世界坐标。Sprite engine 不感知网络传输。
 - `pet-canvas-renderer.js` 使用场景树组合本地/远程宠物、场景道具与 Sprite，并绘制名称、状态标签和爱心粒子；它不修改宠物位置或网络状态。Runner 与滑雪场景现有的程序化背景和角色绘制仍由各自场景拥有，后续可逐节点迁移到同一场景树，而无需改变帧循环。
-- `remote-pet-system.js` 管理远程副本、最后桌面快照、场景姿态缓存、`desktop/scene` 展示模式切换、命中测试和网络插值；它不解析传输消息，也不直接绘制 Canvas。
-- `engine/game-runtime.js` 继续负责场景生命周期、会话和结构化输入，不持有 Canvas 或物理引擎。物理由场景自行创建和调用；运行时只转发诸如 `resolveActorCollisions(context)` 这样的可选 SDK 钩子，钩子不存在即跳过，不要求场景声明引擎类型、角色特性或碰撞配置。
+- `remote-pet-system.js` 管理远程副本、最后桌面快照、场景姿态缓存、authority actor 接管、`desktop/scene` 展示模式切换、命中测试和约 100 ms 网络插值；它不解析传输消息，也不直接绘制 Canvas。
+- `engine/game-runtime.js` 负责场景生命周期、会话、主客户端 epoch、结构化输入、普通客户端预测与主客户端 actor 副本，不持有 Canvas 或具体物理引擎。物理由场景自行创建和调用；场景通过状态导入导出接口接入 checkpoint/权威帧。
 
 跨场景系统必须在引擎公共 update 阶段推进。例如远程姿态插值不能放进 `default` 场景，否则进入 Runner 或滑雪后会停止更新。场景分支只负责合成与发布策略，不拥有桌面物理和协议解析。
 
@@ -64,7 +64,7 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 
 打包后的桌面客户端固定使用 `https://api.pet-hop.online` 作为控制面根地址。管理界面不展示或保存控制面设置；开发环境可通过 `PETHOP_PETNET_CONTROL_SERVER_URL` 注入测试控制面，未设置时同样使用线上地址。`npm run dev` 还接受便于本地启动的 `PETHOP_DEV_PETNET_CONTROL_URL`，并把它传给 Electron。当前生产部署以 `http://<房间公网 IPv4>:<端口>` 注册房间节点，使创建和加入响应返回对应的 `ws://` 直连地址，不要求房间域名。根域 `pet-hop.online` 保留给官网；房间节点取得域名和证书后再升级为 `https://` / `wss://`。
 
-桌面端与中继端都会定期发送 WebSocket ping 并要求 pong；超时连接会被强制终止。宠联网的非主动断线由主进程维护内存重连会话，并按退避间隔连接：无密码房间复用裸地址，带密码房间重新获取短期票据。每个宠联网房间最多容纳 16 个完成 `hello` 的唯一 `petId`；满房仍允许同一 `petId` 建立替换连接，新成员会收到 `1008 room-full` 并断开。房间节点在最后一条连接关闭后默认保留 3 分钟空房窗口。用户主动退出、切换服务器或应用关闭会取消重连。网络快照序列由主进程生成，renderer 重载不会让序列倒退。中继对状态快照和姿态执行 latest-wins，并将同一 50 ms 窗口内不带素材的最新状态合为一个公共 `room.frame`，每条连接每窗口最多接收一个批次；积压超过高水位时可丢弃整个可替代批次。互动、会话和游戏输入仍立即转发。该网络刷新窗口不是权威游戏 tick，服务端没有游戏物理或规则代码。WebSocket 对超过阈值的消息协商压缩。
+桌面端与中继端都会定期发送 WebSocket ping 并要求 pong；超时连接会被强制终止。局域网和宠联网出站连接共用主进程中的单一远端连接会话与退避重连流程，连接类型只提供可选的地址刷新策略。每个宠联网房间最多容纳 16 个完成 `hello` 的唯一 `petId`；房间节点在最后一条连接关闭后默认保留 3 分钟空房窗口。中继对普通状态快照和姿态执行 latest-wins，并将同一 50 ms 窗口内的最新状态合为 `room.frame`。共享游戏的 `input`、`authority.frame`、`checkpoint`、`scene.event` 和 `authority.change` 可靠即时转发：主客户端以 120 Hz 执行模拟、约 20 Hz 发布 actor 帧、每秒发布 checkpoint。房间服务只校验 authority epoch/tick 和缓存恢复流，不执行游戏物理或规则代码。
 
 桌面端先以现有设备身份调用控制面的登录接口换取短期签名会话，再按 SHA-256 查询当前宠物素材是否已存在，仅在缺失时上传。对象键由 SHA-256 和 MIME 唯一派生并设置一年不可变缓存；四个内置宠物在控制面部署阶段由 workflow 预上传。加入响应会返回房间内当前素材清单，主进程并行下载、按 MIME 限制大小并复核哈希，再写入 `userData/petnet-assets`；当前素材准备和房间素材预取都完成后才建立 WebSocket。已加入房间后下载新成员或新宠物素材时，主进程通过受限 IPC 向 renderer 发布字节进度，远程宠物头顶显示实时百分比，完成素材解码后自动清除。客户端只信任控制面登录或素材接口返回的 R2 public base。创建接口支持可选房间密码：无密码房间允许裸 WebSocket 地址直接加入；带密码房间只保留带盐 scrypt 哈希，并为通过验证的客户端签发短期 HMAC 连接票据。控制面目录和节点房间当前都在内存中，尚无故障恢复；详细运行方式和安全边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
 
@@ -158,7 +158,7 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 ```json
 {
   "type": "hello",
-  "protocolVersion": 12,
+  "protocolVersion": 13,
   "userId": "user_xxx",
   "petId": "pet_xxx",
   "displayName": "示例用户",
@@ -193,7 +193,7 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 ```json
 {
   "type": "pet.snapshot",
-  "protocolVersion": 12,
+  "protocolVersion": 13,
   "roomId": "room_xxx",
   "petId": "pet_xxx",
   "ownerId": "user_xxx",
@@ -253,12 +253,12 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 - 同事房间的宠物追逐
 - 互动事件由服务端排序，物理仍由本地渲染
 
-### 阶段 3：有胜负的小游戏
+### 阶段 3：可信主客户端小游戏（当前基础已实现）
 
 - 房间服务器保持无游戏规则的通信转发层
-- 独立中间件按玩法提供权威判定或事件驱动校验
-- 中间件消费输入事件，而不是直接相信客户端位置
-- 回放、反作弊和观战由专用中间件提供
+- 房间中继发放主客户端 lease，校验 epoch/tick，缓存 checkpoint 与事件尾部
+- 主客户端消费结构化输入并模拟所有 actor，不直接采用普通客户端位置
+- 可信结算、反作弊、长期回放和观战仍需后续专用服务器或中间件
 
 ## 安全边界
 

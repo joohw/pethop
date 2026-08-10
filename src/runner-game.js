@@ -118,6 +118,7 @@
       this.jumpBufferTimer = 0;
       this.coyoteTimer = COYOTE_TIME;
       this.landingSquashTimer = 0;
+      this.scheduledAuthorityInputs = [];
       this.player = {
         x: 140,
         y: 0,
@@ -192,6 +193,7 @@
 
     start() {
       this.state = GameState.READY;
+      this.scheduledAuthorityInputs = [];
       this.resetPlayer();
     }
 
@@ -219,10 +221,7 @@
     }
 
     handleInput(input, context) {
-      if (context.source === 'remote') {
-        if (this.state === GameState.READY) this.state = GameState.PLAYING;
-        return true;
-      }
+      if (context.source === 'remote') return false;
       if (input.control === 'duck') {
         if (input.phase !== 'start' && input.phase !== 'stop') return false;
         if (this.state === GameState.GAME_OVER) return false;
@@ -254,6 +253,23 @@
       return true;
     }
 
+    queueAuthorityInput(input, targetTick, context = {}) {
+      if (!Number.isInteger(targetTick) || targetTick < 0) return false;
+      this.scheduledAuthorityInputs.push({ input, targetTick, context });
+      this.scheduledAuthorityInputs.sort((a, b) => a.targetTick - b.targetTick);
+      return true;
+    }
+
+    drainAuthorityInputs() {
+      while (this.scheduledAuthorityInputs[0]?.targetTick <= this.sceneTick) {
+        const pending = this.scheduledAuthorityInputs.shift();
+        this.handleInput(pending.input, {
+          ...pending.context,
+          source: 'authority'
+        });
+      }
+    }
+
     beginJump() {
       this.setDucking(false);
       this.jumpBufferTimer = 0;
@@ -268,10 +284,9 @@
     }
 
     receive(event) {
-      // The deterministic envelope is ready for remote participants. The first
-      // runner version renders only the local player; remote avatars can consume
-      // the same input stream without changing the runtime contract.
-      return event.kind === 'input' || event.kind === 'state';
+      // Actor input is scheduled through queueAuthorityInput. Only discrete
+      // authority-approved scene facts reach the generic scene event hook.
+      return event.kind === 'scene.event';
     }
 
     restart() {
@@ -293,6 +308,7 @@
       this.jumpBufferTimer = 0;
       this.coyoteTimer = COYOTE_TIME;
       this.landingSquashTimer = 0;
+      this.scheduledAuthorityInputs = [];
       this.resetPlayer();
     }
 
@@ -336,8 +352,9 @@
     }
 
     step(dt) {
-      if (this.state !== GameState.PLAYING) return;
       this.sceneTick += 1;
+      this.drainAuthorityInputs();
+      if (this.state !== GameState.PLAYING) return;
       this.elapsed += dt;
       this.score = Math.floor(this.elapsed * 10);
       this.speed = Math.min(720, 300 + this.elapsed * 8);
@@ -816,6 +833,63 @@
           yOffset: Number(obstacle.yOffset) || 0
         }))
       };
+    }
+
+    exportActorState() {
+      const area = this.viewport();
+      return {
+        version: 1,
+        sceneTick: this.sceneTick,
+        playerState: this.playerState,
+        player: {
+          x: this.player.x - area.x,
+          y: this.player.y - area.y,
+          vy: this.player.vy,
+          width: this.player.width,
+          height: this.player.height,
+          grounded: this.player.grounded,
+          ducking: this.player.ducking
+        },
+        hitTimer: this.hitTimer,
+        invincibleTimer: this.invincibleTimer,
+        hitCount: this.hitCount,
+        jumpHeld: this.jumpHeld,
+        jumpBufferTimer: this.jumpBufferTimer,
+        coyoteTimer: this.coyoteTimer,
+        landingSquashTimer: this.landingSquashTimer
+      };
+    }
+
+    applyActorState(state) {
+      if (!state || state.version !== 1 ||
+          !Number.isInteger(state.sceneTick) || state.sceneTick < 0 ||
+          !Object.values(PlayerState).includes(state.playerState) ||
+          !state.player ||
+          !Number.isFinite(state.player.x) || !Number.isFinite(state.player.y) ||
+          !Number.isFinite(state.player.vy) ||
+          !Number.isFinite(state.player.width) || state.player.width <= 0 ||
+          !Number.isFinite(state.player.height) || state.player.height <= 0) return false;
+      const area = this.viewport();
+      this.scheduledAuthorityInputs = [];
+      this.sceneTick = state.sceneTick;
+      this.playerState = state.playerState;
+      this.player.x = area.x + state.player.x;
+      this.player.y = area.y + state.player.y;
+      this.player.vy = state.player.vy;
+      this.player.width = state.player.width;
+      this.player.height = state.player.height;
+      this.player.grounded = Boolean(state.player.grounded);
+      this.player.ducking = Boolean(state.player.ducking);
+      this.hitTimer = Math.max(0, Number(state.hitTimer) || 0);
+      this.invincibleTimer = Math.max(0, Number(state.invincibleTimer) || 0);
+      this.hitCount = Math.max(0, Number(state.hitCount) || 0);
+      this.jumpHeld = Boolean(state.jumpHeld);
+      this.jumpBufferTimer = Math.max(0, Number(state.jumpBufferTimer) || 0);
+      this.coyoteTimer = Math.max(0, Number(state.coyoteTimer) || 0);
+      this.landingSquashTimer = Math.max(0, Number(state.landingSquashTimer) || 0);
+      this.physics.setSize(this.player.width, this.player.height);
+      this.syncPhysicsFromPlayer();
+      return true;
     }
 
     applySceneState(snapshot) {

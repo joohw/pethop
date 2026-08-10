@@ -12,7 +12,7 @@ const {
   normalizePetStates
 } = require('./pet-state-profile');
 
-const PROTOCOL_VERSION = 12;
+const PROTOCOL_VERSION = 13;
 const NETWORK_PORT = 17654;
 const DISCOVERY_PORT = 17655;
 const DISCOVERY_GROUP = '239.255.176.54';
@@ -22,8 +22,8 @@ const DISCOVERY_INTERVAL_MS = 2500;
 const DISCOVERY_STALE_MS = 10000;
 const HEARTBEAT_INTERVAL_MS = 8000;
 const HEARTBEAT_TIMEOUT_MS = 20000;
-const PETNET_RECONNECT_BASE_DELAY_MS = 1000;
-const PETNET_RECONNECT_MAX_DELAY_MS = 15000;
+const RECONNECT_BASE_DELAY_MS = 1000;
+const RECONNECT_MAX_DELAY_MS = 15000;
 const RELAY_STATE_FLUSH_INTERVAL_MS = 50;
 const SOCKET_HIGH_WATER_MARK_BYTES = 512 * 1024;
 const SOCKET_BACKPRESSURE_TIMEOUT_MS = 10 * 1000;
@@ -40,8 +40,14 @@ const ALLOWED_GAME_EVENTS = new Set([
   'session.join',
   'session.end',
   'input',
-  'state'
+  'authority.frame',
+  'authority.change',
+  'checkpoint',
+  'scene.event'
 ]);
+const SCENE_FIXED_HZ = 120;
+const MAX_SCENE_EVENT_LOG = 256;
+const MAX_GAME_EVENT_PAYLOAD_BYTES = 64 * 1024;
 const ANIMATION_ROWS = new Map([
   ['idle', 0],
   ['move-right', 1],
@@ -281,10 +287,84 @@ function validGameEvent(event) {
     ALLOWED_GAME_EVENTS.has(event.kind) &&
     typeof event.actorPetId === 'string' &&
     typeof event.actorOwnerId === 'string' &&
-    (!event.payload || (
+    event.payload && (
       typeof event.payload === 'object' &&
-      JSON.stringify(event.payload).length <= 16000
-    ));
+      !Array.isArray(event.payload) &&
+      JSON.stringify(event.payload).length <= MAX_GAME_EVENT_PAYLOAD_BYTES
+    ) && validGameEventPayload(event.kind, event.payload);
+}
+
+function validAuthorityEnvelope(payload) {
+  return Number.isInteger(Number(payload.authorityEpoch)) &&
+    Number(payload.authorityEpoch) > 0 &&
+    typeof payload.authorityPetId === 'string' &&
+    payload.authorityPetId.length > 0 &&
+    payload.authorityPetId.length <= 100;
+}
+
+function validAuthorityActor(actor) {
+  const transform = actor?.pose?.transform;
+  return actor && typeof actor === 'object' &&
+    typeof actor.petId === 'string' && actor.petId.length > 0 && actor.petId.length <= 100 &&
+    (actor.ownerId === null || actor.ownerId === undefined ||
+      (typeof actor.ownerId === 'string' && actor.ownerId.length <= 100)) &&
+    Number.isInteger(Number(actor.ackClientSeq)) && Number(actor.ackClientSeq) >= 0 &&
+    actor.state && typeof actor.state === 'object' && !Array.isArray(actor.state) &&
+    actor.pose && typeof actor.pose === 'object' && !Array.isArray(actor.pose) &&
+    typeof actor.pose.scenePose === 'string' && actor.pose.scenePose.length <= 100 &&
+    typeof actor.pose.basePose === 'string' && actor.pose.basePose.length <= 100 &&
+    transform && typeof transform === 'object' && !Array.isArray(transform) &&
+    Number.isInteger(Number(transform.coordinateVersion)) &&
+    [transform.x, transform.y, transform.vx, transform.vy, transform.rotation,
+      transform.width, transform.height, transform.scaleX, transform.scaleY,
+      transform.opacity].every((value) => Number.isFinite(Number(value)));
+}
+
+function validGameEventPayload(kind, payload) {
+  if (kind === 'session.start') {
+    return Number.isInteger(Number(payload.seed)) &&
+      Number.isInteger(Number(payload.fixedHz)) &&
+      Number(payload.fixedHz) === SCENE_FIXED_HZ &&
+      payload.rules && typeof payload.rules === 'object' && !Array.isArray(payload.rules);
+  }
+  if (kind === 'session.join') return Object.keys(payload).length === 0;
+  if (kind === 'session.end') {
+    return typeof payload.reason === 'string' && payload.reason.length <= 100;
+  }
+  if (kind === 'input') {
+    return validAuthorityEnvelope(payload) &&
+      Number.isInteger(Number(payload.clientSeq)) && Number(payload.clientSeq) > 0 &&
+      Number.isInteger(Number(payload.targetTick)) && Number(payload.targetTick) >= 0 &&
+      typeof payload.control === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(payload.control) &&
+      ['trigger', 'start', 'stop', 'change'].includes(payload.phase);
+  }
+  if (kind === 'authority.change') {
+    return validAuthorityEnvelope(payload) &&
+      Number.isInteger(Number(payload.sceneTick)) && Number(payload.sceneTick) >= 0 &&
+      Array.isArray(payload.participants) && payload.participants.length <= 16 &&
+      payload.participants.every((petId) => typeof petId === 'string' && petId.length <= 100);
+  }
+  if (kind === 'authority.frame') {
+    return validAuthorityEnvelope(payload) &&
+      Number.isInteger(Number(payload.sceneTick)) && Number(payload.sceneTick) >= 0 &&
+      Array.isArray(payload.actors) && payload.actors.length <= 16 &&
+      payload.actors.every(validAuthorityActor);
+  }
+  if (kind === 'checkpoint') {
+    return validAuthorityEnvelope(payload) &&
+      Number(payload.checkpointVersion) === 1 &&
+      Number.isInteger(Number(payload.sceneTick)) && Number(payload.sceneTick) >= 0 &&
+      payload.world && typeof payload.world === 'object' && !Array.isArray(payload.world) &&
+      Array.isArray(payload.actors) && payload.actors.length <= 16 &&
+      payload.actors.every(validAuthorityActor);
+  }
+  if (kind === 'scene.event') {
+    return validAuthorityEnvelope(payload) &&
+      Number.isInteger(Number(payload.sceneTick)) && Number(payload.sceneTick) >= 0 &&
+      typeof payload.eventType === 'string' &&
+      /^[a-z][a-z0-9.-]{0,63}$/.test(payload.eventType);
+  }
+  return false;
 }
 
 class PetRelayServer {
@@ -308,6 +388,9 @@ class PetRelayServer {
     this.assets = new Map();
     this.activeGameSessions = new Map();
     this.activeSceneStates = new Map();
+    this.gameAuthorities = new Map();
+    this.gameSessionMembers = new Map();
+    this.sceneEventLogs = new Map();
     this.gameSessionParticipants = new Map();
     this.gameSessionSequences = new Map();
     this.pendingSnapshots = new Map();
@@ -351,6 +434,9 @@ class PetRelayServer {
     this.assets.clear();
     this.activeGameSessions.clear();
     this.activeSceneStates.clear();
+    this.gameAuthorities.clear();
+    this.gameSessionMembers.clear();
+    this.sceneEventLogs.clear();
     this.gameSessionParticipants.clear();
     this.gameSessionSequences.clear();
     this.pendingSnapshots.clear();
@@ -555,6 +641,9 @@ class PetRelayServer {
     for (const event of this.activeSceneStates.values()) {
       this.send(socket, { type: 'game.event', event });
     }
+    for (const events of this.sceneEventLogs.values()) {
+      for (const event of events) this.send(socket, { type: 'game.event', event });
+    }
     this.onStatus();
   }
 
@@ -673,6 +762,7 @@ class PetRelayServer {
   }
 
   acceptGameEvent(socket, event) {
+    if (!validGameEvent(event)) return false;
     return this.routeGameEvent(event, {
       except: socket,
       conflictSocket: socket
@@ -689,29 +779,43 @@ class PetRelayServer {
     if (active?.eventId === event.eventId) return false;
     if (event.kind === 'session.start') {
       if (active) {
-        if (conflictSocket) {
-          this.send(conflictSocket, { type: 'game.event', event: active });
-          const checkpoint = this.activeSceneStates.get(event.gameId);
-          if (checkpoint?.sessionId === active.sessionId) {
-            this.send(conflictSocket, { type: 'game.event', event: checkpoint });
-          }
-        }
+        if (conflictSocket) this.sendSceneRecovery(conflictSocket, event.gameId);
         return false;
       }
-      this.activeGameSessions.set(event.gameId, event);
+      const canonical = {
+        ...event,
+        payload: {
+          ...event.payload,
+          authorityPetId: event.actorPetId,
+          authorityEpoch: 1
+        }
+      };
+      this.activeGameSessions.set(event.gameId, canonical);
       this.activeSceneStates.delete(event.gameId);
+      this.sceneEventLogs.set(event.gameId, []);
       this.gameSessionParticipants.set(event.gameId, new Set([event.actorPetId]));
+      this.gameSessionMembers.set(event.gameId, new Map([[
+        event.actorPetId,
+        { ownerId: event.actorOwnerId, joinedAt: Date.now() }
+      ]]));
+      this.gameAuthorities.set(event.gameId, {
+        petId: event.actorPetId,
+        ownerId: event.actorOwnerId,
+        epoch: 1,
+        latestTick: 0,
+        awaitingCheckpoint: false
+      });
       this.gameSessionSequences.set(
         event.gameId,
         new Map([[event.actorPetId, Number(event.seq)]])
       );
-      this.broadcast({ type: 'game.event', event }, except);
+      this.broadcast({ type: 'game.event', event: canonical }, except);
       return true;
     }
 
     if (!active || active.sessionId !== event.sessionId) {
       if (event.kind === 'session.join' && conflictSocket) {
-        if (active) this.send(conflictSocket, { type: 'game.event', event: active });
+        if (active) this.sendSceneRecovery(conflictSocket, event.gameId);
       }
       return false;
     }
@@ -719,33 +823,162 @@ class PetRelayServer {
     if (event.kind === 'session.join') {
       if (!this.acceptGameEventSequence(event)) return false;
       this.gameSessionParticipants.get(event.gameId)?.add(event.actorPetId);
+      this.gameSessionMembers.get(event.gameId)?.set(event.actorPetId, {
+        ownerId: event.actorOwnerId,
+        joinedAt: Date.now()
+      });
       this.broadcast({ type: 'game.event', event }, except);
-      if (conflictSocket) {
-        const checkpoint = this.activeSceneStates.get(event.gameId);
-        if (checkpoint?.sessionId === event.sessionId) {
-          this.send(conflictSocket, { type: 'game.event', event: checkpoint });
-        }
-      }
+      if (conflictSocket) this.sendSceneRecovery(conflictSocket, event.gameId, {
+        includeSession: false
+      });
       return true;
     }
 
     const participants = this.gameSessionParticipants.get(event.gameId);
     if (!participants?.has(event.actorPetId)) return false;
-    if (!this.acceptGameEventSequence(event)) return false;
 
     if (event.kind === 'session.end') {
+      if (!this.acceptGameEventSequence(event)) return false;
       participants.delete(event.actorPetId);
+      this.gameSessionMembers.get(event.gameId)?.delete(event.actorPetId);
+      const outgoing = participants.size === 0
+        ? {
+            ...event,
+            eventId: crypto.randomUUID(),
+            payload: { ...event.payload, sessionClosed: true }
+          }
+        : event;
+      this.broadcast({ type: 'game.event', event: outgoing }, except);
+      if (participants.size === 0 && conflictSocket) {
+        this.send(conflictSocket, { type: 'game.event', event: outgoing });
+      }
       if (participants.size === 0) {
-        this.activeGameSessions.delete(event.gameId);
-        this.activeSceneStates.delete(event.gameId);
-        this.gameSessionParticipants.delete(event.gameId);
-        this.gameSessionSequences.delete(event.gameId);
+        this.clearGameSession(event.gameId);
+      } else if (this.gameAuthorities.get(event.gameId)?.petId === event.actorPetId) {
+        this.migrateGameAuthority(event.gameId, event.actorPetId);
       }
       return true;
     }
 
-    if (event.kind === 'state') this.activeSceneStates.set(event.gameId, event);
+    if (event.kind === 'authority.change') return false;
+    const authority = this.gameAuthorities.get(event.gameId);
+    if (!authority ||
+        Number(event.payload.authorityEpoch) !== authority.epoch ||
+        event.payload.authorityPetId !== authority.petId) return false;
+
+    if (event.kind === 'authority.frame' ||
+        event.kind === 'checkpoint' ||
+        event.kind === 'scene.event') {
+      if (event.actorPetId !== authority.petId) return false;
+      const sceneTick = Number(event.payload.sceneTick);
+      if (authority.awaitingCheckpoint && event.kind !== 'checkpoint') return false;
+      if (!authority.awaitingCheckpoint && sceneTick < authority.latestTick) return false;
+      if (!this.acceptGameEventSequence(event)) return false;
+      authority.latestTick = sceneTick;
+      if (event.kind === 'checkpoint') authority.awaitingCheckpoint = false;
+    } else if (!this.acceptGameEventSequence(event)) {
+      return false;
+    }
+    if (event.kind === 'checkpoint') {
+      this.activeSceneStates.set(event.gameId, event);
+      const checkpointTick = Number(event.payload.sceneTick);
+      const log = this.sceneEventLogs.get(event.gameId) || [];
+      this.sceneEventLogs.set(event.gameId, log.filter((item) =>
+        this.gameEventTick(item) > checkpointTick
+      ));
+    } else if (event.kind === 'input' || event.kind === 'scene.event') {
+      this.appendSceneEvent(event.gameId, event);
+    }
     this.broadcast({ type: 'game.event', event }, except);
+    return true;
+  }
+
+  gameEventTick(event) {
+    return Number(event?.payload?.sceneTick ?? event?.payload?.targetTick ?? -1);
+  }
+
+  appendSceneEvent(gameId, event) {
+    const log = this.sceneEventLogs.get(gameId) || [];
+    log.push(event);
+    if (log.length > MAX_SCENE_EVENT_LOG) {
+      log.splice(0, log.length - MAX_SCENE_EVENT_LOG);
+    }
+    this.sceneEventLogs.set(gameId, log);
+  }
+
+  sendSceneRecovery(socket, gameId, { includeSession = true } = {}) {
+    const session = this.activeGameSessions.get(gameId);
+    if (!session) return false;
+    if (includeSession) this.send(socket, { type: 'game.event', event: session });
+    const checkpoint = this.activeSceneStates.get(gameId);
+    if (checkpoint?.sessionId === session.sessionId) {
+      this.send(socket, { type: 'game.event', event: checkpoint });
+    }
+    for (const event of this.sceneEventLogs.get(gameId) || []) {
+      if (event.sessionId === session.sessionId) {
+        this.send(socket, { type: 'game.event', event });
+      }
+    }
+    return true;
+  }
+
+  clearGameSession(gameId) {
+    this.activeGameSessions.delete(gameId);
+    this.activeSceneStates.delete(gameId);
+    this.gameAuthorities.delete(gameId);
+    this.gameSessionParticipants.delete(gameId);
+    this.gameSessionMembers.delete(gameId);
+    this.gameSessionSequences.delete(gameId);
+    this.sceneEventLogs.delete(gameId);
+  }
+
+  migrateGameAuthority(gameId, previousAuthorityPetId) {
+    const session = this.activeGameSessions.get(gameId);
+    const participants = this.gameSessionParticipants.get(gameId);
+    const members = this.gameSessionMembers.get(gameId);
+    const previous = this.gameAuthorities.get(gameId);
+    const nextPetId = participants?.values().next().value;
+    const nextMember = nextPetId ? members?.get(nextPetId) : null;
+    if (!session || !nextPetId || !nextMember || !previous) return false;
+    const epoch = previous.epoch + 1;
+    const authority = {
+      petId: nextPetId,
+      ownerId: nextMember.ownerId,
+      epoch,
+      latestTick: previous.latestTick,
+      awaitingCheckpoint: true
+    };
+    this.gameAuthorities.set(gameId, authority);
+    const canonicalSession = {
+      ...session,
+      payload: {
+        ...session.payload,
+        authorityPetId: nextPetId,
+        authorityEpoch: epoch,
+        participants: [...participants]
+      }
+    };
+    this.activeGameSessions.set(gameId, canonicalSession);
+    this.activeSceneStates.delete(gameId);
+    this.sceneEventLogs.set(gameId, []);
+    const event = {
+      eventId: crypto.randomUUID(),
+      gameId,
+      sessionId: session.sessionId,
+      actorPetId: nextPetId,
+      actorOwnerId: nextMember.ownerId,
+      seq: (this.gameSessionSequences.get(gameId)?.get(nextPetId) || 0) + 1,
+      sentAt: Date.now(),
+      kind: 'authority.change',
+      payload: {
+        authorityPetId: nextPetId,
+        authorityEpoch: epoch,
+        previousAuthorityPetId,
+        sceneTick: authority.latestTick,
+        participants: [...participants]
+      }
+    };
+    this.broadcast({ type: 'game.event', event });
     return true;
   }
 
@@ -765,13 +998,38 @@ class PetRelayServer {
 
   removeGameParticipant(petId) {
     for (const [gameId, participants] of this.gameSessionParticipants) {
+      if (!participants.has(petId)) continue;
       participants.delete(petId);
+      const member = this.gameSessionMembers.get(gameId)?.get(petId);
+      this.gameSessionMembers.get(gameId)?.delete(petId);
+      const previousSequence = this.gameSessionSequences.get(gameId)?.get(petId) || 0;
       this.gameSessionSequences.get(gameId)?.delete(petId);
-      if (participants.size > 0) continue;
-      this.gameSessionParticipants.delete(gameId);
-      this.gameSessionSequences.delete(gameId);
-      this.activeGameSessions.delete(gameId);
-      this.activeSceneStates.delete(gameId);
+      const session = this.activeGameSessions.get(gameId);
+      if (session && member) {
+        const sessionClosed = participants.size === 0;
+        this.broadcast({
+          type: 'game.event',
+          event: {
+            eventId: crypto.randomUUID(),
+            gameId,
+            sessionId: session.sessionId,
+            actorPetId: petId,
+            actorOwnerId: member.ownerId,
+            seq: previousSequence + 1,
+            sentAt: Date.now(),
+            kind: 'session.end',
+            payload: {
+              reason: 'disconnected',
+              ...(sessionClosed ? { sessionClosed: true } : {})
+            }
+          }
+        });
+      }
+      if (participants.size === 0) {
+        this.clearGameSession(gameId);
+      } else if (this.gameAuthorities.get(gameId)?.petId === petId) {
+        this.migrateGameAuthority(gameId, petId);
+      }
     }
   }
 
@@ -882,8 +1140,8 @@ class PetNetworkManager extends EventEmitter {
     asset,
     heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
     heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS,
-    reconnectBaseDelayMs = PETNET_RECONNECT_BASE_DELAY_MS,
-    reconnectMaxDelayMs = PETNET_RECONNECT_MAX_DELAY_MS
+    reconnectBaseDelayMs = RECONNECT_BASE_DELAY_MS,
+    reconnectMaxDelayMs = RECONNECT_MAX_DELAY_MS
   }) {
     super();
     this.identity = identity;
@@ -915,7 +1173,7 @@ class PetNetworkManager extends EventEmitter {
     this.heartbeatTimeoutMs = heartbeatTimeoutMs;
     this.reconnectBaseDelayMs = reconnectBaseDelayMs;
     this.reconnectMaxDelayMs = reconnectMaxDelayMs;
-    this.petnetSession = null;
+    this.remoteSession = null;
     this.localSequence = Date.now() * 1000;
     this.pendingAsset = null;
   }
@@ -947,7 +1205,7 @@ class PetNetworkManager extends EventEmitter {
   }
 
   async stopAutomaticNetworking(reason = 'network-disabled') {
-    this.cancelPetnetReconnect(reason);
+    this.cancelRemoteReconnect(reason);
     await this.stopDiscovery();
     this.discoveredPeers.clear();
     for (const socket of this.outbound.values()) {
@@ -1107,18 +1365,21 @@ class PetNetworkManager extends EventEmitter {
   connectDiscoveredPeer(userId) {
     const peer = this.discoveredPeers.get(userId);
     if (!peer) throw new Error('该设备已离开局域网，请等待重新发现');
-    this.closeOutboundPeersExcept(peer.userId, 'server-switch');
     const alreadyInbound = this.relayServer.hasUser(peer.userId);
     if (alreadyInbound) return peer.url;
-    return this.connect(peer.url, {
-      peerUserId: peer.userId,
-      gameServer: true
+    return this.connectRemoteServer(peer.url, {
+      metadata: { peerUserId: peer.userId },
+      refreshUrl: () => this.discoveredPeers.get(peer.userId)?.url || peer.url
     });
   }
 
-  connectRemoteServer(value, { networkMode = 'lan', metadata = {} } = {}) {
+  connectRemoteServer(value, {
+    networkMode = 'lan',
+    metadata = {},
+    refreshUrl = null
+  } = {}) {
     const url = normalizeUrl(value);
-    if (networkMode !== 'petnet') this.cancelPetnetReconnect('server-switch');
+    this.cancelRemoteReconnect('server-switch');
     for (const [existingUrl, socket] of this.outbound) {
       if (socket.meta?.localRelay || existingUrl === url) continue;
       socket.meta.intentionalClose = true;
@@ -1129,29 +1390,31 @@ class PetNetworkManager extends EventEmitter {
       this.outbound.delete(existingUrl);
     }
     this.gameServerUrl = null;
-    return this.connect(url, {
-      gameServer: true,
-      manual: true,
-      networkMode,
-      ...metadata
-    });
-  }
-
-  connectPetnetServer(value, { refreshUrl = null } = {}) {
-    this.cancelPetnetReconnect('server-switch');
     const session = {
       stopped: false,
-      url: normalizeUrl(value),
+      url,
+      networkMode,
+      peerUserId: metadata.peerUserId || null,
       refreshUrl: typeof refreshUrl === 'function' ? refreshUrl : null,
       attempt: 0,
       timer: null,
       reconnecting: false,
       lastError: null
     };
-    this.petnetSession = session;
-    return this.connectRemoteServer(session.url, {
+    this.remoteSession = session;
+    return this.connect(url, {
+      gameServer: true,
+      manual: true,
+      networkMode,
+      remoteSession: session,
+      ...metadata
+    });
+  }
+
+  connectPetnetServer(value, { refreshUrl = null } = {}) {
+    return this.connectRemoteServer(value, {
       networkMode: 'petnet',
-      metadata: { petnetSession: session }
+      refreshUrl
     });
   }
 
@@ -1170,8 +1433,9 @@ class PetNetworkManager extends EventEmitter {
   }
 
   disconnectPetnetServer() {
-    let disconnected = Boolean(this.petnetSession && !this.petnetSession.stopped);
-    this.cancelPetnetReconnect('user-disconnect');
+    const session = this.remoteSession;
+    let disconnected = Boolean(session?.networkMode === 'petnet' && !session.stopped);
+    if (session?.networkMode === 'petnet') this.cancelRemoteReconnect('user-disconnect');
     for (const [url, socket] of this.outbound) {
       if (socket.meta?.networkMode !== 'petnet') continue;
       socket.meta.intentionalClose = true;
@@ -1187,20 +1451,20 @@ class PetNetworkManager extends EventEmitter {
     return disconnected;
   }
 
-  cancelPetnetReconnect(reason = 'user-disconnect') {
-    const session = this.petnetSession;
+  cancelRemoteReconnect(reason = 'user-disconnect') {
+    const session = this.remoteSession;
     if (!session) return false;
     session.stopped = true;
     session.lastError = null;
     if (session.timer) clearTimeout(session.timer);
     session.timer = null;
     session.reconnecting = false;
-    if (this.petnetSession === session) this.petnetSession = null;
+    if (this.remoteSession === session) this.remoteSession = null;
     return true;
   }
 
-  schedulePetnetReconnect(session, error) {
-    if (!session || session.stopped || this.petnetSession !== session || session.timer) return false;
+  scheduleRemoteReconnect(session, error) {
+    if (!session || session.stopped || this.remoteSession !== session || session.timer) return false;
     session.reconnecting = true;
     session.lastError = error?.message || String(error || '连接已断开');
     const delay = Math.min(
@@ -1210,20 +1474,21 @@ class PetNetworkManager extends EventEmitter {
     session.attempt += 1;
     session.timer = setTimeout(async () => {
       session.timer = null;
-      if (session.stopped || this.petnetSession !== session) return;
+      if (session.stopped || this.remoteSession !== session) return;
       try {
         const refreshed = session.refreshUrl ? await session.refreshUrl() : session.url;
-        if (session.stopped || this.petnetSession !== session) return;
+        if (session.stopped || this.remoteSession !== session) return;
         session.url = normalizeUrl(refreshed);
         this.gameServerUrl = session.url;
         this.connect(session.url, {
           gameServer: true,
           manual: true,
-          networkMode: 'petnet',
-          petnetSession: session
+          networkMode: session.networkMode,
+          peerUserId: session.peerUserId,
+          remoteSession: session
         });
       } catch (reconnectError) {
-        this.schedulePetnetReconnect(session, reconnectError);
+        this.scheduleRemoteReconnect(session, reconnectError);
       }
     }, delay);
     session.timer.unref?.();
@@ -1278,14 +1543,17 @@ class PetNetworkManager extends EventEmitter {
   }
 
   disconnectDiscoveredPeer(userId) {
+    const cancelledSession = this.remoteSession?.peerUserId === userId
+      ? this.cancelRemoteReconnect('user-disconnect')
+      : false;
     const outboundCount = this.closeOutboundPeer(userId, 'user-disconnect');
     const inboundCount = this.relayServer.disconnectUser(userId, 'user-disconnect');
     this.emitStatus();
-    return outboundCount + inboundCount > 0;
+    return cancelledSession || outboundCount + inboundCount > 0;
   }
 
   hasActiveRoomConnection() {
-    if (this.petnetSession && !this.petnetSession.stopped) return true;
+    if (this.remoteSession && !this.remoteSession.stopped) return true;
     if (this.relayServer.countClientsExcept(this.identity.userId) > 0) return true;
     return [...this.outbound.values()].some((socket) =>
       !socket.meta?.localRelay &&
@@ -1295,6 +1563,7 @@ class PetNetworkManager extends EventEmitter {
 
   disconnectActiveRoom() {
     let disconnected = this.disconnectPetnetServer();
+    disconnected = this.cancelRemoteReconnect('user-disconnect') || disconnected;
     for (const [url, socket] of this.outbound) {
       if (socket.meta?.localRelay) continue;
       socket.meta.intentionalClose = true;
@@ -1369,7 +1638,7 @@ class PetNetworkManager extends EventEmitter {
     if (existing && existing.readyState !== WebSocket.CLOSED) {
       if (metadata.peerUserId) existing.meta.peerUserId = metadata.peerUserId;
       if (metadata.networkMode) existing.meta.networkMode = metadata.networkMode;
-      if (metadata.petnetSession) existing.meta.petnetSession = metadata.petnetSession;
+      if (metadata.remoteSession) existing.meta.remoteSession = metadata.remoteSession;
       return url;
     }
 
@@ -1383,7 +1652,7 @@ class PetNetworkManager extends EventEmitter {
       localRelay: Boolean(metadata.localRelay),
       manual: Boolean(metadata.manual),
       networkMode: metadata.networkMode || 'lan',
-      petnetSession: metadata.petnetSession || null,
+      remoteSession: metadata.remoteSession || null,
       intentionalClose: false,
       heartbeat: null,
       lastRoomFrameSeq: 0
@@ -1391,11 +1660,11 @@ class PetNetworkManager extends EventEmitter {
     this.outbound.set(url, socket);
     socket.on('open', () => {
       this.startOutboundHeartbeat(socket);
-      if (socket.meta.petnetSession) {
-        socket.meta.petnetSession.attempt = 0;
-        socket.meta.petnetSession.reconnecting = false;
-        socket.meta.petnetSession.lastError = null;
-        socket.meta.petnetSession.url = url;
+      if (socket.meta.remoteSession) {
+        socket.meta.remoteSession.attempt = 0;
+        socket.meta.remoteSession.reconnecting = false;
+        socket.meta.remoteSession.lastError = null;
+        socket.meta.remoteSession.url = url;
       }
       const socketAsset = this.assetForSocket(socket);
       this.send(socket, {
@@ -1442,17 +1711,17 @@ class PetNetworkManager extends EventEmitter {
           this.emit('remote-pet-removed', petId);
         }
       }
-      const session = socket.meta.petnetSession;
+      const session = socket.meta.remoteSession;
       if (session && !socket.meta.intentionalClose) {
         const closeReason = Buffer.isBuffer(reason) ? reason.toString('utf8') : String(reason || '');
-        if (code === 1008 && closeReason === 'room-full') {
+        if (session.networkMode === 'petnet' && code === 1008 && closeReason === 'room-full') {
           session.stopped = true;
           session.reconnecting = false;
           session.lastError = '房间已满（最多 16 人）';
           if (session.timer) clearTimeout(session.timer);
           session.timer = null;
         } else {
-          this.schedulePetnetReconnect(session, new Error(socket.lastError || '连接意外断开'));
+          this.scheduleRemoteReconnect(session, new Error(socket.lastError || '连接意外断开'));
         }
       }
       this.emitStatus();
@@ -1515,39 +1784,30 @@ class PetNetworkManager extends EventEmitter {
   disconnect(value) {
     const url = normalizeUrl(value);
     const socket = this.outbound.get(url);
-    if (!socket) return false;
+    const cancelledSession = this.remoteSession?.url === url
+      ? this.cancelRemoteReconnect('user-disconnect')
+      : false;
+    if (!socket) {
+      if (cancelledSession) this.emitStatus();
+      return cancelledSession;
+    }
     socket.meta.intentionalClose = true;
     socket.close(1000, 'user-disconnect');
     return true;
   }
 
   closeOutboundPeer(userId, reason) {
+    if (this.remoteSession?.peerUserId === userId) this.cancelRemoteReconnect(reason);
     let disconnected = 0;
     for (const [url, socket] of this.outbound) {
       if (socket.meta?.localRelay || socket.meta?.peerUserId !== userId) continue;
+      socket.meta.intentionalClose = true;
       if (this.gameServerUrl === url) this.gameServerUrl = null;
       if (socket.readyState !== WebSocket.CLOSING &&
           socket.readyState !== WebSocket.CLOSED) {
         socket.close(1000, reason);
       }
       disconnected += 1;
-    }
-    return disconnected;
-  }
-
-  closeOutboundPeersExcept(userId, reason) {
-    let disconnected = 0;
-    const peerIds = new Set(
-      [...this.outbound.values()]
-        .filter((socket) =>
-          !socket.meta?.localRelay &&
-          socket.meta?.peerUserId &&
-          socket.meta.peerUserId !== userId
-        )
-        .map((socket) => socket.meta.peerUserId)
-    );
-    for (const peerId of peerIds) {
-      disconnected += this.closeOutboundPeer(peerId, reason);
     }
     return disconnected;
   }
@@ -1752,8 +2012,15 @@ class PetNetworkManager extends EventEmitter {
   }
 
   sendGameEvent(gameEvent) {
+    const payload = gameEvent?.payload && typeof gameEvent.payload === 'object'
+      ? { ...gameEvent.payload }
+      : gameEvent?.payload;
+    if (payload?.authorityPetId === 'local') {
+      payload.authorityPetId = this.identity.petId;
+    }
     const event = {
       ...gameEvent,
+      payload,
       eventId: crypto.randomUUID(),
       actorPetId: this.identity.petId,
       actorOwnerId: this.identity.userId,
@@ -1788,15 +2055,26 @@ class PetNetworkManager extends EventEmitter {
   trackGameSession(event) {
     if (event.kind === 'session.start') {
       this.activeGameSessions.set(event.gameId, event);
-    } else if (event.kind === 'session.end' &&
-        this.activeGameSessions.get(event.gameId)?.sessionId === event.sessionId) {
-      this.activeGameSessions.delete(event.gameId);
-      this.activeSceneStates.delete(event.gameId);
-    } else if (event.kind === 'state' && event.payload?.scope === 'scene') {
+    } else if (event.kind === 'authority.change') {
+      const active = this.activeGameSessions.get(event.gameId);
+      if (active?.sessionId === event.sessionId) {
+        this.activeGameSessions.set(event.gameId, {
+          ...active,
+          payload: {
+            ...active.payload,
+            authorityPetId: event.payload.authorityPetId,
+            authorityEpoch: event.payload.authorityEpoch
+          }
+        });
+      }
+    } else if (event.kind === 'checkpoint') {
       const active = this.activeGameSessions.get(event.gameId);
       if (active?.sessionId === event.sessionId) {
         this.activeSceneStates.set(event.gameId, event);
       }
+    } else if (event.kind === 'session.end' && event.payload?.sessionClosed) {
+      this.activeGameSessions.delete(event.gameId);
+      this.activeSceneStates.delete(event.gameId);
     }
   }
 
@@ -1930,22 +2208,22 @@ class PetNetworkManager extends EventEmitter {
       .map(([url, socket]) => ({
         url,
         state: ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'][socket.readyState] || 'UNKNOWN',
-        error: socket.lastError || socket.meta.petnetSession?.lastError || null,
+        error: socket.lastError || socket.meta.remoteSession?.lastError || null,
         peerUserId: socket.meta?.peerUserId || null,
         manual: Boolean(socket.meta?.manual),
         networkMode: socket.meta?.networkMode || 'lan',
-        reconnecting: Boolean(socket.meta?.petnetSession?.reconnecting)
+        reconnecting: Boolean(socket.meta?.remoteSession?.reconnecting)
       }));
-    const reconnectSession = this.petnetSession;
+    const reconnectSession = this.remoteSession;
     if (reconnectSession && (!reconnectSession.stopped || reconnectSession.lastError) &&
-        !outbound.some((connection) => connection.networkMode === 'petnet')) {
+        !outbound.some((connection) => connection.networkMode === reconnectSession.networkMode)) {
       outbound.push({
         url: reconnectSession.url,
         state: reconnectSession.stopped ? 'CLOSED' : 'CONNECTING',
         error: reconnectSession.lastError,
-        peerUserId: null,
+        peerUserId: reconnectSession.peerUserId,
         manual: true,
-        networkMode: 'petnet',
+        networkMode: reconnectSession.networkMode,
         reconnecting: !reconnectSession.stopped
       });
     }

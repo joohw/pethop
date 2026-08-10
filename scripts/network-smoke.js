@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const AdmZip = require('adm-zip');
 const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
 
-assert.equal(PROTOCOL_VERSION, 12);
+assert.equal(PROTOCOL_VERSION, 13);
 
 function identity(name) {
   return {
@@ -54,6 +54,20 @@ function pose(sequence, x) {
       scaleX: 1,
       scaleY: 1,
       opacity: 1
+    }
+  };
+}
+
+function authorityActor(manager, sceneTick) {
+  return {
+    petId: manager.identity.petId,
+    ownerId: manager.identity.userId,
+    ackClientSeq: 0,
+    state: { version: 1, sceneTick },
+    pose: {
+      scenePose: 'ski-ground',
+      basePose: 'run',
+      transform: pose(1, 3040).transform
     }
   };
 }
@@ -249,7 +263,7 @@ async function main() {
       sessionId: 'runner-smoke',
       seq: 1,
       kind: 'session.start',
-      payload: { seed: 71642 }
+      payload: { seed: 71642, fixedHz: 120, rules: {} }
     }), true);
     const gameEvent = await gameEventSeenByBeta;
     assert.equal(gameEvent.gameId, 'runner');
@@ -282,19 +296,20 @@ async function main() {
       sessionId: 'late-session',
       seq: 1,
       kind: 'session.start',
-      payload: { seed: 20260729 }
+      payload: { seed: 20260729, fixedHz: 120, rules: {} }
     }), true);
     assert.equal(poseOnlyHost.sendGameEvent({
       gameId: 'ski-adventure',
       sessionId: 'late-session',
       seq: 2,
-      kind: 'state',
+      kind: 'checkpoint',
       payload: {
-        scope: 'scene',
-        authority: 'creator',
-        version: 1,
+        authorityPetId: poseOnlyHost.identity.petId,
+        authorityEpoch: 1,
+        checkpointVersion: 1,
         sceneTick: 480,
-        snapshot: { sceneTick: 480, distance: 3040 }
+        world: { version: 1, sceneTick: 480, distance: 3040 },
+        actors: [authorityActor(poseOnlyHost, 480)]
       }
     }), true);
     const latePoseSeen = waitFor((done) => {
@@ -310,8 +325,7 @@ async function main() {
     const lateSceneStateSeen = waitFor((done) => {
       lateClient.on('game-event', (event) => {
         if (event.sessionId === 'late-session' &&
-            event.kind === 'state' &&
-            event.payload?.scope === 'scene') done(event);
+            event.kind === 'checkpoint') done(event);
       });
     });
     lateClient.connect(`ws://127.0.0.1:${poseOnlyHost.serverPort}`);
@@ -326,16 +340,19 @@ async function main() {
     );
     assert.equal(lateSession.kind, 'session.start');
     assert.equal(lateSession.payload.seed, 20260729);
-    assert.equal(lateSceneState.payload.authority, 'creator');
+    assert.equal(
+      lateSceneState.payload.authorityPetId,
+      poseOnlyHost.identity.petId
+    );
     assert.equal(lateSceneState.payload.sceneTick, 480);
-    assert.equal(lateSceneState.payload.snapshot.distance, 3040);
+    assert.equal(lateSceneState.payload.world.distance, 3040);
     assert.equal(poseOnlyHost.activeSceneStates.size, 1);
     assert.equal(lateClient.sendGameEvent({
       gameId: 'ski-adventure',
       sessionId: 'late-session',
       seq: 1,
       kind: 'session.join',
-      payload: { creatorPetId: poseOnlyHost.identity.petId }
+      payload: {}
     }), true);
     await waitUntil(() => poseOnlyHost.relayServer.gameSessionParticipants
       .get('ski-adventure')?.has(lateClient.identity.petId));
