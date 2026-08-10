@@ -42,7 +42,8 @@ function authorityActor(petId, ownerId, sceneTick = 0) {
     pose: {
       scenePose: 'run',
       basePose: 'run',
-      transform: sceneTransform()
+      transform: sceneTransform(),
+      collider: { radiusX: 24, radiusY: 28, offsetX: 0, offsetY: 2 }
     }
   };
 }

@@ -310,6 +310,27 @@ function validAuthorityEnvelope(payload) {
     payload.authorityPetId.length <= 100;
 }
 
+function validSceneCollider(collider) {
+  if (collider === undefined) return true;
+  if (!collider || typeof collider !== 'object' || Array.isArray(collider)) return false;
+  if (collider.type === 'polygon') {
+    return Array.isArray(collider.points) &&
+      collider.points.length >= 3 && collider.points.length <= 16 &&
+      collider.points.every((point) =>
+        point && Number.isFinite(Number(point.x)) && Number.isFinite(Number(point.y)) &&
+        Math.abs(Number(point.x)) <= 1000000 && Math.abs(Number(point.y)) <= 1000000
+      );
+  }
+  return Number.isFinite(Number(collider.radiusX)) && Number(collider.radiusX) > 0 &&
+    Number(collider.radiusX) <= 1000000 &&
+    Number.isFinite(Number(collider.radiusY)) && Number(collider.radiusY) > 0 &&
+    Number(collider.radiusY) <= 1000000 &&
+    Number.isFinite(Number(collider.offsetX || 0)) &&
+    Math.abs(Number(collider.offsetX || 0)) <= 1000000 &&
+    Number.isFinite(Number(collider.offsetY || 0)) &&
+    Math.abs(Number(collider.offsetY || 0)) <= 1000000;
+}
+
 function validAuthorityActor(actor) {
   const transform = actor?.pose?.transform;
   return actor && typeof actor === 'object' &&
@@ -321,6 +342,7 @@ function validAuthorityActor(actor) {
     actor.pose && typeof actor.pose === 'object' && !Array.isArray(actor.pose) &&
     typeof actor.pose.scenePose === 'string' && actor.pose.scenePose.length <= 100 &&
     typeof actor.pose.basePose === 'string' && actor.pose.basePose.length <= 100 &&
+    validSceneCollider(actor.pose.collider) &&
     transform && typeof transform === 'object' && !Array.isArray(transform) &&
     [transform.x, transform.y, transform.vx, transform.vy, transform.rotation,
       transform.width, transform.height, transform.scaleX, transform.scaleY,

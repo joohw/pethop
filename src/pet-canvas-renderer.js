@@ -531,7 +531,9 @@
             : null
         });
         scene.root.render(ctx);
-        const collider = remote.activeCollider || remote.collider;
+        const collider = scenePresentation
+          ? remote.sceneCollider
+          : remote.activeCollider || remote.collider;
         remote.debugSpriteDescriptor = {
           spriteNode: scene.sprite,
           grid: remote.spriteGrid || this.spriteGrid,

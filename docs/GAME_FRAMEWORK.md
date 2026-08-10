@@ -69,6 +69,8 @@ registry.register('catch-ball', (options) => new CatchBallGame(options));
 
 运行时传给游戏场景一个 `requestExit(reason)` 回调，Runner、滑雪等场景可在规则完成后主动退出。弹弓不经过该生命周期；它在速度衰减到停止阈值时直接由 `default` 状态机恢复桌面行为。
 
+开发调试用的本地模拟对手默认关闭。只有在启动桌面进程前显式设置 `PETHOP_ENABLE_SIMULATED_PLAYERS=1`，Runner 和滑雪大冒险的当前主客户端才会各创建一个不进入网络封包的模拟玩家；未设置或设置为其他值时不会创建。
+
 ## 通用场景输入
 
 本地键盘、鼠标、手柄和远程输入统一转换为：
@@ -176,6 +178,7 @@ handleInput(input, {
 共享游戏使用四类权威事件：
 
 - `authority.frame`：主客户端约 20 Hz 发布所有 actor 的状态、公开姿态和 `ackClientSeq`。
+- actor 公开姿态同时携带场景 collider；展示、调试层和场景点击测试通过 sprite 节点的世界矩阵继承父级平移、旋转与非等比缩放，不复用桌面宠物 collider。
 - `checkpoint`：主客户端每秒发布完整共享世界和所有 actor 状态，用于迟加入和重连。
 - `scene.event`：主客户端发布命中、死亡或未来的场景破坏等离散事实。
 - `authority.change`：只允许中继生成；递增 `authorityEpoch` 并指定新的 `authorityPetId`。

@@ -385,7 +385,7 @@
     onAuthorityFrame: applyAuthorityFrame,
     onExit: () => restoreDefaultScene('scene-exit')
   });
-  let developmentRunnerBot = null;
+  let developmentSceneBot = null;
   gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
   const petCanvasRenderer = new window.PetCanvasRenderer.PetCanvasRenderer({
     context: ctx,
@@ -462,7 +462,7 @@
   }
 
   function restoreDefaultScene(reason = 'scene-exit') {
-    developmentRunnerBot = null;
+    developmentSceneBot = null;
     pointerMode = null;
     slingshotActive = false;
     slingshotLaunched = false;
@@ -474,44 +474,77 @@
     setInteractive(petHovered || Boolean(remoteHovered));
   }
 
-  function attachDevelopmentRunnerBot() {
-    if (desktop.developmentMode !== true ||
-        gameRuntime.active?.gameId !== 'runner' ||
+  function attachDevelopmentSceneBot() {
+    const gameId = gameRuntime.active?.gameId;
+    if (desktop.simulatedPlayersEnabled !== true ||
+        (gameId !== 'runner' && gameId !== 'ski-adventure') ||
         !gameRuntime.isAuthority()) return false;
-    const actor = gameRuntime.ensureLocalSimulationActor('development-runner-bot', {
-      displayName: '模拟玩家'
+    const petId = `development-${gameId}-bot`;
+    const actor = gameRuntime.ensureLocalSimulationActor(petId, {
+      displayName: '模拟玩家',
+      setup: gameId === 'ski-adventure'
+        ? (game) => {
+            game.player.x += 180;
+            game.player.y = game.terrainY(game.player.x) - game.player.height;
+            game.syncPhysicsFromPlayer();
+          }
+        : undefined
     });
     if (!actor) return false;
-    developmentRunnerBot = {
+    developmentSceneBot = {
       actor,
+      gameId,
+      petId,
       sessionId: gameRuntime.active.sessionId,
       started: false,
-      nextJumpAt: 0
+      nextJumpAt: 0,
+      rotateStopAt: 0,
+      rotateDirection: 1
     };
     return true;
   }
 
-  function updateDevelopmentRunnerBot(now) {
-    const bot = developmentRunnerBot;
+  function updateDevelopmentSceneBot(now) {
+    const bot = developmentSceneBot;
     const active = gameRuntime.active;
-    if (!bot || !active || active.gameId !== 'runner' ||
+    if (!bot || !active || active.gameId !== bot.gameId ||
         active.sessionId !== bot.sessionId) return;
     const game = bot.actor.game;
     if (!bot.started) {
       if (active.game.state !== 'playing') return;
-      game.configureSimulation?.({
-        worldX: Number(active.game.player?.x) + 180,
-        obstacleCollisions: false
-      });
+      if (bot.gameId === 'runner') {
+        game.configureSimulation?.({
+          worldX: Number(active.game.player?.x) + 180,
+          obstacleCollisions: false
+        });
+      }
       bot.started = true;
       bot.nextJumpAt = now + 500;
     }
-    if (now < bot.nextJumpAt || !game.player?.grounded || game.hitTimer > 0) return;
+    if (bot.rotateStopAt > 0 && now >= bot.rotateStopAt) {
+      const control = bot.rotateDirection < 0 ? 'rotate-backward' : 'rotate-forward';
+      game.handleInput?.({ control, phase: 'stop' }, {
+        source: 'simulation',
+        petId: bot.petId
+      });
+      bot.rotateStopAt = 0;
+      bot.rotateDirection *= -1;
+    }
+    if (now < bot.nextJumpAt || !game.player?.grounded ||
+        game.hitTimer > 0 || game.deathTimer > 0) return;
     game.handleInput?.({ control: 'jump', phase: 'trigger' }, {
       source: 'simulation',
-      petId: 'development-runner-bot'
+      petId: bot.petId
     });
-    bot.nextJumpAt = now + 1200;
+    if (bot.gameId === 'ski-adventure') {
+      const control = bot.rotateDirection < 0 ? 'rotate-backward' : 'rotate-forward';
+      game.handleInput?.({ control, phase: 'start' }, {
+        source: 'simulation',
+        petId: bot.petId
+      });
+      bot.rotateStopAt = now + 260;
+    }
+    bot.nextJumpAt = now + (bot.gameId === 'runner' ? 1200 : 1600);
   }
 
   function startGameMode(gameId, options = {}) {
@@ -534,19 +567,19 @@
       if (gameRuntime.active?.gameId === advertisedSession.gameId &&
           gameRuntime.active?.sessionId === advertisedSession.sessionId) {
         syncRemoteScenePresentations();
-        attachDevelopmentRunnerBot();
+        attachDevelopmentSceneBot();
         return;
       }
       if (gameRuntime.join(advertisedSession)) {
         applyAdvertisedSceneState(advertisedSession);
         syncRemoteScenePresentations();
-        attachDevelopmentRunnerBot();
+        attachDevelopmentSceneBot();
         return;
       }
     }
     gameRuntime.start(gameId, options);
     syncRemoteScenePresentations();
-    attachDevelopmentRunnerBot();
+    attachDevelopmentSceneBot();
   }
 
   function joinRemoteGame({ targetPetId, gameId, sessionId } = {}) {
@@ -2213,7 +2246,7 @@
   }
 
   function updateRemotePresentations(dt, now) {
-    updateDevelopmentRunnerBot(now);
+    updateDevelopmentSceneBot(now);
     remotePetSystem.update(dt);
     previewRemoteGrab();
 

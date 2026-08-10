@@ -494,7 +494,8 @@
         pose: {
           scenePose: pose.scenePose,
           basePose: pose.basePose,
-          transform: game.coordinates.encode(pose.transform)
+          transform: game.coordinates.encode(pose.transform),
+          ...(pose.collider ? { collider: { ...pose.collider } } : {})
         }
       };
     }

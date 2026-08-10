@@ -66,7 +66,8 @@ function authorityActor(manager, sceneTick) {
     pose: {
       scenePose: 'ski-ground',
       basePose: 'run',
-      transform: pose(1, 3040).transform
+      transform: pose(1, 3040).transform,
+      collider: { radiusX: 24, radiusY: 28, offsetX: 0, offsetY: 2 }
     }
   };
 }

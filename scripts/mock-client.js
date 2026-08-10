@@ -128,7 +128,8 @@ function runnerActorRecord() {
     pose: {
       scenePose: pose.scenePose,
       basePose: pose.basePose,
-      transform: runnerGame.coordinates.encode(pose.transform)
+      transform: runnerGame.coordinates.encode(pose.transform),
+      collider: { ...pose.collider }
     }
   };
 }

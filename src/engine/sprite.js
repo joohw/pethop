@@ -236,8 +236,37 @@
 
   function colliderFromSprite(sprite) {
     if (sprite?.shape) return { ...sprite.shape };
-    const transform = sprite?.transform || {};
     const collider = sprite?.collider || {};
+    if (sprite?.spriteNode?.localToWorld && sprite.spriteNode?.worldMatrix) {
+      const node = sprite.spriteNode;
+      const centerX = (0.5 - node.anchor.x) * node.width;
+      const centerY = (0.5 - node.anchor.y) * node.height;
+      if (collider.type === 'polygon' && Array.isArray(collider.points)) {
+        return {
+          type: 'polygon',
+          points: collider.points.map((point) => node.localToWorld({
+            x: centerX + (Number(point.x) || 0),
+            y: centerY + (Number(point.y) || 0)
+          }))
+        };
+      }
+      const matrix = node.worldMatrix();
+      const center = node.localToWorld({
+        x: centerX + (Number(collider.offsetX) || 0),
+        y: centerY + (Number(collider.offsetY) || 0)
+      });
+      return {
+        type: 'ellipse',
+        x: center.x,
+        y: center.y,
+        radiusX: Math.max(0, Number(collider.radiusX) || node.width / 2) *
+          Math.hypot(matrix.a, matrix.b),
+        radiusY: Math.max(0, Number(collider.radiusY) || node.height / 2) *
+          Math.hypot(matrix.c, matrix.d),
+        rotation: Math.atan2(matrix.b, matrix.a)
+      };
+    }
+    const transform = sprite?.transform || {};
     const width = Math.max(0, Number(transform.width) || 0);
     const height = Math.max(0, Number(transform.height) || 0);
     const scaleX = Math.abs(Number(transform.scaleX) || 1);

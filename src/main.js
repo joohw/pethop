@@ -215,6 +215,7 @@ function virtualDesktopBounds() {
     width: right - left,
     height: bottom - top,
     developmentMode: !app.isPackaged,
+    simulatedPlayersEnabled: process.env.PETHOP_ENABLE_SIMULATED_PLAYERS === '1',
     selectedDisplayId: selectedDisplay.id,
     primary: {
       x: primary.x - left,

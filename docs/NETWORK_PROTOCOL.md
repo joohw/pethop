@@ -494,7 +494,8 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
       "pose": {
         "scenePose": "runner-air",
         "basePose": "jump",
-        "transform": { "x": 2312, "y": 510, "vx": 560, "vy": -360, "rotation": 0, "direction": 1, "width": 62, "height": 68, "scaleX": 1, "scaleY": 1, "opacity": 1 }
+        "transform": { "x": 2312, "y": 510, "vx": 560, "vy": -360, "rotation": 0, "direction": 1, "width": 62, "height": 68, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+        "collider": { "radiusX": 31, "radiusY": 34, "offsetX": 0, "offsetY": 0 }
       }
     }]
   }

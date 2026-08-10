@@ -246,6 +246,7 @@
         sceneId: null,
         sessionId: null,
         sceneTransform: null,
+        sceneCollider: null,
         presentationMode: 'desktop',
         authoritySessionId: null,
         authoritySceneTick: -1,
@@ -280,10 +281,12 @@
         remote.sceneId = snapshot.sceneId;
         remote.sessionId = snapshot.sessionId;
         remote.sceneTransform = snapshot.transform ? { ...snapshot.transform } : null;
+        remote.sceneCollider = snapshot.collider ? { ...snapshot.collider } : null;
       } else {
         remote.sceneId = null;
         remote.sessionId = null;
         remote.sceneTransform = null;
+        remote.sceneCollider = null;
         remote.scenePose = null;
         remote.presentationMode = 'desktop';
         remote.authoritySessionId = null;
@@ -451,6 +454,7 @@
           scenePose: actorPose.scenePose || 'playing',
           basePose: actorPose.basePose || 'idle',
           transform: { ...actorPose.transform },
+          ...(actorPose.collider ? { collider: { ...actorPose.collider } } : {}),
           publicPose: true,
           state: this.statePlaying,
           direction: Number(actorPose.transform.direction) < 0 ? -1 : 1,
@@ -469,6 +473,7 @@
         remote.sceneId = frame.gameId;
         remote.sessionId = frame.sessionId;
         remote.sceneTransform = { ...actorPose.transform };
+        remote.sceneCollider = actorPose.collider ? { ...actorPose.collider } : null;
         remote.scenePose = pose.scenePose;
         remote.basePose = pose.basePose;
         remote.presentationMode = 'scene';
@@ -563,7 +568,10 @@
       let best = null;
       let bestDistance = Infinity;
       for (const remote of visiblePets.values()) {
-        const collider = remote.activeCollider || remote.collider || this.defaultCollider;
+        const scenePresentation = remote.presentationMode === 'scene';
+        const collider = scenePresentation
+          ? remote.sceneCollider || remote.activeCollider || remote.collider || this.defaultCollider
+          : remote.activeCollider || remote.collider || this.defaultCollider;
         const renderWidth = remote.presentationMode === 'scene'
           ? remote.renderWidth
           : this.petSize;
@@ -571,6 +579,30 @@
           ? remote.renderHeight
           : this.petSize;
         if (!renderWidth || !renderHeight) continue;
+        if (scenePresentation && collider === remote.sceneCollider &&
+            collider.type !== 'polygon') {
+          const scaleX = Math.abs(Number(remote.sceneTransform?.scaleX) || 1);
+          const scaleY = Math.abs(Number(remote.sceneTransform?.scaleY) || 1);
+          const rotation = Number(remote.sceneTransform?.rotation) || 0;
+          const cos = Math.cos(rotation);
+          const sin = Math.sin(rotation);
+          const offsetX = (Number(collider.offsetX) || 0) * scaleX;
+          const offsetY = (Number(collider.offsetY) || 0) * scaleY;
+          const centerX = remote.x + offsetX * cos - offsetY * sin;
+          const centerY = remote.y + offsetX * sin + offsetY * cos;
+          const worldX = x - centerX;
+          const worldY = y - centerY;
+          const localX = worldX * cos + worldY * sin;
+          const localY = -worldX * sin + worldY * cos;
+          const dx = localX / (collider.radiusX * scaleX + padding);
+          const dy = localY / (collider.radiusY * scaleY + padding);
+          const distance = Math.hypot(dx, dy);
+          if (distance <= 1 && distance < bestDistance) {
+            best = remote;
+            bestDistance = distance;
+          }
+          continue;
+        }
         const scaleX = renderWidth / this.petSize;
         const scaleY = renderHeight / this.petSize;
         const dx = (x - remote.x - collider.offsetX * scaleX) /

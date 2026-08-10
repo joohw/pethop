@@ -844,12 +844,15 @@ test('remote presentation switches the same cached pose from desktop to the scen
       pose: {
         scenePose: 'runner-air',
         basePose: 'jump',
-        transform: { ...pose.transform, x: 120, y: 48 }
+        transform: { ...pose.transform, x: 120, y: 48 },
+        collider: { radiusX: 25, radiusY: 29, offsetX: 1, offsetY: 2 }
       }
     }]
   }), true);
   assert.equal(system.pets.get('pet-b').authoritySceneTick, 24);
   assert.equal(system.pets.get('pet-b').sceneTransform.x, 120);
+  assert.deepEqual(system.pets.get('pet-b').sceneCollider,
+    { radiusX: 25, radiusY: 29, offsetX: 1, offsetY: 2 });
   assert.equal(system.receivePose({
     ...pose,
     seq: 3,
@@ -1029,6 +1032,24 @@ test('remote scenes use the latest authoritative world transform without interpo
 
   system.update(1 / 60);
   assert.equal(system.pets.get('pet-b').x, 100);
+});
+
+test('scene hit testing inherits collider rotation and scale from the sprite parent', () => {
+  const system = createRemoteSystem();
+  const remote = {
+    petId: 'scene-pet',
+    presentationMode: 'scene',
+    x: 100,
+    y: 100,
+    renderWidth: 64,
+    renderHeight: 96,
+    sceneTransform: { rotation: Math.PI / 2, scaleX: 2, scaleY: 1 },
+    sceneCollider: { radiusX: 20, radiusY: 5, offsetX: 10, offsetY: 0 }
+  };
+  const visible = new Map([[remote.petId, remote]]);
+
+  assert.equal(system.hitTest(100, 155, 0, visible), remote);
+  assert.equal(system.hitTest(135, 120, 0, visible), null);
 });
 
 test('remote asset failure ends the pending switch and ignores stale failures', () => {
@@ -1343,7 +1364,8 @@ test('remote sprite debug descriptors reuse the rendered sprite transform and co
     renderWidth: 64,
     renderHeight: 96,
     spriteGrid: { width: 192, height: 208, anchor: { x: 0.25, y: 0.75 } },
-    activeCollider: { type: 'ellipse', radiusX: 32, radiusY: 24, offsetX: 8, offsetY: -4 },
+    activeCollider: { type: 'ellipse', radiusX: 7, radiusY: 9 },
+    sceneCollider: { type: 'ellipse', radiusX: 32, radiusY: 24, offsetX: 8, offsetY: -4 },
     image: { width: 192, height: 208 }
   };
   const remotePets = new Map([['pet-b', remote]]);
@@ -1353,8 +1375,17 @@ test('remote sprite debug descriptors reuse the rendered sprite transform and co
   const descriptors = renderer.remoteSpriteDebugDescriptors(remotePets);
   assert.equal(descriptors.length, 1);
   assert.equal(descriptors[0].spriteNode, remote.debugSpriteDescriptor.spriteNode);
-  assert.equal(descriptors[0].collider, remote.activeCollider);
-  assert.deepEqual(debugGeometryFromSprite(descriptors[0]).grid.anchor, { x: 84, y: 144 });
+  assert.equal(descriptors[0].collider, remote.sceneCollider);
+  const geometry = debugGeometryFromSprite(descriptors[0]);
+  assert.deepEqual(geometry.grid.anchor, { x: 84, y: 144 });
+  assert.deepEqual(geometry.collider, {
+    type: 'ellipse',
+    x: 132,
+    y: 130,
+    radiusX: 64,
+    radiusY: 12,
+    rotation: 0
+  });
   assert.deepEqual(descriptors[0].transform, {
     x: 100,
     y: 120,
