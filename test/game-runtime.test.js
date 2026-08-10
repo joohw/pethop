@@ -920,7 +920,7 @@ test('runner derives facing from absolute world velocity instead of the held key
   assert.equal(game.player.direction, -1);
 });
 
-test('runner respawns at the farther-forward of its death and the leader positions', () => {
+test('runner respawns behind the leader without moving behind its death position', () => {
   const game = new RunnerGame({
     seed: 12,
     sessionId: 'respawn-near-survivor',
@@ -943,7 +943,7 @@ test('runner respawns at the farther-forward of its death and the leader positio
     game.step(1 / 120);
     cameraSamples.push(game.publicCamera().x);
   }
-  const targetCameraX = 1000 - game.playerAnchorX();
+  const targetCameraX = 860 - game.playerAnchorX();
   assert.ok(game.publicCamera().x > targetCameraX * 0.45 &&
     game.publicCamera().x < targetCameraX * 0.55);
   while (game.hitTimer > 0) {
@@ -952,7 +952,7 @@ test('runner respawns at the farther-forward of its death and the leader positio
   }
 
   assert.equal(game.hitTimer, 0);
-  assert.equal(game.player.x, 1000);
+  assert.equal(game.player.x, 860);
   assert.equal(game.publicCamera().x, targetCameraX);
   assert.equal(
     game.player.x + game.player.width / 2,
@@ -1393,6 +1393,82 @@ test('runner restores shared progress for a late joining client', () => {
   );
   assert.equal(guest.state, 'playing');
   assert.ok(guest.invincibleTimer >= 3);
+});
+
+test('runner centers a late joiner behind the leader on local and authority cameras', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const registry = new GameRegistry();
+  registry.register('runner', (options) => new RunnerGame({ ...options, viewport }));
+  const host = new GameModeRuntime({ registry, localPetId: 'host-pet' });
+  host.start('runner', {
+    sessionId: 'late-join-centered',
+    seed: 42,
+    announce: false
+  });
+  host.active.game.configureSimulation({ obstacleCollisions: false });
+  for (let index = 0; index < 720; index += 1) host.update(1 / 120);
+
+  const startEvent = {
+    gameId: 'runner',
+    sessionId: 'late-join-centered',
+    seq: 1,
+    kind: 'session.start',
+    actorPetId: 'host-pet',
+    actorOwnerId: 'host-owner',
+    payload: {
+      seed: 42,
+      fixedHz: 120,
+      rules: host.active.game.rules(),
+      authorityPetId: 'host-pet',
+      authorityEpoch: 1
+    }
+  };
+  const guest = new GameModeRuntime({ registry, localPetId: 'guest-pet' });
+  assert.equal(guest.join(startEvent), true);
+  const hostGame = host.active.game;
+  const checkpoint = {
+    ...startEvent,
+    seq: 2,
+    kind: 'checkpoint',
+    payload: {
+      authorityPetId: 'host-pet',
+      authorityEpoch: 1,
+      checkpointVersion: 1,
+      sceneTick: hostGame.sceneTick,
+      world: hostGame.exportSceneState(),
+      actors: [{
+        petId: 'host-pet',
+        ownerId: 'host-owner',
+        ackClientSeq: 0,
+        state: hostGame.exportActorState(),
+        pose: hostGame.sceneAvatar.snapshot()
+      }]
+    }
+  };
+
+  assert.equal(guest.receive(checkpoint), true);
+  const expectedSpawnX = hostGame.player.x -
+    hostGame.rules().respawnBehindDistance;
+  assert.equal(guest.active.game.player.x, expectedSpawnX);
+  assert.equal(
+    guest.active.game.player.x + guest.active.game.player.width / 2,
+    guest.active.game.publicCamera().x + viewport().width / 2
+  );
+  guest.update(1 / 120);
+  assert.ok(guest.active.game.player.x - guest.active.game.publicCamera().x > 32);
+
+  assert.equal(host.receive({
+    gameId: 'runner',
+    sessionId: 'late-join-centered',
+    seq: 1,
+    kind: 'session.join',
+    actorPetId: 'guest-pet',
+    actorOwnerId: 'guest-owner',
+    payload: {}
+  }), true);
+  const authorityGuest = host.active.authorityActors.get('guest-pet').game;
+  assert.equal(authorityGuest.player.x, expectedSpawnX);
+  assert.equal(authorityGuest.cameraOffset, guest.active.game.cameraOffset);
 });
 
 test('runner ignores collisions for three seconds then animates a hit and respawns', () => {

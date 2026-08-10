@@ -38,6 +38,7 @@
   const RUNNER_CAMERA_SPEED = 300;
   const RUNNER_RIGHT_BOOST = 260;
   const RUNNER_LEFT_SPEED = 80;
+  const RESPAWN_BEHIND_DISTANCE = 140;
   const RUNNER_VIEW_EDGE_MARGIN = 32;
   const RUNNER_WORLD_GROUND_Y = 646;
   const RUNNER_CAMERA_BOTTOM_MARGIN = 74;
@@ -255,7 +256,7 @@
 
     rules() {
       return {
-        version: 12,
+        version: 13,
         fixedHz: 120,
         worldGeneratorVersion: RUNNER_WORLD_GENERATOR_VERSION,
         chunkWidth: RUNNER_CHUNK_WIDTH,
@@ -268,6 +269,7 @@
         cameraSpeed: RUNNER_CAMERA_SPEED,
         rightBoost: RUNNER_RIGHT_BOOST,
         leftSpeed: RUNNER_LEFT_SPEED,
+        respawnBehindDistance: RESPAWN_BEHIND_DISTANCE,
         respawnCameraHoldSeconds: RESPAWN_CAMERA_HOLD_SECONDS,
         respawnCameraMoveSeconds: RESPAWN_CAMERA_MOVE_SECONDS,
         obstacleTypes: ['cactus', 'rock', 'ptero']
@@ -314,8 +316,24 @@
         : this.player.x;
       const leaderX = Number(this.resolveRespawnWorldX?.());
       return Number.isFinite(leaderX)
-        ? Math.max(originX, leaderX)
+        ? Math.max(originX, leaderX - RESPAWN_BEHIND_DISTANCE)
         : originX;
+    }
+
+    initializeLateJoin() {
+      const leaderX = Number(this.resolveRespawnWorldX?.());
+      const spawnX = Number.isFinite(leaderX)
+        ? Math.max(this.player.x, leaderX - RESPAWN_BEHIND_DISTANCE)
+        : this.cameraWorldX() + this.playerAnchorX();
+      this.player.x = spawnX;
+      this.cameraOffset = spawnX - this.playerAnchorX() -
+        this.elapsed * RUNNER_CAMERA_SPEED;
+      this.respawnCameraStartX = null;
+      this.respawnOriginX = null;
+      this.resetPlayer({ preserveWorldX: true });
+      this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
+      this.refreshObstacles();
+      return true;
     }
 
     updateRespawnCamera() {

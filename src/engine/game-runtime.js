@@ -750,6 +750,7 @@
       game.start?.();
       const world = this.active.game.exportSceneState?.();
       if (world) game.applySceneState?.(world);
+      if (!actorState && game.initializeLateJoin?.() === false) return null;
       if (actorState) game.applyActorState?.(
         actorState.actorIndex === undefined ? actorState : { ...actorState, actorIndex }
       );
@@ -915,6 +916,9 @@
     applyCheckpoint(event) {
       const payload = event.payload;
       const tick = Number(payload.sceneTick);
+      const initialRecovery = this.active.latestSceneTick < 0;
+      const includesLocalActor = Array.isArray(payload.actors) &&
+        payload.actors.some((actor) => actor?.petId === this.localPetId);
       if (payload.checkpointVersion !== 1 ||
           event.actorPetId !== this.active.authorityPetId ||
           payload.authorityPetId !== this.active.authorityPetId ||
@@ -924,6 +928,8 @@
           typeof this.active.game.applySceneState !== 'function') return false;
       const accepted = this.active.game.applySceneState(payload.world);
       if (!accepted || !this.applyAuthorityActors(payload.actors, tick)) return false;
+      if (initialRecovery && !includesLocalActor &&
+          this.active.game.initializeLateJoin?.() === false) return false;
       this.active.latestSceneTick = tick;
       return true;
     }
