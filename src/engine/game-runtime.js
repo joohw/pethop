@@ -714,7 +714,6 @@
       for (const [actorPetId, actor] of this.active.latestAuthorityActors) {
         if (!records.has(actorPetId) && actor?.state) records.set(actorPetId, actor.state);
       }
-      const requesterX = Number(records.get(petId)?.player?.x);
       const candidates = [...records]
         .filter(([actorPetId, state]) =>
           actorPetId !== petId &&
@@ -723,12 +722,7 @@
         )
         .map(([, state]) => Number(state.player.x));
       if (candidates.length === 0) return null;
-      if (!Number.isFinite(requesterX)) return Math.min(...candidates);
-      return candidates.reduce((closest, candidate) =>
-        Math.abs(candidate - requesterX) < Math.abs(closest - requesterX)
-          ? candidate
-          : closest
-      );
+      return Math.max(...candidates);
     }
 
     ensureAuthorityActor(petId, ownerId = null, actorState = null, options = {}) {

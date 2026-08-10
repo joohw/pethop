@@ -38,7 +38,6 @@
   const RUNNER_CAMERA_SPEED = 300;
   const RUNNER_RIGHT_BOOST = 260;
   const RUNNER_LEFT_SPEED = 80;
-  const RESPAWN_BEHIND_DISTANCE = 140;
   const RUNNER_VIEW_EDGE_MARGIN = 32;
   const RUNNER_WORLD_GROUND_Y = 646;
   const RUNNER_CAMERA_BOTTOM_MARGIN = 74;
@@ -192,6 +191,7 @@
       this.speed = RUNNER_CAMERA_SPEED;
       this.cameraOffset = 0;
       this.respawnCameraStartX = null;
+      this.respawnOriginX = null;
       this.obstacles = [];
       this.hitTimer = 0;
       this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
@@ -255,7 +255,7 @@
 
     rules() {
       return {
-        version: 10,
+        version: 12,
         fixedHz: 120,
         worldGeneratorVersion: RUNNER_WORLD_GENERATOR_VERSION,
         chunkWidth: RUNNER_CHUNK_WIDTH,
@@ -268,7 +268,6 @@
         cameraSpeed: RUNNER_CAMERA_SPEED,
         rightBoost: RUNNER_RIGHT_BOOST,
         leftSpeed: RUNNER_LEFT_SPEED,
-        respawnBehindDistance: RESPAWN_BEHIND_DISTANCE,
         respawnCameraHoldSeconds: RESPAWN_CAMERA_HOLD_SECONDS,
         respawnCameraMoveSeconds: RESPAWN_CAMERA_MOVE_SECONDS,
         obstacleTypes: ['cactus', 'rock', 'ptero']
@@ -279,6 +278,7 @@
       this.state = GameState.READY;
       this.cameraOffset = 0;
       this.respawnCameraStartX = null;
+      this.respawnOriginX = null;
       this.moveLeftHeld = false;
       this.moveRightHeld = false;
       this.scheduledAuthorityInputs = [];
@@ -291,7 +291,7 @@
     stop() {}
 
     playerAnchorX() {
-      return Math.min(160, this.viewport().width * 0.18);
+      return Math.max(0, (this.viewport().width - STANDING_PLAYER.width) / 2);
     }
 
     publicCamera() {
@@ -309,9 +309,13 @@
     }
 
     respawnWorldX() {
-      const survivorX = Number(this.resolveRespawnWorldX?.());
-      if (!Number.isFinite(survivorX)) return null;
-      return Math.max(this.playerAnchorX(), survivorX - RESPAWN_BEHIND_DISTANCE);
+      const originX = Number.isFinite(this.respawnOriginX)
+        ? this.respawnOriginX
+        : this.player.x;
+      const leaderX = Number(this.resolveRespawnWorldX?.());
+      return Number.isFinite(leaderX)
+        ? Math.max(originX, leaderX)
+        : originX;
     }
 
     updateRespawnCamera() {
@@ -465,6 +469,7 @@
       this.player.ducking = false;
       this.hitTimer = 0;
       this.respawnCameraStartX = null;
+      this.respawnOriginX = null;
       this.physics.setSize(this.player.width, this.player.height);
       this.syncPhysicsFromPlayer();
     }
@@ -518,6 +523,7 @@
       this.speed = RUNNER_CAMERA_SPEED;
       this.cameraOffset = 0;
       this.respawnCameraStartX = null;
+      this.respawnOriginX = null;
       this.obstacles = [];
       this.hitTimer = 0;
       this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
@@ -658,6 +664,7 @@
               this.elapsed * RUNNER_CAMERA_SPEED;
           }
           this.respawnCameraStartX = null;
+          this.respawnOriginX = null;
           this.resetPlayer({ preserveWorldX: true });
           this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
           respawnedThisStep = true;
@@ -720,6 +727,7 @@
     beginHit() {
       if (this.hitTimer > 0 || this.invincibleTimer > 0) return;
       this.hitTimer = HIT_RECOVERY_SECONDS;
+      this.respawnOriginX = this.player.x;
       this.respawnCameraStartX = Number.isFinite(this.respawnWorldX())
         ? this.cameraWorldX()
         : null;
@@ -1108,6 +1116,7 @@
         moveRightHeld: this.moveRightHeld,
         cameraOffset: this.cameraOffset,
         respawnCameraStartX: this.respawnCameraStartX,
+        respawnOriginX: this.respawnOriginX,
         sceneGrab: this.sceneGrab ? { ...this.sceneGrab } : null
       };
     }
@@ -1126,6 +1135,8 @@
           !Number.isFinite(state.cameraOffset) ||
           (state.respawnCameraStartX !== null &&
             !Number.isFinite(state.respawnCameraStartX)) ||
+          (state.respawnOriginX !== undefined && state.respawnOriginX !== null &&
+            !Number.isFinite(state.respawnOriginX)) ||
           (state.actorIndex !== undefined && (
             !Number.isInteger(state.actorIndex) || state.actorIndex < 0 || state.actorIndex > 15
           ))) return false;
@@ -1155,6 +1166,9 @@
       this.moveRightHeld = Boolean(state.moveRightHeld);
       this.cameraOffset = state.cameraOffset;
       this.respawnCameraStartX = state.respawnCameraStartX;
+      this.respawnOriginX = state.respawnOriginX === undefined
+        ? (this.hitTimer > 0 ? state.player.x : null)
+        : state.respawnOriginX;
       this.sceneGrab = state.sceneGrab &&
           typeof state.sceneGrab.grabId === 'string' &&
           Number.isFinite(state.sceneGrab.x) && Number.isFinite(state.sceneGrab.y) &&
@@ -1200,6 +1214,7 @@
       if (wasFresh) {
         this.cameraOffset = 0;
         this.respawnCameraStartX = null;
+        this.respawnOriginX = null;
         this.resetPlayer();
         this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
       }

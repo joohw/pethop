@@ -678,6 +678,7 @@ test('runner staggers multiplayer actors into deterministic horizontal lanes', (
   assert.equal(actorLaneOffset(0), 0);
   assert.equal(actorLaneOffset(1), 14);
   assert.equal(actorLaneOffset(2), -14);
+  assert.equal(host.player.x + host.player.width / 2, 640);
   assert.equal(firstGuest.player.x - host.player.x, 14);
   assert.equal(secondGuest.player.x - host.player.x, -14);
 
@@ -919,7 +920,7 @@ test('runner derives facing from absolute world velocity instead of the held key
   assert.equal(game.player.direction, -1);
 });
 
-test('runner respawns just behind a surviving player world position', () => {
+test('runner respawns at the farther-forward of its death and the leader positions', () => {
   const game = new RunnerGame({
     seed: 12,
     sessionId: 'respawn-near-survivor',
@@ -942,20 +943,42 @@ test('runner respawns just behind a surviving player world position', () => {
     game.step(1 / 120);
     cameraSamples.push(game.publicCamera().x);
   }
-  assert.ok(game.publicCamera().x > 300 && game.publicCamera().x < 400);
+  const targetCameraX = 1000 - game.playerAnchorX();
+  assert.ok(game.publicCamera().x > targetCameraX * 0.45 &&
+    game.publicCamera().x < targetCameraX * 0.55);
   while (game.hitTimer > 0) {
     game.step(1 / 120);
     cameraSamples.push(game.publicCamera().x);
   }
 
   assert.equal(game.hitTimer, 0);
-  assert.equal(game.player.x, 860);
-  assert.equal(game.publicCamera().x, 700);
+  assert.equal(game.player.x, 1000);
+  assert.equal(game.publicCamera().x, targetCameraX);
+  assert.equal(
+    game.player.x + game.player.width / 2,
+    game.publicCamera().x + game.viewport().width / 2
+  );
   assert.equal(game.player.x - game.publicCamera().x, game.playerAnchorX());
   assert.ok(cameraSamples.every((value, index) =>
     index === 0 || value >= cameraSamples[index - 1]
   ));
   assert.ok(game.invincibleTimer > 2.9);
+});
+
+test('runner never respawns behind its death position', () => {
+  const game = new RunnerGame({
+    seed: 14,
+    sessionId: 'respawn-preserves-lead',
+    viewport: () => ({ x: 0, y: 0, width: 1280, height: 720 }),
+    resolveRespawnWorldX: () => 1000
+  });
+  game.start();
+  game.configureSimulation({ worldX: 1400, obstacleCollisions: false });
+  game.beginHit();
+  while (game.hitTimer > 0) game.step(1 / 120);
+
+  assert.equal(game.player.x, 1400);
+  assert.equal(game.publicCamera().x, 1400 - game.playerAnchorX());
 });
 
 test('runner actor state preserves an in-progress respawn camera transition', () => {
@@ -982,6 +1005,7 @@ test('runner actor state preserves an in-progress respawn camera transition', ()
   assert.equal(state.version, 4);
   assert.ok(Number.isFinite(state.cameraOffset));
   assert.ok(Number.isFinite(state.respawnCameraStartX));
+  assert.equal(state.respawnOriginX, 500);
   assert.equal(guest.applySceneState(host.exportSceneState()), true);
   assert.equal(guest.applyActorState(state), true);
   assert.equal(guest.cameraOffset, host.cameraOffset);
@@ -1013,8 +1037,16 @@ test('local-only runner actor is visible locally, excluded from packets, and cat
 
   assert.ok(leader);
   assert.equal(runtime.respawnWorldXFor('host-pet'), 1100);
+  const trailing = runtime.ensureLocalSimulationActor('trailing-test-actor', {
+    setup: (game) => game.configureSimulation({
+      worldX: 800,
+      obstacleCollisions: false
+    })
+  });
+  assert.ok(trailing);
+  assert.equal(runtime.respawnWorldXFor('host-pet'), 1100);
   leader.game.hitTimer = 1;
-  assert.equal(runtime.respawnWorldXFor('host-pet'), null);
+  assert.equal(runtime.respawnWorldXFor('host-pet'), 800);
   leader.game.hitTimer = 0;
   assert.equal(runtime.input({ control: 'move-right', phase: 'start' }), true);
   for (let index = 0; index < 600; index += 1) runtime.update(1 / 120);
@@ -1026,7 +1058,8 @@ test('local-only runner actor is visible locally, excluded from packets, and cat
   const localFrame = localFrames.at(-1);
   assert.deepEqual(localFrame.actors.map((actor) => actor.petId), [
     'host-pet',
-    'local-test-actor'
+    'local-test-actor',
+    'trailing-test-actor'
   ]);
   assert.equal(localFrame.actors[1].displayName, '本地测试角色');
 });
