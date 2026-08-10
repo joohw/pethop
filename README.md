@@ -8,13 +8,13 @@
 
 - 透明桌面覆盖层，支持多显示器和系统缩放。
 - 显式有限状态机驱动待机、爬行、拖拽、瞄准、飞行、碰撞、落地、被锤和爱心反应。
-- 弹弓是默认桌面场景中的显式功能，采用固定重力与全边界反弹的标准弹道。
+- 弹弓是默认桌面场景中的显式功能，采用固定重力与全边界反弹的标准弹道；飞行中按水平速度使用左右移动状态，侧边反弹后立即换向。
 - 本机宠物拥有自己的模拟权；运动状态按 50–100 ms 自适应发布，状态切换立即发布，静止时只保留周期关键帧。
 - 局域网中继与宠物客户端解耦；服务机器上的宠物也作为普通客户端接入。局域网首次握手可内联 v4 ZIP bundle 或兼容 v3 atlas，宠联网会先按 SHA-256 上传到 R2，WebSocket 只传对象引用，接收端校验哈希后写入本地缓存。
 - 每个网络状态帧携带当前皮肤的 `assetHash`；远端换宠物时会显示提示，素材更新不会回滚移动状态或场景 tick。
 - 宠物间使用椭圆近似刚体碰撞；远程宠物的位置不会被本机直接改写。
 - 支持 PNG、JPEG、WebP，以及 `.pet.json` / `.zip` 宠物包。
-- 内置 WebSocket 协议 v8，可同步宠物素材引用、状态、方向、速度、显示器局部归一化坐标和客户端场景进度；中继把 50 ms 窗口内的高频状态合并为公共 `room.frame`，并负责状态缓存、背压和压缩。
+- 内置 WebSocket 协议 v11，可同步 v3/v4/v5 宠物素材引用、状态、方向、速度、显示器局部归一化坐标和客户端场景进度；一级公开动作统一为 `idle / walk / run / jump / …`，方向独立传递；中继把 50 ms 窗口内的高频状态合并为公共 `room.frame`，并负责状态缓存、背压和压缩。
 - 远程互动目前只有 `punch` 和 `heart`。
 - 内置确定性跳跃模式和滑雪大冒险；跳跃模式包含下蹲、空中障碍和更强碰撞/落地反馈，滑雪大冒险使用程序化世界坐标地形与角色跟随相机，并包含自动滑行、A/D 前后翻、跳台地形、洞穴/桥梁/屋顶场景段、输入缓冲、宽容落地和贴坡障碍。同一服务器上同一种游戏同时只有一个进度，其他玩家不会被强制切换场景，主动进入后会恢复创建者客户端发布的最新 `sceneTick`、地图距离、障碍和随机数状态并立即一起游玩。小游戏规则与动作只存在于客户端，扩展游戏不要求更新服务器。
 - 游戏场景使用按 `petId` 路由的通用输入事件，统一支持瞬时、按住、释放和连续值输入。
@@ -74,7 +74,8 @@ PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 - 托盘或宠物右键菜单“宠联网”会打开宠联网临时房间页；主服务器创建/加入位于该页，完整房间 WebSocket 地址直连入口只在开发模式显示。“局域网连接”顶级页签只负责自动发现和连接附近设备。
 - 本机宠物右键菜单上方功能组提供“宠物包管理”，并直接打开管理中心的“宠物包”页面；右键菜单不再重复提供“导入宠物包”，导入操作统一在该页面完成。托盘“设置”会打开统一管理中心的设置页。管理中心采用 Svelte/Vite 单页应用，并通过 `#/petnet`、`#/lan`、`#/pet`、`#/pets`、`#/pets/:key`、`#/settings` 路由管理宠联网、局域网连接、宠物身份、宠物包详情和设置；未来管理能力可继续按页面扩展。
 - “宠物属性”页面可编辑显示名称；联机使用的宠物 ID 由应用内部生成并管理。
-- “宠物包”页面可以导入、启用和删除已安装的宠物包。内置宠物不可删除；删除当前正在使用的已安装宠物时会自动切回默认宠物。宠物卡片悬停时会播放默认动画；开发模式的详情页可以切换显示各帧与 Canvas 引擎一致的 ellipse/polygon，生产构建不显示碰撞体调试控件。
+- “宠物包”页面可以导入、启用和删除已安装的宠物包。内置宠物不可删除；删除当前正在使用的已安装宠物时会自动切回默认宠物。宠物卡片悬停时会播放默认动画；详情页按宠物包实际提供的动作动态展示预览和动作名称。开发模式还可以切换显示各帧与 Canvas 引擎一致的 ellipse/polygon，生产构建不显示碰撞体调试控件。
+- 鼠标悬停在桌面宠物上时，宠物会使用包内 `interact` 动画显示“开心”姿势；该反馈只覆盖当前显示，不会打断行走、飞行或其他物理状态。
 - “局域网连接”标题下方会显示本机可用于连接的局域网 IPv4 地址；存在多个有效网卡时会全部列出，并排除 `198.18.0.0/15` 基准测试/虚拟隧道保留网段。
 - 管理中心把“宠联网”和“局域网连接”作为两个独立的顶级页签；“局域网连接”页内的自动发现开关默认开启，只控制 UDP 局域网发现。关闭后不会停止本机监听、断开现有连接或影响宠联网。选择会在下次启动时保留，旧版总网络开关设置会自动迁移。
 - 宠联网页点击“加入房间”后，会在 Dialog 中填写房间 ID 和可选密码；加入成功后 Dialog 自动关闭。
@@ -98,11 +99,13 @@ PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 
 ## 自定义宠物
 
-默认角色“橘团”使用目录式 pethop 宠物包 v4。每个状态直接列出独立图片帧，不再从 8×9 atlas 裁剪；固定一级状态为 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。每一帧都同时声明图片和与 Canvas 引擎对齐的 ellipse 或凸 polygon，状态只描述动画播放和允许的转换。
+内置角色“橘团”和“哆啦A梦”使用目录式 pethop v5。每个动作必须提供默认 `right`，并可提供最多八个方向；缺失的左侧方向由右侧素材水平镜像，其余缺失方向复用 `right`。v5 明确声明 `192×208` 逻辑网格和统一锚点，每帧都声明独立图片和与同一网格对齐的 ellipse 或凸 polygon。橘团、哆啦A梦与兼容 v4 的“闪送”使用协调的视觉安全区和碰撞尺度，网格外圈保留给特效、道具与动作伸展；睡眠等特殊体态允许有意缩小。
 
-内置角色还包括“卡皮巴拉”、“烟花兔”和快递企鹅“闪送”。这些角色分别使用暖棕动物、节庆星火和活力快递主题，拥有完整且相互独立的九组一级动画。应用启动时会自动扫描 `assets/pets/*/*.pet.json`；新增或移除一个完整宠物目录即可同步更新内置宠物，无需修改代码。托盘菜单“切换宠物”会同时列出内置宠物和已导入宠物；选择会自动保存。导入操作只把宠物安装到本地宠物库，不改变当前宠物，也不与切换操作混在一起。
+内置角色还包括“卡皮巴拉”、“烟花兔”、快递企鹅“闪送”和蓝色森林精灵“芽蓝”。“芽蓝”使用 51 张高清独立帧，走路包含左右脚交替接触，其他状态也使用完整的预备、动作和恢复姿态；所有帧共享底部中心参考点并逐帧生成碰撞体。应用启动时会自动扫描 `assets/pets/*/*.pet.json`；新增或移除一个完整宠物目录即可同步更新内置宠物，无需修改代码。托盘菜单“切换宠物”会同时列出内置宠物和已导入宠物；选择会自动保存。导入操作只把宠物安装到本地宠物库，不改变当前宠物，也不与切换操作混在一起。
 
-从管理中心的“宠物包”页面选择“导入宠物包”，可以加载 `formatVersion: 4` 的 `.pet.json`，也可以直接选择包含 manifest 和全部图片帧的 `.zip`；旧 atlas v3 包仍可导入，并自动获得宽松的默认状态图：
+从管理中心的“宠物包”页面选择“导入宠物包”，可以加载 `formatVersion: 5` 的 `.pet.json` 或包含 manifest 和全部图片帧的 `.zip`；目录式 v4 与旧 atlas v3 包仍可导入。完整 v5 规范见 [`docs/PET_PACKAGE_V5.md`](docs/PET_PACKAGE_V5.md)。旧格式说明保留在 [`docs/PET_PACKAGE_V4.md`](docs/PET_PACKAGE_V4.md)。
+
+下面的 v4 清单仅用于说明旧格式仍兼容；新包请使用 v5：
 
 ```json
 {
@@ -136,7 +139,7 @@ PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 }
 ```
 
-`idle` 和 `move-right` 状态必需；每个动画可包含 1–64 张 PNG、JPEG 或 WebP 静态帧，每帧必须提供 `{ image, collider }`。碰撞体数值相对于宠物绘制宽高归一化，运行时按当前帧转换为引擎 DIP ellipse 或凸 polygon。`transitions: "*"` 可用于允许当前包内全部状态。飞行、落地、抓墙和弹弓瞄准仍由运行时语义状态控制，再映射到包内状态。v1/v2、旧的状态级 v4 collider 草案和裸图片不再加载。完整规范与可复制示例见 [`docs/PET_PACKAGE_V4.md`](docs/PET_PACKAGE_V4.md) 和 [`examples/orange-owl/orange-owl.pet.json`](examples/orange-owl/orange-owl.pet.json)。
+上面的 v4 示例仍可导入；新 v5 包必须提供 `idle / walk / jump`，每个动作必须包含 `directions.right`，并可提供最多八个方向。`run / hit / dizzy / sleep / interact` 可选。每个动画可包含 1–64 张 PNG、JPEG 或 WebP 静态帧，每帧必须提供 `{ image, collider }`。完整 v5 示例见 [`examples/orange-owl/orange-owl.pet.json`](examples/orange-owl/orange-owl.pet.json)。
 
 ZIP 包必须且只能包含一个 `*.pet.json`，图片由各状态的 `animation.frames[*].image` 相对引用。导入 JSON 或 ZIP 时只安装 manifest 和被引用的图片，不会执行包内脚本，也不会自动启用新宠物；导入成功后可从“切换宠物”选择。ZIP 最大 10 MiB、解压后最大 10 MiB、文件数最多 256、单帧最大 2 MiB。安装完成后即使删除原文件，已导入宠物仍可继续使用。
 
@@ -174,7 +177,7 @@ src/
 ├── game-physics.js      小游戏的 Planck 物理适配层
 ├── runner-game.js       固定步进的跳跃跑酷实现
 ├── ski-adventure-game.js 固定步进的确定性雪坡、滑雪和障碍实现
-├── network-manager.js   WebSocket v8 的通用中继、客户端、路由和校验
+├── network-manager.js   WebSocket v11 的通用中继、客户端、路由和校验
 ├── preload.js           桌宠覆盖层的安全 IPC 桥
 └── management-preload.js 管理中心的安全 IPC 桥
 ui/
@@ -182,7 +185,7 @@ ui/
 └── src/routes/          网络、宠物属性、宠物包、详情和设置页面
 scripts/
 ├── dev.mjs              Vite 与 Electron 联合开发入口
-├── mock-client.js       协议 v8 模拟客户端
+├── mock-client.js       协议 v11 模拟客户端
 └── network-smoke.js     两个网络管理器的端到端冒烟测试
 test/                    Node 测试
 docs/                    架构、状态机、协议和发布文档
@@ -191,7 +194,7 @@ docs/                    架构、状态机、协议和发布文档
 ## 文档
 
 - [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md)：22 个宠物状态、转换条件和副作用。
-- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v8 消息与处理规则。
+- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v11 消息与处理规则。
 - [`docs/GAME_FRAMEWORK.md`](docs/GAME_FRAMEWORK.md)：游戏模式分层、Runner 实现及联机扩展契约。
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：当前对等架构与未来中心房间服务方向。
 - [`docs/ROADMAP.md`](docs/ROADMAP.md)：pethop 产品化、公网互动、Steamworks 集成和 Steam 发售路线。

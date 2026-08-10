@@ -19,6 +19,12 @@ import type {
 declare global {
   interface Window {
     PetAnimation: {
+      DEBUG_SPRITE_COLORS: Readonly<{
+        grid: string;
+        anchor: string;
+        collider: string;
+        colliderFill: string;
+      }>;
       previewFrameFromAnimation(
         animation: PetAnimationPreview,
         sprite: PetEntry['sprite'],

@@ -46,12 +46,16 @@ registry.register('catch-ball', (options) => new CatchBallGame(options));
   stop(reason),
   update(dt),
   draw(context),
+  drawRemoteAccessory(context, remote),
+  sceneAvatar: SceneAvatarBinding,
   publicCamera(),
   handleInput(input, context),
   receive(networkEvent),
   rules()
 }
 ```
+
+`drawRemoteAccessory(context, remote)` 只绘制当前场景可从姿态派生的远端配件；例如滑雪场景在本地为远端宠物补画滑雪板。配件素材、Canvas 对象和独立坐标不得进入 `pet.pose`。
 
 运行时负责模式切换、会话 ID、本地事件序号、远端参与者序号和 `petId` 输入路由；具体游戏负责规则、模拟与绘制。场景必须实现 `handleInput`，运行时不接受字符串动作，也不会回退调用旧的 `input(action)`。
 
@@ -105,6 +109,7 @@ handleInput(input, {
 - 鼠标左键触发一次完整跳跃；空格或向上键按下起跳，提前松开会削短上升速度，向下键或 S 按住下蹲，松开恢复奔跑。
 - Escape 或菜单退出。
 - 第一次跳跃从 `ready` 进入 `playing`。
+- 进入场景时角色公开表现固定为 `runner-run + run + right`；宠物包缺少 `run-right` 时由 V5 动画解析器自动回退到 `walk-right`，不继承进入游戏前的桌面朝向。
 - 开始游戏和每次复活后的 3 秒为无敌时间，期间障碍碰撞无效并以闪烁提示。
 - 碰撞后播放 `hit` 动画并翻转坠落 1.15 秒，随后回到起点复活；场景和障碍继续运行。
 - 关卡包含地面仙人掌、岩石和需要下蹲躲避的空中飞行障碍；空中障碍有不同高度，其中低空会站立碰撞、下蹲通过。
@@ -159,12 +164,14 @@ handleInput(input, {
 
 ## 场景姿态与基础姿态
 
-场景通过 `publicPose()` 输出角色的公开表现：
+Runner、滑雪等游戏不再手写 `publicPose()`。它们通过 `SceneAvatarBinding` 声明本地
+角色实体、场景状态到一级动作的映射，以及玩法特有的速度、旋转、透明度或碰撞体读取器。
+公共绑定自动从实体左上角坐标和尺寸计算中心点，并生成统一的公开表现：
 
 ```js
 {
   scenePose: 'ski-jump-rise',
-  basePose: 'move-up',
+  basePose: 'jump',
   transform: {
     x,
     y,
@@ -192,7 +199,9 @@ handleInput(input, {
   不把它们写入 `pet.pose`。
 - `collider` 是 SpriteEngine 使用的本地椭圆碰撞体描述。开发模式的跨场景 overlay
   用它绘制角色碰撞范围；该对象不进入 `pet.pose`，缺省时按 `width/height` 推导。
-- `GameModeRuntime.publicPose()` 自动补充 `sceneId` 和 `sessionId`；场景可通过 `publicCamera()` 让 Canvas engine 观察任意世界区域。
+- 宠物 profile 的 `grid/anchor` 作为 sprite 原生几何进入同一个开发 overlay；场景不复制网格参数，也不把它们写入 `pet.pose`。
+- `GameModeRuntime.publicPose()` 统一读取 `sceneAvatar` 并补充 `sceneId` 和 `sessionId`；只有特殊的常驻桌面适配器保留 `publicPose()` 兼容入口。场景可通过 `publicCamera()` 让 Canvas engine 观察任意世界区域。
+- renderer 是唯一的 `pet.pose` 发布出口，负责 camera 投影、`sceneSpace` 编码、节流和发送；具体游戏不接触网络消息或手工组装公开位置。
 - 渲染器同时发布两套归一化位置：`space` 在进入游戏时冻结，用于未进入相同场景时的桌面“游玩中”状态；世界姿态先经过当前 camera 投影到 Canvas，再编码为相对于场景 viewport 的 `sceneSpace`。相机速度会从姿态速度中扣除，因此远端插值使用画面相对速度。
 
 因此同一滑雪会话的玩家按场景 viewport 看到一致的角色坐标；未进入滑雪场景的连接用户只在宠物原桌面位置看到“游玩中”，不会看到场景内的跳跃、翻转、阵亡、复活或位置变化。
@@ -226,13 +235,13 @@ pethop 宠物包 v4 使用目录式独立帧，并让每帧绑定归一化 ellip
 场景仍只输出 `scenePose`、固定 `basePose`、Transform 和本地 collider，不获得图片路径。渲染器按以下顺序解析：
 
 ```text
-basePose 对应 v4 状态
-→ 状态绑定的一级动画
-→ v3/v4 动画回退规则
+basePose 对应规范一级动作
+→ direction 选择包内方向素材
+→ 缺少 run 时使用 walk
 → idle
 ```
 
-一级状态和动画白名单都是 `idle / move-right / move-left / move-up / move-down / hit / dizzy / sleep / interact`。飞行、落地、瞄准和抓墙不是新的跨场景状态；它们映射到一级状态并通过 Transform 表达。宠物状态 collider 与场景公开 collider 都转换为同一引擎椭圆结构，但场景仍可为玩法角色尺寸声明自己的本地 collider。弹弓是 `default` 的派生视觉，雪板、山峰和障碍是游戏场景资源；这些都不进入宠物包。
+场景公开的一级动作固定为 `idle / walk / run / jump / hit / dizzy / sleep / interact`，方向由 Transform 独立携带。Runner 和滑雪在地面发布 `run`，腾空发布 `jump`。`walk-right/left`、`run-right/left` 只属于宠物包内部资源索引，不是公开状态；旧 v3/v4 的 `move-*` 在资源载入时一次性转换。飞行、落地、瞄准和抓墙仍不是新的跨场景资源；场景只发布 `scenePose + basePose + transform`，不会携带宠物图片或 Canvas 对象。
 
 ## 多人扩展阶段
 

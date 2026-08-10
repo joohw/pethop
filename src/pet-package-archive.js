@@ -2,7 +2,12 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const AdmZip = require('adm-zip');
-const { normalizeDirectoryPetStates } = require('./pet-state-profile');
+const {
+  PET_PACKAGE_FORMAT_VERSION,
+  PREVIOUS_PET_PACKAGE_FORMAT_VERSION,
+  isDirectoryPetFormat,
+  normalizeDirectoryPetManifest
+} = require('./pet-state-profile');
 
 const MAX_ARCHIVE_BYTES = 10 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES = 256;
@@ -51,15 +56,29 @@ function validateImageFile(name, data) {
   }
 }
 
-function normalizeV4Manifest(manifest) {
-  const installed = JSON.parse(JSON.stringify(manifest));
-  normalizeDirectoryPetStates(installed.states);
-  for (const state of Object.values(installed.states)) {
-    state.animation.frames = state.animation.frames.map((frame) => ({
-      ...frame,
-      image: `./${normalizeEntryName(frame.image)}`
-    }));
+function visitDirectoryFrames(manifest, visitor) {
+  if (Number(manifest.formatVersion) === PREVIOUS_PET_PACKAGE_FORMAT_VERSION) {
+    for (const state of Object.values(manifest.states || {})) {
+      state.animation.frames = (state.animation.frames || []).map(visitor);
+    }
+    return manifest;
   }
+  const actions = manifest.actions || {};
+  for (const action of Object.values(actions)) {
+    for (const animation of Object.values(action?.directions || {})) {
+      animation.frames = (animation.frames || []).map(visitor);
+    }
+  }
+  return manifest;
+}
+
+function normalizeDirectoryManifest(manifest) {
+  const installed = JSON.parse(JSON.stringify(manifest));
+  normalizeDirectoryPetManifest(installed);
+  visitDirectoryFrames(installed, (frame) => ({
+    ...frame,
+    image: `./${normalizeEntryName(frame.image)}`
+  }));
   return installed;
 }
 
@@ -69,7 +88,8 @@ function packageFromFiles(manifest, sourceFiles) {
     throw new Error('宠物 ID 必须使用小写 kebab-case');
   }
   const formatVersion = Number(manifest.formatVersion);
-  if (![3, 4].includes(formatVersion)) throw new Error('宠物包 formatVersion 必须为 3 或 4');
+  if (![3, PREVIOUS_PET_PACKAGE_FORMAT_VERSION, PET_PACKAGE_FORMAT_VERSION]
+    .includes(formatVersion)) throw new Error('宠物包 formatVersion 必须为 3、4 或 5');
   const files = new Map();
   let installedManifest;
   if (formatVersion === 3) {
@@ -82,13 +102,12 @@ function packageFromFiles(manifest, sourceFiles) {
     installedManifest.sprite.image = `./${imageName}`;
     files.set(imageName, data);
   } else {
-    installedManifest = normalizeV4Manifest(manifest);
+    installedManifest = normalizeDirectoryManifest(manifest);
     const references = new Set();
-    for (const state of Object.values(installedManifest.states)) {
-      for (const frame of state.animation.frames) {
-        references.add(normalizeEntryName(frame.image));
-      }
-    }
+    visitDirectoryFrames(installedManifest, (frame) => {
+      references.add(normalizeEntryName(frame.image));
+      return frame;
+    });
     for (const resourceName of [...references].sort((a, b) => a.localeCompare(b, 'en'))) {
       const data = sourceFiles.get(resourceName);
       if (!data) throw new Error(`宠物包缺少帧：${resourceName}`);
@@ -148,15 +167,13 @@ function readPetArchive(archivePath) {
   const base = path.posix.dirname(manifestName);
   const resolvedManifest = JSON.parse(JSON.stringify(manifest));
   const sourceFiles = new Map();
-  if (Number(manifest.formatVersion) === 4) {
-    for (const state of Object.values(resolvedManifest.states || {})) {
-      state.animation.frames = (state?.animation?.frames || []).map((frame) => {
-        const archiveName = resolveArchiveReference(base, frame?.image);
-        const data = archiveFiles.get(archiveName);
-        if (data) sourceFiles.set(archiveName, data);
-        return { ...frame, image: archiveName };
-      });
-    }
+  if (isDirectoryPetFormat(manifest.formatVersion)) {
+    visitDirectoryFrames(resolvedManifest, (frame) => {
+      const archiveName = resolveArchiveReference(base, frame?.image);
+      const data = archiveFiles.get(archiveName);
+      if (data) sourceFiles.set(archiveName, data);
+      return { ...frame, image: archiveName };
+    });
   } else {
     const archiveName = resolveArchiveReference(base, resolvedManifest?.sprite?.image);
     const data = archiveFiles.get(archiveName);
@@ -168,7 +185,7 @@ function readPetArchive(archivePath) {
 
 function readPetManifest(manifestPath) {
   if (path.extname(manifestPath).toLowerCase() !== '.json') {
-    throw new Error('请选择 pethop formatVersion 3 或 4 的 .pet.json 文件');
+    throw new Error('请选择 pethop formatVersion 3、4 或 5 的 .pet.json 文件');
   }
   const stat = fs.statSync(manifestPath);
   if (!stat.isFile() || stat.size > MAX_MANIFEST_BYTES) {
@@ -182,11 +199,15 @@ function readPetManifest(manifestPath) {
   }
   const base = path.dirname(manifestPath);
   const sourceFiles = new Map();
-  const references = Number(manifest.formatVersion) === 4
-    ? Object.values(manifest.states || {})
-      .flatMap((state) => state?.animation?.frames || [])
-      .map((frame) => frame?.image)
-    : [manifest?.sprite?.image];
+  const references = [];
+  if (isDirectoryPetFormat(manifest.formatVersion)) {
+    visitDirectoryFrames(JSON.parse(JSON.stringify(manifest)), (frame) => {
+      references.push(frame?.image);
+      return frame;
+    });
+  } else {
+    references.push(manifest?.sprite?.image);
+  }
   for (const reference of references) {
     const normalized = normalizeEntryName(reference);
     const resolved = path.resolve(base, ...normalized.split('/'));

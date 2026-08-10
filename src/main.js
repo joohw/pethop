@@ -36,7 +36,10 @@ const { contentAddressedAsset, validCdnAsset } = require('./pet-asset-reference'
 const {
   LEGACY_PET_PACKAGE_FORMAT_VERSION,
   PET_PACKAGE_FORMAT_VERSION,
-  normalizeDirectoryPetStates,
+  PREVIOUS_PET_PACKAGE_FORMAT_VERSION,
+  directionalActionAnimationName,
+  isDirectoryPetFormat,
+  normalizeDirectoryPetManifest,
   normalizePetStates
 } = require('./pet-state-profile');
 const { checkDesktopUpdate, downloadAndLaunchDesktopUpdate } = require('./desktop-update');
@@ -438,11 +441,12 @@ function builtInPetProfile(id) {
 function normalizePetProfile(manifest, manifestPath) {
   if (!manifest || typeof manifest !== 'object') throw new Error('宠物包格式无效');
   const formatVersion = Number(manifest.formatVersion);
-  if (![LEGACY_PET_PACKAGE_FORMAT_VERSION, PET_PACKAGE_FORMAT_VERSION].includes(formatVersion)) {
-    throw new Error('pethop 只支持 formatVersion 3 或 4 宠物包');
+  if (![LEGACY_PET_PACKAGE_FORMAT_VERSION, PREVIOUS_PET_PACKAGE_FORMAT_VERSION,
+    PET_PACKAGE_FORMAT_VERSION].includes(formatVersion)) {
+    throw new Error('pethop 只支持 formatVersion 3、4 或 5 宠物包');
   }
   const baseDirectory = path.dirname(manifestPath);
-  if (formatVersion === PET_PACKAGE_FORMAT_VERSION) {
+  if (isDirectoryPetFormat(formatVersion)) {
     return normalizeDirectoryPetProfile(manifest, manifestPath, (resourcePath) => {
       const resolved = path.resolve(baseDirectory, ...resourcePath.split('/'));
       const relative = path.relative(baseDirectory, resolved);
@@ -526,10 +530,10 @@ function materializeNetworkAsset(asset) {
     throw new Error('宠物 manifest 不能超过 128 KiB');
   }
   const manifest = JSON.parse(files.get(manifestName).toString('utf8'));
-  if (Number(manifest.formatVersion) !== PET_PACKAGE_FORMAT_VERSION ||
+  if (!isDirectoryPetFormat(manifest.formatVersion) ||
       (asset.profile && (
         manifest.id !== asset.profile.id ||
-        Number(asset.profile.formatVersion) !== PET_PACKAGE_FORMAT_VERSION
+        Number(asset.profile.formatVersion) !== Number(manifest.formatVersion)
       ))) {
     throw new Error('宠物 bundle 与网络 profile 不一致');
   }
@@ -637,8 +641,11 @@ function installedPetProfiles() {
 }
 
 function petManagementEntry(profile, kind, selected, removable = false) {
-  const previewAnimation = profile.pet.animations[profile.pet.defaultAnimation];
-  const directoryFormat = profile.formatVersion === PET_PACKAGE_FORMAT_VERSION;
+  const directoryFormat = isDirectoryPetFormat(profile.formatVersion);
+  const previewAnimationName = Number(profile.formatVersion) === PET_PACKAGE_FORMAT_VERSION
+    ? directionalActionAnimationName(profile.pet.defaultAnimation, 'right')
+    : profile.pet.defaultAnimation;
+  const previewAnimation = profile.pet.animations[previewAnimationName];
   const animationPreviews = Object.entries(profile.pet.animations).map(([name, definition]) => {
     if (directoryFormat) {
       return {
@@ -647,7 +654,7 @@ function petManagementEntry(profile, kind, selected, removable = false) {
         frames: definition.frames.slice(),
         fps: definition.fps,
         playback: definition.playback,
-        flipX: false,
+        flipX: Boolean(definition.flipX),
         dataUrl: definition.frameDataUrls[0],
         frameDataUrls: definition.frameDataUrls.slice(),
         frameColliders: definition.frameColliders.map((collider) =>
@@ -678,7 +685,7 @@ function petManagementEntry(profile, kind, selected, removable = false) {
     };
   });
   const defaultPreview = animationPreviews.find(({ name }) =>
-    name === profile.pet.defaultAnimation
+    name === previewAnimationName
   );
   return {
     key: `${kind}:${profile.id}`,
@@ -692,7 +699,7 @@ function petManagementEntry(profile, kind, selected, removable = false) {
     animations: Object.keys(profile.pet.animations),
     hash: profile.pet.hash,
     previewDataUrl: directoryFormat
-      ? previewAnimation.frameDataUrls[0]
+      ? defaultPreview.frameDataUrls[0]
       : profile.pet.dataUrl,
     previewAnimation: defaultPreview,
     animationPreviews,
@@ -765,7 +772,7 @@ function loadPetProfile() {
 
 function loadPetProfileFromPath(filePath) {
   if (path.extname(filePath).toLowerCase() !== '.json') {
-    throw new Error('请选择 pethop formatVersion 3 或 4 的 .pet.json 文件');
+    throw new Error('请选择 pethop formatVersion 3、4 或 5 的 .pet.json 文件');
   }
   const manifest = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   return normalizePetProfile(manifest, filePath);
@@ -1237,7 +1244,7 @@ function createOverlay() {
               remainedInDefaultScene: window.__petDebug.sceneId === 'default',
               ballisticFlight:
                 window.__petDebug.slingshotFlightModel === 'ballistic' &&
-                window.__petDebug.slingshotReturnMode === 'teleport' &&
+                window.__petDebug.slingshotReturnMode === 'walk' &&
                 window.__petDebug.trajectoryGuideVisible === false &&
                 window.__petDebug.ballisticSelfTestPassed,
               skillPromptPresent: Boolean(document.getElementById('skill')) ||
@@ -1512,18 +1519,23 @@ function createOverlay() {
             }
             const colliderPreviewCount =
               document.querySelectorAll('.pet-preview-collider, .pet-preview-polygon').length;
+            const animationCardCount = document.querySelectorAll('.animation-card').length;
+            const declaredAnimationCount = Number(
+              document.querySelector('.animation-gallery')?.dataset.animationCount
+            );
             const colliderDebugReady = developmentUi
               ? Boolean(colliderToggle) && colliderToggle.getAttribute('aria-pressed') === 'true' &&
-                colliderPreviewCount === 10 &&
+                colliderPreviewCount === animationCardCount + 1 &&
                 document.querySelectorAll('.pet-preview-polygon').length > 0
               : !colliderToggle && colliderPreviewCount === 0;
             const detailReady =
               window.location.hash === '#/pets/built-in%3Aorange-owl' &&
               document.body.innerText.includes('动作一览') &&
-              document.body.innerText.includes('和你互动') &&
               !document.body.innerText.includes('包信息') &&
               !document.body.innerText.includes('内容哈希') &&
-              document.querySelectorAll('.animation-card').length === 9 &&
+              declaredAnimationCount > 0 &&
+              declaredAnimationCount === animationCardCount &&
+              Boolean(document.querySelector('.page-scrollbar[role="scrollbar"]')) &&
               colliderDebugReady;
             window.location.hash = '/settings';
             await new Promise((resolve) => setTimeout(resolve, 200));
@@ -2250,7 +2262,8 @@ function normalizeDirectoryPetProfile(manifest, manifestLabel, loadResource, bun
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
     throw new Error('宠物 ID 必须使用小写 kebab-case');
   }
-  const normalized = normalizeDirectoryPetStates(manifest.states);
+  const formatVersion = Number(manifest.formatVersion);
+  const normalized = normalizeDirectoryPetManifest(manifest);
   const resources = new Map();
   const animations = {};
   for (const [name, animation] of Object.entries(normalized.animations)) {
@@ -2268,7 +2281,9 @@ function normalizeDirectoryPetProfile(manifest, manifestLabel, loadResource, bun
       playback: animation.playback,
       frames: frameDataUrls.map((_, index) => index),
       frameDataUrls,
-      frameColliders: animation.frameColliders
+      frameColliders: animation.frameColliders,
+      flipX: Boolean(animation.flipX),
+      ...(animation.source ? { source: animation.source } : {})
     };
   }
   const data = bundleData || deterministicPetBundle(manifest, resources);
@@ -2277,7 +2292,7 @@ function normalizeDirectoryPetProfile(manifest, manifestLabel, loadResource, bun
     manifest.name || path.basename(manifestLabel, path.extname(manifestLabel))
   ).slice(0, 60);
   return {
-    formatVersion: PET_PACKAGE_FORMAT_VERSION,
+    formatVersion,
     id,
     name,
     pet: {
@@ -2285,19 +2300,21 @@ function normalizeDirectoryPetProfile(manifest, manifestLabel, loadResource, bun
       mimeType: 'application/zip',
       dataUrl: `data:application/zip;base64,${data.toString('base64')}`,
       sprite: {
-        cellWidth: 192,
-        cellHeight: 208,
+        cellWidth: normalized.grid?.width || 192,
+        cellHeight: normalized.grid?.height || 208,
         columns: 1,
-        anchor: { x: 0.5, y: 0.9 }
+        anchor: normalized.grid?.anchor || { x: 0.5, y: 0.9 }
       },
       animations,
       states: normalized.states,
       defaultAnimation: 'idle',
       wireProfile: {
-        formatVersion: PET_PACKAGE_FORMAT_VERSION,
+        formatVersion,
         id,
         name,
-        states: manifest.states,
+        ...(formatVersion === PET_PACKAGE_FORMAT_VERSION
+          ? { grid: normalized.grid, actions: manifest.actions }
+          : { states: manifest.states }),
         defaultAnimation: 'idle'
       }
     }

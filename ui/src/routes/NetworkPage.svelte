@@ -438,12 +438,6 @@
           onOpenChange={handleCreateDialogOpenChange}
         >
           <div class="network-subsection room-dialog-entry">
-            <div class="panel-heading">
-              <div>
-                <h2>创建房间</h2>
-                <p>创建一个临时宠联网房间，可选择设置密码。</p>
-              </div>
-            </div>
             <Dialog.Trigger
               id="create-room-trigger"
               class="button primary"
@@ -514,12 +508,6 @@
             onOpenChange={handleJoinDialogOpenChange}
           >
             <div class="network-subsection room-dialog-entry">
-              <div class="panel-heading">
-                <div>
-                  <h2>加入房间</h2>
-                  <p>通过房间 ID 加入其他人的宠联网房间。</p>
-                </div>
-              </div>
               <Dialog.Trigger
                 id="join-room-trigger"
                 class="button primary"

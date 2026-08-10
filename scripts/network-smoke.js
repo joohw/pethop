@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const AdmZip = require('adm-zip');
 const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
 
-assert.equal(PROTOCOL_VERSION, 8);
+assert.equal(PROTOCOL_VERSION, 11);
 
 function identity(name) {
   return {
@@ -40,7 +40,7 @@ function pose(sequence, x) {
     sessionId: 'pose-smoke',
     state: 'playing',
     scenePose: 'ski-jump-rise',
-    basePose: 'move-up',
+    basePose: 'jump',
     transform: {
       rotation: -0.2,
       direction: 1,
@@ -270,7 +270,7 @@ async function main() {
     assert.equal(alpha.updateLocalPose(pose(3, 0.44)), true);
     const receivedPose = await poseSeenByBeta;
     assert.equal(receivedPose.scenePose, 'ski-jump-rise');
-    assert.equal(receivedPose.basePose, 'move-up');
+    assert.equal(receivedPose.basePose, 'jump');
     assert.equal(receivedPose.state, 'playing');
     assert.equal(receivedPose.space.u, 0.2);
     assert.equal(receivedPose.sceneSpace.u, 0.44);

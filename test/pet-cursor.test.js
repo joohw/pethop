@@ -29,3 +29,18 @@ test('local pet hover and drag toggle custom grab cursor states', () => {
   assert.match(renderer, /'pet-cursor-grabbing'/);
   assert.match(renderer, /!updatePromptHovered && petHovered && !pointerMode/);
 });
+
+test('local pet hover and pointer drag display the happy package pose', () => {
+  assert.match(renderer, /function displayBasePoseForState\(state\)/);
+  assert.match(renderer, /capabilities\.hoverPose && petHovered && !pointerMode/);
+  assert.match(renderer, /capabilities\.dragPose && pointerMode === 'pet'/);
+  assert.match(renderer, /interactionPoseActive\(\) \? 'interact' : basePoseForState\(state\)/);
+  assert.match(renderer, /if \(hoverInteractionPaused\(\)\) \{[\s\S]*?pet\.prevX = pet\.x;[\s\S]*?return;/);
+  assert.doesNotMatch(renderer, /fsm\.transition\(State\.HAPPY/);
+});
+
+test('hover and pointer input consult state capabilities before changing presentation or motion', () => {
+  assert.match(renderer, /PetStateModel\.capabilitiesFor\(fsm\.state\)\.pointerAction/);
+  assert.match(renderer, /if \(!pointerAction\) return;/);
+  assert.match(renderer, /capabilities\.pauseOnHover && interactionPoseActive\(\)/);
+});

@@ -40,6 +40,14 @@
     throw new Error('Game physics runtime is unavailable');
   }
 
+  function loadGameRuntime() {
+    if (typeof globalThis !== 'undefined' && globalThis.PetGameRuntime) {
+      return globalThis.PetGameRuntime;
+    }
+    if (typeof require === 'function') return require('./engine/game-runtime');
+    throw new Error('Game mode runtime is unavailable');
+  }
+
   function seededRandom(seed) {
     let value = seed >>> 0;
     const random = () => {
@@ -58,14 +66,19 @@
 
   function basePoseForPlayerState(state) {
     const poses = {
-      [PlayerState.RUN]: 'move-right',
-      [PlayerState.DUCK]: 'move-down',
-      [PlayerState.JUMP_RISE]: 'move-up',
-      [PlayerState.JUMP_FALL]: 'move-down',
-      [PlayerState.LAND]: 'move-right',
+      [PlayerState.RUN]: 'run',
+      [PlayerState.DUCK]: 'run',
+      [PlayerState.JUMP_RISE]: 'jump',
+      [PlayerState.JUMP_FALL]: 'jump',
+      [PlayerState.LAND]: 'run',
       [PlayerState.HIT]: 'hit'
     };
     return poses[state] || 'idle';
+  }
+
+  function playerVisualRotation(state, hitTimer = 0) {
+    if (state !== PlayerState.HIT) return 0;
+    return 0.55 + (HIT_RECOVERY_SECONDS - hitTimer) * 4.2;
   }
 
   class RunnerGame {
@@ -120,6 +133,21 @@
         y: this.player.y,
         width: this.player.width,
         height: this.player.height
+      });
+      const { SceneAvatarBinding, blinkOpacity } = loadGameRuntime();
+      this.sceneAvatar = new SceneAvatarBinding({
+        entity: this.player,
+        scenePose: () => this.playerState,
+        basePose: (state) => basePoseForPlayerState(state),
+        velocity: (player) => ({ vx: 0, vy: player.vy }),
+        rotation: () => 0,
+        opacity: () => blinkOpacity(this.invincibleTimer),
+        collider: (player) => ({
+          radiusX: player.width / 2,
+          radiusY: player.height / 2,
+          offsetX: 0,
+          offsetY: 0
+        })
       });
     }
 
@@ -656,11 +684,8 @@
         this.player.x + this.player.width / 2,
         this.player.y + this.player.height / 2 + bob
       );
-      if (this.playerState === PlayerState.JUMP_RISE) ctx.rotate(-0.12);
-      if (this.playerState === PlayerState.JUMP_FALL) ctx.rotate(0.1);
-      if (this.playerState === PlayerState.HIT) {
-        ctx.rotate(0.55 + (HIT_RECOVERY_SECONDS - this.hitTimer) * 4.2);
-      }
+      const visualRotation = playerVisualRotation(this.playerState, this.hitTimer);
+      if (visualRotation !== 0) ctx.rotate(visualRotation);
       if (this.landingSquashTimer > 0 && this.player.grounded) {
         const ratio = this.landingSquashTimer / LANDING_SQUASH_SECONDS;
         ctx.translate(0, this.player.height * 0.06 * ratio);
@@ -742,39 +767,6 @@
       }
       ctx.globalAlpha = 1;
       ctx.textAlign = 'start';
-    }
-
-    publicPose() {
-      return {
-        scenePose: this.playerState,
-        basePose: basePoseForPlayerState(this.playerState),
-        transform: {
-          x: this.player.x + this.player.width / 2,
-          y: this.player.y + this.player.height / 2,
-          vx: 0,
-          vy: this.player.vy,
-          rotation: this.playerState === PlayerState.HIT
-            ? 0.55 + (HIT_RECOVERY_SECONDS - this.hitTimer) * 4.2
-            : this.playerState === PlayerState.JUMP_RISE
-              ? -0.12
-              : this.playerState === PlayerState.JUMP_FALL
-                ? 0.1
-                : 0,
-          direction: 1,
-          width: this.player.width,
-          height: this.player.height,
-          opacity: this.invincibleTimer > 0 &&
-            Math.floor(this.invincibleTimer * 10) % 2 === 0
-            ? 0.38
-            : 1
-        },
-        collider: {
-          radiusX: this.player.width / 2,
-          radiusY: this.player.height / 2,
-          offsetX: 0,
-          offsetY: 0
-        }
-      };
     }
 
     exportSceneState() {
@@ -892,6 +884,7 @@
     GameState,
     PlayerState,
     RunnerGame,
+    playerVisualRotation,
     seededRandom,
     SPAWN_INVINCIBLE_SECONDS,
     HIT_RECOVERY_SECONDS

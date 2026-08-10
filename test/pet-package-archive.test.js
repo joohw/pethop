@@ -76,6 +76,28 @@ function directoryManifest() {
   };
 }
 
+function v5Manifest() {
+  const animation = (name, fps = 8, playback = 'loop') => ({
+    frames: [{
+      image: `./actions/${name}/000.webp`,
+      collider: { type: 'ellipse', radiusX: 0.36, radiusY: 0.42, offsetX: 0.08, offsetY: 0.04 }
+    }],
+    fps,
+    playback
+  });
+  return {
+    formatVersion: 5,
+    id: 'direction-pet',
+    name: 'Direction Pet',
+    actions: {
+      idle: { directions: { right: animation('idle', 4) } },
+      walk: { directions: { right: animation('walk-right') } },
+      run: { directions: { right: animation('run-right', 12) } },
+      jump: { directions: { right: animation('jump', 10, 'once-hold') } }
+    }
+  };
+}
+
 test('ZIP import installs only the manifest and referenced atlas into local storage', (t) => {
   const root = tempDirectory(t);
   const archivePath = path.join(root, 'pet.zip');
@@ -155,6 +177,29 @@ test('v4 JSON import copies every referenced frame and creates a bundle', (t) =>
   );
   assert.equal(installed.profile.formatVersion, 4);
   assert.ok(fs.existsSync(path.join(path.dirname(installed.manifestPath), 'states', 'idle', '000.webp')));
+});
+
+test('v5 JSON import bundles only explicit frames while directions derive at runtime', (t) => {
+  const root = tempDirectory(t);
+  const source = path.join(root, 'source');
+  fs.mkdirSync(source, { recursive: true });
+  const sourceManifest = path.join(source, 'direction-pet.pet.json');
+  fs.writeFileSync(sourceManifest, JSON.stringify(v5Manifest()));
+  for (const name of ['idle', 'walk-right', 'run-right', 'jump']) {
+    const target = path.join(source, 'actions', name, '000.webp');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, Buffer.from(`${name}-frame`));
+  }
+
+  const petPackage = readPetManifest(sourceManifest);
+  assert.deepEqual([...petPackage.files.keys()], [
+    'actions/idle/000.webp',
+    'actions/jump/000.webp',
+    'actions/run-right/000.webp',
+    'actions/walk-right/000.webp'
+  ]);
+  assert.equal(petPackage.files.has('actions/walk-left/000.webp'), false);
+  assert.ok(bundlePetPackage(petPackage).length > 0);
 });
 
 test('ZIP import rejects multiple manifests', (t) => {

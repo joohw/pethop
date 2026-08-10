@@ -2202,6 +2202,18 @@ footer > div {
   background: var(--paper);
 }
 
+.invite-pet-image {
+  width: 88%;
+  height: 88%;
+  display: block;
+  object-fit: contain;
+  object-position: center;
+}
+
+.invite-pet-image--owl {
+  transform: scale(1.1);
+}
+
 .invite-pets i {
   color: var(--orange);
   font: 800 24px/1 var(--font-geist-mono);

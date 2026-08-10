@@ -5,9 +5,10 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createPetStateProfileApi() {
   'use strict';
 
-  const PET_PACKAGE_FORMAT_VERSION = 4;
+  const PET_PACKAGE_FORMAT_VERSION = 5;
+  const PREVIOUS_PET_PACKAGE_FORMAT_VERSION = 4;
   const LEGACY_PET_PACKAGE_FORMAT_VERSION = 3;
-  const PROFILE_STATE_NAMES = Object.freeze([
+  const V4_PROFILE_STATE_NAMES = Object.freeze([
     'idle',
     'move-right',
     'move-left',
@@ -18,13 +19,39 @@
     'sleep',
     'interact'
   ]);
+  const MOVE_DIRECTIONS = Object.freeze({
+    2: Object.freeze(['right', 'left']),
+    4: Object.freeze(['right', 'left', 'up', 'down']),
+    8: Object.freeze([
+      'right', 'left', 'up', 'down',
+      'up-right', 'up-left', 'down-right', 'down-left'
+    ])
+  });
+  const PROFILE_STATE_NAMES = Object.freeze([
+    ...V4_PROFILE_STATE_NAMES,
+    'move-up-right',
+    'move-up-left',
+    'move-down-right',
+    'move-down-left',
+    'jump'
+  ]);
   const PROFILE_STATE_SET = new Set(PROFILE_STATE_NAMES);
+  const V4_PROFILE_STATE_SET = new Set(V4_PROFILE_STATE_NAMES);
   const DEFAULT_COLLIDER = Object.freeze({
     type: 'ellipse',
     radiusX: 0.36,
     radiusY: 0.42,
     offsetX: 0,
     offsetY: 0.04
+  });
+  const ACTION_DIRECTIONS = MOVE_DIRECTIONS[8];
+  const V5_ACTION_NAMES = Object.freeze([
+    'idle', 'walk', 'run', 'jump', 'hit', 'dizzy', 'sleep', 'interact'
+  ]);
+  const DEFAULT_PET_GRID = Object.freeze({
+    width: 192,
+    height: 208,
+    anchor: Object.freeze({ x: 0.5, y: 198 / 208 })
   });
 
   function finiteInRange(value, minimum, maximum, label) {
@@ -76,8 +103,38 @@
     return { type, points };
   }
 
+  function normalizePetGrid(value, { required = false } = {}) {
+    if (value === undefined && !required) {
+      return {
+        width: DEFAULT_PET_GRID.width,
+        height: DEFAULT_PET_GRID.height,
+        anchor: { ...DEFAULT_PET_GRID.anchor }
+      };
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('formatVersion 5 宠物包的 grid 必须是对象');
+    }
+    const width = Number(value.width);
+    const height = Number(value.height);
+    if (width !== DEFAULT_PET_GRID.width || height !== DEFAULT_PET_GRID.height) {
+      throw new Error('formatVersion 5 宠物包的 grid 必须为 192×208');
+    }
+    const anchor = value.anchor;
+    if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) {
+      throw new Error('formatVersion 5 宠物包的 grid.anchor 必须是对象');
+    }
+    return {
+      width,
+      height,
+      anchor: {
+        x: finiteInRange(anchor.x, 0, 1, 'grid.anchor.x'),
+        y: finiteInRange(anchor.y, 0, 1, 'grid.anchor.y')
+      }
+    };
+  }
+
   function legacyStates(animations) {
-    const names = PROFILE_STATE_NAMES.filter((name) => animations[name]);
+    const names = V4_PROFILE_STATE_NAMES.filter((name) => animations[name]);
     return Object.fromEntries(names.map((name) => [name, {
       animation: name,
       collider: { ...DEFAULT_COLLIDER },
@@ -95,7 +152,7 @@
 
     const states = {};
     for (const [stateName, definition] of Object.entries(value)) {
-      if (!PROFILE_STATE_SET.has(stateName) || !definition ||
+      if (!V4_PROFILE_STATE_SET.has(stateName) || !definition ||
           typeof definition !== 'object' || Array.isArray(definition)) {
         throw new Error(`无效宠物状态：${stateName}`);
       }
@@ -110,7 +167,7 @@
         throw new Error(`状态 ${stateName} 必须提供 transitions`);
       }
       const transitions = [...new Set(transitionValue.map(String))];
-      if (transitions.some((target) => !PROFILE_STATE_SET.has(target))) {
+      if (transitions.some((target) => !V4_PROFILE_STATE_SET.has(target))) {
         throw new Error(`状态 ${stateName} 包含无效转换目标`);
       }
       states[stateName] = {
@@ -138,7 +195,7 @@
     const animations = {};
     const stateDefinitions = {};
     for (const [stateName, definition] of Object.entries(value)) {
-      if (!PROFILE_STATE_SET.has(stateName) || !definition ||
+      if (!V4_PROFILE_STATE_SET.has(stateName) || !definition ||
           typeof definition !== 'object' || Array.isArray(definition)) {
         throw new Error(`无效宠物状态：${stateName}`);
       }
@@ -182,8 +239,207 @@
     }
     return {
       animations,
-      states: normalizePetStates(stateDefinitions, animations, PET_PACKAGE_FORMAT_VERSION)
+      states: normalizePetStates(stateDefinitions, animations, PREVIOUS_PET_PACKAGE_FORMAT_VERSION)
     };
+  }
+
+  function normalizeDirectoryAnimation(animation, label) {
+    if (!animation || typeof animation !== 'object' || Array.isArray(animation) ||
+        !Array.isArray(animation.frames) || animation.frames.length < 1 ||
+        animation.frames.length > 64) {
+      throw new Error(`${label}.frames 无效`);
+    }
+    const frames = animation.frames.map((frame, index) => {
+      if (!frame || typeof frame !== 'object' || Array.isArray(frame) ||
+          typeof frame.image !== 'string' || !frame.image.trim()) {
+        throw new Error(`${label}.frames[${index}] 无效`);
+      }
+      return {
+        image: frame.image.trim(),
+        collider: normalizePetCollider(frame.collider, `${label}.frames[${index}].collider`)
+      };
+    });
+    const fps = Number(animation.fps);
+    if (!Number.isFinite(fps) || fps <= 0 || fps > 30) {
+      throw new Error(`${label}.fps 无效`);
+    }
+    const playback = String(animation.playback);
+    if (!['loop', 'once', 'once-hold'].includes(playback)) {
+      throw new Error(`${label}.playback 无效`);
+    }
+    return {
+      framePaths: frames.map((frame) => frame.image),
+      frameColliders: frames.map((frame) => frame.collider),
+      fps,
+      playback,
+      flipX: false
+    };
+  }
+
+  function mirroredAnimation(source, sourceName) {
+    return {
+      framePaths: source.framePaths.slice(),
+      frameColliders: source.frameColliders.slice(),
+      fps: source.fps,
+      playback: source.playback,
+      flipX: !Boolean(source.flipX),
+      source: sourceName
+    };
+  }
+
+  function sourcedAnimation(source, sourceName) {
+    return {
+      framePaths: source.framePaths.slice(),
+      frameColliders: source.frameColliders.slice(),
+      fps: source.fps,
+      playback: source.playback,
+      flipX: Boolean(source.flipX),
+      source: sourceName
+    };
+  }
+
+  function normalizeActionDirection(value) {
+    const direction = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (ACTION_DIRECTIONS.includes(direction)) return direction;
+    return Number(value) < 0 ? 'left' : 'right';
+  }
+
+  function directionalActionAnimationName(action, direction = 'right') {
+    const name = String(action || '').trim();
+    if (!V5_ACTION_NAMES.includes(name)) throw new Error(`无效宠物动作：${name}`);
+    return `${name}-${normalizeActionDirection(direction)}`;
+  }
+
+  function normalizeV5PetActions(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('formatVersion 5 宠物包必须提供 actions');
+    }
+    const allowedActions = new Set(V5_ACTION_NAMES);
+    const unknown = Object.keys(value).find((name) => !allowedActions.has(name));
+    if (unknown) throw new Error(`无效宠物动作：${unknown}`);
+    if (!value.idle || !value.walk || !value.jump) {
+      throw new Error('formatVersion 5 宠物包必须提供 idle、walk 和 jump');
+    }
+
+    const animations = {};
+    const actionNames = V5_ACTION_NAMES.filter((name) => value[name]);
+    const mirrorSourceByTarget = {
+      left: 'right',
+      'up-left': 'up-right',
+      'down-left': 'down-right'
+    };
+    for (const actionName of actionNames) {
+      const action = value[actionName];
+      const directions = action?.directions;
+      if (!action || typeof action !== 'object' || Array.isArray(action) ||
+          !directions || typeof directions !== 'object' || Array.isArray(directions)) {
+        throw new Error(`动作 ${actionName}.directions 无效`);
+      }
+      const directionNames = Object.keys(directions);
+      const unknownDirection = directionNames.find((name) => !ACTION_DIRECTIONS.includes(name));
+      if (unknownDirection) throw new Error(`${actionName} 包含无效方向：${unknownDirection}`);
+      if (!directions.right) throw new Error(`动作 ${actionName} 必须提供默认方向 right`);
+      if (directionNames.length > ACTION_DIRECTIONS.length) {
+        throw new Error(`动作 ${actionName} 最多提供 8 个方向`);
+      }
+      for (const direction of directionNames) {
+        const animationName = `${actionName}-${direction}`;
+        animations[animationName] = normalizeDirectoryAnimation(
+          directions[direction],
+          `动作 ${actionName}.directions.${direction}`
+        );
+      }
+      for (const direction of ACTION_DIRECTIONS) {
+        const animationName = `${actionName}-${direction}`;
+        if (animations[animationName]) continue;
+        const mirrorSource = mirrorSourceByTarget[direction];
+        const sourceDirection = mirrorSource && animations[`${actionName}-${mirrorSource}`]
+          ? mirrorSource
+          : 'right';
+        const sourceName = `${actionName}-${sourceDirection}`;
+        const source = animations[sourceName];
+        animations[animationName] = direction.includes('left')
+          ? mirroredAnimation(source, sourceName)
+          : sourcedAnimation(source, sourceName);
+      }
+    }
+
+    const states = Object.fromEntries(actionNames.map((name) => [name, {
+      animation: name,
+      transitions: actionNames.slice()
+    }]));
+    return { animations, states, movementDirections: ACTION_DIRECTIONS.length };
+  }
+
+  function isDirectoryPetFormat(formatVersion) {
+    return [PREVIOUS_PET_PACKAGE_FORMAT_VERSION, PET_PACKAGE_FORMAT_VERSION]
+      .includes(Number(formatVersion));
+  }
+
+  function normalizeDirectoryPetManifest(manifest) {
+    const formatVersion = Number(manifest?.formatVersion);
+    if (formatVersion === PREVIOUS_PET_PACKAGE_FORMAT_VERSION) {
+      return normalizeDirectoryPetStates(manifest.states);
+    }
+    if (formatVersion === PET_PACKAGE_FORMAT_VERSION) {
+      return {
+        ...normalizeV5PetActions(manifest.actions),
+        grid: normalizePetGrid(manifest.grid)
+      };
+    }
+    throw new Error('目录式宠物包 formatVersion 必须为 4 或 5');
+  }
+
+  function canonicalRuntimeProfile(profile) {
+    const sourceAnimations = profile?.animations || {};
+    const legacy = Object.keys(sourceAnimations).some((name) => name.startsWith('move-'));
+    if (!legacy) return profile;
+    const canonicalName = (name) => name.startsWith('move-')
+      ? `walk-${name.slice(5)}`
+      : name;
+    const animations = {};
+    for (const [name, definition] of Object.entries(sourceAnimations)) {
+      const nextName = canonicalName(name);
+      animations[nextName] = {
+        ...definition,
+        ...(definition.source ? { source: canonicalName(definition.source) } : {})
+      };
+    }
+    if (!animations['walk-left'] && animations['walk-right']) {
+      const right = animations['walk-right'];
+      animations['walk-left'] = Array.isArray(right.frameDataUrls)
+        ? { ...right, flipX: !Boolean(right.flipX), source: 'walk-right' }
+        : { source: 'walk-right', flipX: true };
+    }
+    if (!animations.jump) {
+      const sourceName = animations['walk-up'] ? 'walk-up' : 'walk-right';
+      const source = animations[sourceName];
+      if (source) {
+        animations.jump = Array.isArray(source.frameDataUrls)
+          ? { ...source, source: sourceName }
+          : { source: sourceName, flipX: Boolean(source.flipX) };
+      }
+    }
+    const legacyStates = profile?.states || {};
+    const actionNames = [
+      'idle', 'walk',
+      ...(Object.keys(animations).some((name) => name.startsWith('run-')) ? ['run'] : []),
+      ...(animations.jump ? ['jump'] : []),
+      ...['hit', 'dizzy', 'sleep', 'interact'].filter((name) => animations[name])
+    ];
+    const states = Object.fromEntries(actionNames.map((name) => {
+      const legacyState = name === 'walk'
+        ? legacyStates['move-right']
+        : name === 'jump'
+          ? legacyStates['move-up'] || legacyStates['move-right']
+          : legacyStates[name];
+      return [name, {
+        animation: name,
+        transitions: actionNames.slice(),
+        ...(legacyState?.collider ? { collider: legacyState.collider } : {})
+      }];
+    }));
+    return { ...profile, animations, states, defaultAnimation: 'idle' };
   }
 
   function canTransitionPetState(states, from, to) {
@@ -192,8 +448,57 @@
     return !source || !states?.[to] || source.transitions.includes(to);
   }
 
-  function animationForPetState(states, state, fallback = 'idle') {
-    return states?.[state]?.animation || states?.[fallback]?.animation || fallback;
+  function petStateFallbacks(state, direction = 1) {
+    const name = String(state || '');
+    const candidates = [name];
+    const actionDirection = normalizeActionDirection(direction);
+    if (V5_ACTION_NAMES.includes(name)) candidates.push(`${name}-${actionDirection}`);
+    if (name === 'run') candidates.push(`walk-${actionDirection}`, 'walk');
+    if (name.startsWith('run-')) {
+      candidates.push(`walk-${name.slice(4)}`, `move-${name.slice(4)}`);
+    }
+    if (name.startsWith('walk-')) candidates.push(`move-${name.slice(5)}`);
+    candidates.push(`idle-${actionDirection}`, 'idle-right', 'idle');
+    return [...new Set(candidates)];
+  }
+
+  function animationForPetState(states, state, fallback = 'idle', direction = 1) {
+    const resolved = petStateFallbacks(state, direction).find((name) => states?.[name]);
+    return states?.[resolved]?.animation || states?.[fallback]?.animation || fallback;
+  }
+
+  function hasAnimation(animations, name) {
+    if (!name) return false;
+    const contains = (candidate) => typeof animations?.has === 'function'
+      ? animations.has(candidate)
+      : Boolean(animations && Object.prototype.hasOwnProperty.call(animations, candidate));
+    if (contains(name)) return true;
+    if (V5_ACTION_NAMES.includes(name)) return contains(`${name}-right`) ||
+      (name === 'run' && contains('walk-right'));
+    return false;
+  }
+
+  function resolvePetPoseAnimation(
+    states,
+    animations,
+    sceneAnimation,
+    baseAnimation,
+    fallback = 'idle'
+  ) {
+    const candidates = [];
+    const append = (name) => {
+      const normalized = typeof name === 'string' ? name.trim() : '';
+      if (normalized && !candidates.includes(normalized)) candidates.push(normalized);
+    };
+    append(sceneAnimation);
+    append(states?.[sceneAnimation]?.animation);
+    append(baseAnimation);
+    append(states?.[baseAnimation]?.animation);
+    append(animationForPetState(states, baseAnimation, ''));
+    append(animationForPetState(states, sceneAnimation, ''));
+    append(fallback);
+    append(states?.[fallback]?.animation);
+    return candidates.find((name) => hasAnimation(animations, name)) || fallback || 'idle';
   }
 
   function scalePetCollider(collider, width, height) {
@@ -233,17 +538,33 @@
   }
 
   return {
+    ACTION_DIRECTIONS,
     DEFAULT_COLLIDER,
+    DEFAULT_PET_GRID,
     LEGACY_PET_PACKAGE_FORMAT_VERSION,
+    MOVE_DIRECTIONS,
     PET_PACKAGE_FORMAT_VERSION,
+    PREVIOUS_PET_PACKAGE_FORMAT_VERSION,
     PROFILE_STATE_NAMES,
+    V4_PROFILE_STATE_NAMES,
+    V5_ACTION_NAMES,
     animationForPetState,
     canTransitionPetState,
     colliderForPetState,
+    directionalActionAnimationName,
     legacyStates,
     normalizePetStates,
+    normalizeDirectoryPetManifest,
+    canonicalRuntimeProfile,
     normalizeDirectoryPetStates,
+    normalizeDirectoryAnimation,
+    normalizeActionDirection,
     normalizePetCollider,
+    normalizePetGrid,
+    normalizeV5PetActions,
+    petStateFallbacks,
+    resolvePetPoseAnimation,
+    isDirectoryPetFormat,
     scalePetCollider
   };
 });

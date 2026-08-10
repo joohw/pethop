@@ -6,6 +6,13 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createPetAnimationApi() {
   'use strict';
 
+  const DEBUG_SPRITE_COLORS = Object.freeze({
+    grid: '#ffd54f',
+    anchor: '#ff5252',
+    collider: '#00e5ff',
+    colliderFill: 'rgba(0, 229, 255, 0.1)'
+  });
+
   function animationCell(image, spriteProfile, row, column, flipX = false, createCanvas) {
     const width = Number(spriteProfile?.cellWidth) || 192;
     const height = Number(spriteProfile?.cellHeight) || 208;
@@ -65,34 +72,38 @@
         )
       });
     }
-    if (!animations.has('move-left') && animations.has('move-right')) {
-      const source = animations.get('move-right');
-      animations.set('move-left', {
-        fps: source.fps,
-        playback: source.playback,
-        colliders: source.colliders.slice(),
-        frames: source.frames.map((frame) =>
-          animationCell(frame, {
-            cellWidth: frame.width,
-            cellHeight: frame.height
-          }, 0, 0, true, createCanvas)
-        )
-      });
-    }
     return animations;
   }
 
-  async function loadAnimationSet(profile, loadImage) {
+  function flipColliderX(collider) {
+    if (!collider || typeof collider !== 'object') return collider;
+    if (collider.type === 'polygon' && Array.isArray(collider.points)) {
+      return {
+        ...collider,
+        points: collider.points.map((point) => ({ x: -point.x, y: point.y })).reverse()
+      };
+    }
+    return { ...collider, offsetX: -(Number(collider.offsetX) || 0) };
+  }
+
+  async function loadAnimationSet(profile, loadImage, createCanvas) {
     if (typeof loadImage !== 'function') throw new TypeError('loadImage must be a function');
     const animations = new Map();
     for (const [name, definition] of Object.entries(profile?.animations || {})) {
       if (!Array.isArray(definition.frameDataUrls)) continue;
-      const frames = await Promise.all(definition.frameDataUrls.map((source) => loadImage(source)));
+      const loaded = await Promise.all(definition.frameDataUrls.map((source) => loadImage(source)));
+      const flipX = Boolean(definition.flipX);
+      const frames = flipX
+        ? loaded.map((frame) => animationCell(frame, {
+          cellWidth: frame.width,
+          cellHeight: frame.height
+        }, 0, 0, true, createCanvas))
+        : loaded;
       animations.set(name, {
         fps: Number(definition.fps) || 1,
         playback: definition.playback || 'loop',
         colliders: Array.isArray(definition.frameColliders)
-          ? definition.frameColliders.slice()
+          ? definition.frameColliders.map((collider) => flipX ? flipColliderX(collider) : collider)
           : [],
         frames
       });
@@ -101,16 +112,36 @@
   }
 
   function fallbackAnimationName(name, animations, direction = 1) {
-    if (animations.has(name)) return name;
-    if (name === 'move-left' && animations.has('move-right')) return 'move-right';
-    if ((name === 'move-up' || name === 'move-down') && animations.has('move-right')) {
-      return 'move-right';
+    const requestedName = typeof name === 'string' && name ? name : 'idle';
+    const candidates = [requestedName];
+    const actionNames = new Set(['idle', 'walk', 'run', 'jump', 'hit', 'dizzy', 'sleep', 'interact']);
+    const requestedDirection = typeof direction === 'string' && direction
+      ? direction
+      : direction < 0 ? 'left' : 'right';
+    if (actionNames.has(requestedName)) {
+      candidates.push(`${requestedName}-${requestedDirection}`);
+      if (requestedName === 'run') candidates.push(`walk-${requestedDirection}`);
     }
-    if (name === 'dizzy' && animations.has('hit')) return 'hit';
-    if (name === 'hit') {
-      const movement = direction < 0 ? 'move-left' : 'move-right';
-      if (animations.has(movement)) return movement;
+    if (requestedName.startsWith('run-')) {
+      candidates.push(`walk-${requestedName.slice(4)}`);
     }
+    const movement = candidates.find((candidate) => /^(?:walk|run)-/.test(candidate));
+    if (movement) {
+      const separator = movement.indexOf('-');
+      const prefix = movement.slice(0, separator);
+      const movementDirection = movement.slice(separator + 1);
+      if (movementDirection.includes('-')) {
+        const [vertical, horizontal] = movementDirection.split('-');
+        candidates.push(`${prefix}-${vertical}`, `${prefix}-${horizontal}`);
+      }
+    }
+    const resolved = candidates.find((candidate) => animations.has(candidate));
+    if (resolved) return resolved;
+    if (requestedName === 'dizzy') {
+      if (animations.has('hit-right')) return 'hit-right';
+      if (animations.has('hit')) return 'hit';
+    }
+    if (animations.has('idle-right')) return 'idle-right';
     return animations.has('idle') ? 'idle' : null;
   }
 
@@ -211,14 +242,15 @@
     const height = Math.max(0, Number(transform.height) || 0);
     const scaleX = Math.abs(Number(transform.scaleX) || 1);
     const scaleY = Math.abs(Number(transform.scaleY) || 1);
+    const direction = Number(transform.direction) < 0 ? -1 : 1;
     const rotation = Number(transform.rotation) || 0;
-    const offsetX = (Number(collider.offsetX) || 0) * scaleX;
+    const offsetX = (Number(collider.offsetX) || 0) * scaleX * direction;
     const offsetY = (Number(collider.offsetY) || 0) * scaleY;
     const cos = Math.cos(rotation);
     const sin = Math.sin(rotation);
     if (collider.type === 'polygon' && Array.isArray(collider.points)) {
       const points = collider.points.map((point) => {
-        const localX = (Number(point.x) || 0) * scaleX;
+        const localX = (Number(point.x) || 0) * scaleX * direction;
         const localY = (Number(point.y) || 0) * scaleY;
         return {
           x: (Number(transform.x) || 0) + localX * cos - localY * sin,
@@ -237,15 +269,80 @@
     };
   }
 
+  function spriteLocalToWorld(transform, localX, localY) {
+    const rotation = Number(transform?.rotation) || 0;
+    const cos = Math.cos(rotation);
+    const sin = Math.sin(rotation);
+    return {
+      x: (Number(transform?.x) || 0) + localX * cos - localY * sin,
+      y: (Number(transform?.y) || 0) + localX * sin + localY * cos
+    };
+  }
+
+  function gridFromSprite(sprite) {
+    const transform = sprite?.transform || {};
+    const grid = sprite?.grid || {};
+    const width = Math.max(0, Number(transform.width) || 0);
+    const height = Math.max(0, Number(transform.height) || 0);
+    if (width <= 0 || height <= 0) return null;
+    const scaleX = Math.abs(Number(transform.scaleX) || 1);
+    const scaleY = Math.abs(Number(transform.scaleY) || 1);
+    const direction = Number(transform.direction) < 0 ? -1 : 1;
+    const halfWidth = width * scaleX / 2;
+    const halfHeight = height * scaleY / 2;
+    const anchorSource = sprite?.anchor || grid.anchor || {};
+    const anchorXValue = Number(anchorSource.x);
+    const anchorX = Math.max(0, Math.min(1,
+      Number.isFinite(anchorXValue) ? anchorXValue : 0.5
+    ));
+    const anchorYValue = Number(anchorSource.y);
+    const anchorY = Math.max(0, Math.min(1,
+      Number.isFinite(anchorYValue) ? anchorYValue : 0.5
+    ));
+    const point = (x, y) => spriteLocalToWorld(
+      transform,
+      x * direction,
+      y
+    );
+    return {
+      type: 'grid',
+      logicalWidth: Math.max(1, Number(grid.width) || width),
+      logicalHeight: Math.max(1, Number(grid.height) || height),
+      points: [
+        point(-halfWidth, -halfHeight),
+        point(halfWidth, -halfHeight),
+        point(halfWidth, halfHeight),
+        point(-halfWidth, halfHeight)
+      ],
+      anchor: point(
+        (anchorX - 0.5) * width * scaleX,
+        (anchorY - 0.5) * height * scaleY
+      ),
+      anchorNormalized: { x: anchorX, y: anchorY },
+      rotation: Number(transform.rotation) || 0
+    };
+  }
+
+  function debugGeometryFromSprite(sprite) {
+    return {
+      collider: colliderFromSprite(sprite),
+      grid: gridFromSprite(sprite)
+    };
+  }
+
   class SpriteEngine {
     constructor({
       getSprites = () => [],
       drawCollisionEllipse = () => false,
       drawCollisionShape = drawCollisionEllipse,
+      drawDebugSprite = null,
       isDebugEnabled = () => false
     } = {}) {
       this.getSprites = getSprites;
       this.drawCollisionShape = drawCollisionShape;
+      this.drawDebugSprite = typeof drawDebugSprite === 'function'
+        ? drawDebugSprite
+        : (geometry, enabled) => this.drawCollisionShape(geometry.collider, enabled);
       this.isDebugEnabled = isDebugEnabled;
     }
 
@@ -253,21 +350,26 @@
       if (!this.isDebugEnabled(frame)) return 0;
       let count = 0;
       for (const sprite of this.getSprites(frame) || []) {
-        if (this.drawCollisionShape(colliderFromSprite(sprite), true)) count += 1;
+        const geometry = debugGeometryFromSprite(sprite);
+        if (this.drawDebugSprite(geometry, true, sprite, frame)) count += 1;
       }
       return count;
     }
   }
 
   return {
+    DEBUG_SPRITE_COLORS,
     SpriteEngine,
     animationCell,
     buildAnimationSet,
     loadAnimationSet,
     colliderFromSprite,
+    debugGeometryFromSprite,
+    gridFromSprite,
     colliderFromAnimation,
     animationFrameIndex,
     fallbackAnimationName,
+    flipColliderX,
     frameFromAnimation,
     previewFrameFromAnimation
   };

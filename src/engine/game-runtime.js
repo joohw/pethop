@@ -19,6 +19,79 @@
   });
   const INPUT_PHASES = new Set(Object.values(InputPhase));
 
+  function finiteNumber(value, fallback = 0) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : fallback;
+  }
+
+  function blinkOpacity(seconds, frequency = 10) {
+    const remaining = Math.max(0, finiteNumber(seconds));
+    if (remaining === 0) return 1;
+    return Math.floor(remaining * Math.max(1, finiteNumber(frequency, 10))) % 2 === 0
+      ? 0.38
+      : 1;
+  }
+
+  class SceneAvatarBinding {
+    constructor({
+      entity,
+      scenePose,
+      basePose,
+      velocity,
+      rotation,
+      direction,
+      opacity,
+      collider
+    }) {
+      if (!entity) throw new TypeError('A scene avatar requires an entity');
+      if (typeof scenePose !== 'function' || typeof basePose !== 'function') {
+        throw new TypeError('A scene avatar requires scenePose and basePose readers');
+      }
+      this.entity = entity;
+      this.readScenePose = scenePose;
+      this.readBasePose = basePose;
+      this.readVelocity = velocity;
+      this.readRotation = rotation;
+      this.readDirection = direction;
+      this.readOpacity = opacity;
+      this.readCollider = collider;
+    }
+
+    snapshot() {
+      const entity = typeof this.entity === 'function' ? this.entity() : this.entity;
+      if (!entity || typeof entity !== 'object') return null;
+      const width = Math.max(0, finiteNumber(entity.width));
+      const height = Math.max(0, finiteNumber(entity.height));
+      const scenePose = this.readScenePose(entity);
+      const basePose = this.readBasePose(scenePose, entity);
+      const velocity = this.readVelocity?.(entity) || entity;
+      const collider = this.readCollider?.(entity) || {
+        radiusX: width / 2,
+        radiusY: height / 2,
+        offsetX: 0,
+        offsetY: 0
+      };
+      return {
+        scenePose,
+        basePose,
+        transform: {
+          x: finiteNumber(entity.x) + width / 2,
+          y: finiteNumber(entity.y) + height / 2,
+          vx: finiteNumber(velocity.vx),
+          vy: finiteNumber(velocity.vy),
+          rotation: finiteNumber(this.readRotation?.(entity), finiteNumber(entity.rotation)),
+          direction: finiteNumber(this.readDirection?.(entity), 1) < 0 ? -1 : 1,
+          width,
+          height,
+          opacity: Math.max(0, Math.min(1,
+            finiteNumber(this.readOpacity?.(entity), 1)
+          ))
+        },
+        collider
+      };
+    }
+  }
+
   class ScenePetRegistry {
     constructor() {
       this.pets = new Map();
@@ -282,9 +355,18 @@
       this.active?.game.draw?.(context);
     }
 
+    drawRemoteAccessory(context, remote) {
+      if (!this.active || remote?.sceneId !== this.active.gameId ||
+          remote?.sessionId !== this.active.sessionId) return false;
+      if (typeof this.active.game.drawRemoteAccessory !== 'function') return false;
+      this.active.game.drawRemoteAccessory(context, remote);
+      return true;
+    }
+
     publicPose() {
-      if (!this.active || typeof this.active.game.publicPose !== 'function') return null;
-      const pose = this.active.game.publicPose();
+      if (!this.active) return null;
+      const pose = this.active.game.sceneAvatar?.snapshot?.() ||
+        this.active.game.publicPose?.();
       if (!pose) return null;
       return {
         sceneId: this.active.gameId,
@@ -448,8 +530,10 @@
     GameRegistry,
     InputPhase,
     RemoteScenePoseBuffer,
+    SceneAvatarBinding,
     ScenePetRegistry,
     SessionState,
+    blinkOpacity,
     isSameSceneSession,
     normalizeSceneInput
   };

@@ -2,7 +2,11 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const AdmZip = require('adm-zip');
-const { PET_PACKAGE_FORMAT_VERSION, normalizeDirectoryPetStates } = require('./pet-state-profile');
+const {
+  PET_PACKAGE_FORMAT_VERSION,
+  isDirectoryPetFormat,
+  normalizeDirectoryPetManifest
+} = require('./pet-state-profile');
 
 const FRAME_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
@@ -43,12 +47,13 @@ function deterministicBundle(manifest, resources) {
 
 function builtInPetNetworkAsset(manifestPath) {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  if (Number(manifest.formatVersion) !== PET_PACKAGE_FORMAT_VERSION) {
-    throw new Error(`built-in pet must use formatVersion ${PET_PACKAGE_FORMAT_VERSION}`);
+  if (!isDirectoryPetFormat(manifest.formatVersion)) {
+    throw new Error('built-in pet must use formatVersion 4 or 5');
   }
   const id = String(manifest.id || '');
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error('invalid built-in pet id');
-  const normalized = normalizeDirectoryPetStates(manifest.states);
+  const formatVersion = Number(manifest.formatVersion);
+  const normalized = normalizeDirectoryPetManifest(manifest);
   const baseDirectory = path.dirname(manifestPath);
   const resources = new Map();
   for (const animation of Object.values(normalized.animations)) {
@@ -69,10 +74,12 @@ function builtInPetNetworkAsset(manifestPath) {
     mimeType,
     dataUrl: `data:${mimeType};base64,${data.toString('base64')}`,
     profile: {
-      formatVersion: PET_PACKAGE_FORMAT_VERSION,
+      formatVersion,
       id,
       name: String(manifest.name || id).slice(0, 60),
-      states: manifest.states,
+      ...(formatVersion === PET_PACKAGE_FORMAT_VERSION
+        ? { grid: normalized.grid, actions: manifest.actions }
+        : { states: manifest.states }),
       defaultAnimation: 'idle'
     }
   };

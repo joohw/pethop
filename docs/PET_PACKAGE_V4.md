@@ -29,7 +29,7 @@ idle / move-right / move-left / move-up / move-down /
 hit / dizzy / sleep / interact
 ```
 
-这些名称也是 `pet.pose.basePose` 的兼容面。宠物包不能增加跨客户端的一​​级状态，但可以只提供素材实际支持的子集；`idle` 与 `move-right` 必须存在。
+这些名称只属于 v4 包内的旧素材与状态结构。载入时会一次性转换为规范的 `idle / walk / jump / …` 运行时动作，`pet.pose.basePose` 不再接受 `move-*`；宠物包仍必须提供 `idle` 与 `move-right`，以便完成确定性转换。
 
 ## Manifest
 

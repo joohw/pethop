@@ -2,6 +2,8 @@
   import '../../../src/engine/sprite.js';
   import type { PetAnimationPreview, PetEntry } from '../types';
 
+  const debugColors = window.PetAnimation.DEBUG_SPRITE_COLORS;
+
   let {
     pet,
     size = 112,
@@ -69,6 +71,8 @@
       style:top={`${(previewFrame.collider.centerY - previewFrame.collider.radiusY) * 100}%`}
       style:width={`${previewFrame.collider.radiusX * 200}%`}
       style:height={`${previewFrame.collider.radiusY * 200}%`}
+      style:color={debugColors.collider}
+      style:background={debugColors.colliderFill}
       aria-hidden="true"
     ></div>
   {:else if previewFrame.collider?.type === 'polygon'}
@@ -80,6 +84,8 @@
     >
       <polygon
         points={previewFrame.collider.points.map((point) => `${point.x},${point.y}`).join(' ')}
+        style:fill={debugColors.colliderFill}
+        style:stroke={debugColors.collider}
       ></polygon>
     </svg>
   {/if}

@@ -1,8 +1,8 @@
-# PetHop 局域网发现与 WebSocket 宠物事件协议 v8
+# PetHop 局域网发现与 WebSocket 宠物事件协议 v11
 
-本文记录 `src/network-manager.js` 当前实际接受和发送的协议。设备通过 UDP 自动发现，再使用 WebSocket 文本帧交换 JSON；WebSocket 协商压缩并把单连接 `maxPayload` 设为 14 MiB，以容纳 10 MiB v4 bundle 的 Base64 握手。解码后的素材仍单独执行 10 MiB/2 MiB 限制。
+本文记录 `src/network-manager.js` 当前实际接受和发送的协议。设备通过 UDP 自动发现，再使用 WebSocket 文本帧交换 JSON；WebSocket 协商压缩并把单连接 `maxPayload` 设为 14 MiB，以容纳 10 MiB 目录式宠物包 bundle 的 Base64 握手。解码后的素材仍单独执行 10 MiB/2 MiB 限制。
 
-独立的 `server/main-server/` 控制面负责登录、R2 素材上传、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v8 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位，第 17 个新成员在 `hello` 后以 WebSocket 关闭码 `1008` 和原因 `room-full` 被拒绝。协议 v8 增加目录式 pethop v4 ZIP bundle；v7 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`，详细边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
+独立的 `server/main-server/` 控制面负责登录、R2 素材上传、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v11 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位。协议 v11 改写 pethop v5 的 `asset.profile.actions`：每个一级动作都以 `directions.right` 为默认素材，并可显式提供最多八个方向；v10 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`。
 
 ## 范围和信任模型
 
@@ -22,7 +22,7 @@
 {
   "type": "pethop.discovery",
   "discoveryVersion": 1,
-  "protocolVersion": 8,
+  "protocolVersion": 11,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -85,7 +85,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 ```json
 {
   "type": "hello",
-  "protocolVersion": 8,
+  "protocolVersion": 11,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -135,10 +135,10 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 
 强制检查：
 
-- `protocolVersion === 8`
+- `protocolVersion === 11`
 - `userId` 和 `petId` 是字符串
 
-协议 8 把目录式 pethop v4 标记为新的网络 profile，并以 `application/zip` 内容寻址 bundle 传输；协议 7 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。旧 pethop v3 atlas profile 仍可由 v8 接收。
+协议 9 接受 pethop v5 动作 profile，并继续接受 v4 目录帧与 v3 atlas。协议 8 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。
 
 `displayName` 会去除首尾空白并截断至 40 个字符。素材无效时不会拒绝握手，而是把素材记为 `null`。用户修改显示名称后，后续 `pet.snapshot` 或 `pet.pose` 可携带新名称；中继会更新该已认证连接的显示名称，并继续强制 `ownerId/petId` 与 `hello` 身份一致，因此无需新增消息类型或升级协议。
 
@@ -151,7 +151,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 - 为兼容只在快照中保留 `assetHash` 的旧房间节点，客户端可按内容寻址规则重建 v4 ZIP 引用，下载后仍必须校验 SHA-256，并从 bundle manifest 构建运行时 profile。
 - 可选 `profile` 必须是合法 pethop v3/v4 配置。v4 的 `states[*].animation.frames[*]` 必须提供 bundle 内 `image` 和归一化逐帧 `collider`；碰撞体仅允许 ellipse 或 3–16 点的严格凸 polygon。
 
-Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，不接受对端提交的任意下载 URL。下载结果按 MIME 限制为 2 MiB 或 10 MiB，并复核 SHA-256；v4 bundle 还会在主进程校验 ZIP 路径、manifest 与帧引用，再把已物化的图片 Data URL 交给隔离 renderer 解码。
+Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，不接受对端提交的任意下载 URL。下载结果按 MIME 限制为 2 MiB 或 10 MiB，并复核 SHA-256；v4/v5 bundle 还会在主进程校验 ZIP 路径、manifest 与帧引用，再把已物化的图片 Data URL 交给隔离 renderer 解码。
 
 ### 宠联网素材切换的原子发布
 
@@ -160,7 +160,7 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 内置宠物由控制面部署 workflow 按确定性 bundle 的 SHA-256 预上传，不再由每个客户端重复上传。客户端连接或切换前先通过 `GET /v1/assets/:hash?mimeType=...` 查询内容地址；线上已存在时直接复用 CDN 引用，仅在自定义素材或部署遗漏导致 hash 缺失时上传。
 尚未提供查询端点的旧控制面会返回 HTTP 404；新客户端将该响应视为缓存未命中并回退到原有 `PUT`，以保持部署期间的兼容性。
 
-房间创建、加入和票据响应包含当前在线宠物去重后的 `assets` 清单。客户端在发送 WebSocket `hello` 前，通过 `Promise.all` 并行下载并校验清单内所有未缓存素材；查询/上传自己的当前素材与房间清单请求并行执行。两组准备任务都成功后才建立房间连接。该调整不增加 WebSocket 消息类型，也不改变 v8 的字段结构。
+房间创建、加入和票据响应包含当前在线宠物去重后的 `assets` 清单。客户端在发送 WebSocket `hello` 前，通过 `Promise.all` 并行下载并校验清单内所有未缓存素材；查询/上传自己的当前素材与房间清单请求并行执行。两组准备任务都成功后才建立房间连接。该调整不增加 WebSocket 消息类型；v11 只改变 v5 `asset.profile.actions` 的内部结构。
 
 已在房间内的客户端通过新成员首次 `pet.snapshot` / `pet.pose` 所附的 CDN 引用自动下载其素材。下载最多尝试三次并指数退避；宠物离房或同一 `petId` 切换到新 hash 时，旧 hash 的后续重试与完成结果都会被取消或丢弃。
 
@@ -172,7 +172,7 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 {
   "type": "pet.snapshot",
   "pet": {
-    "protocolVersion": 8,
+  "protocolVersion": 11,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "displayName": "Alice-Mac",
@@ -222,7 +222,7 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 }
 ```
 
-弹弓飞行通过 `fly-left`、`fly-right`、`fly-up`、`fly-down` 四个 `state` 值公开当前主导速度方向；接收端将它们分别映射到 `move-left`、`move-right`、`move-up`、`move-down` 一级动画。速度降到停止阈值后，所有者将宠物瞬移回本机弹射锚点并发布 `idle` 快照；不发送独立弹弓坐标或返回动作。该状态语义不改变 v8 消息结构；同版本客户端仍按既有回退规则显示未知语义状态。
+弹弓飞行严格按水平速度正负公开 `fly-left` 或 `fly-right`，并发布 `walk` 一级移动动作；只有 `vx === 0` 时保持最近的 `direction`，侧边反弹后随水平速度换向。旧端可能发送的 `fly-up` / `fly-down` 仍可作为普通字符串状态接收，但本机不再产生。速度降到停止阈值后，所有者发布 `sling-moving` 快照，并以 `walk` 一级动作走回本机弹射锚点；抵达后发布 `idle`。锚点仍是所有者本地状态，不发送独立弹弓坐标。该状态语义不改变 v11 消息结构。
 
 网络层当前只强制检查：
 
@@ -278,7 +278,7 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 
 `room.frame` 只允许由中继发送，客户端提交该类型会被忽略。`seq` 是正安全整数；`snapshots` 与 `poses` 必须是数组，接收端分别按 `pet.snapshot` 和 `pet.pose` 的现有规则校验数组元素，每个数组最多接受 256 项。携带 `asset` 的快照不会进入批次，而是继续作为独立 `pet.snapshot` 可靠发送；离散互动、移除通知和游戏事件也不会等待房间刷新窗口。
 
-pethop v4 的 `asset.profile` 携带各状态的逐帧图片路径、逐帧 ellipse/凸 polygon、播放参数和允许转换；图片字节位于同一个 ZIP bundle。v3 profile 仍携带 192×208 单格、8 列 atlas 定义。接收方按 `basePose → v4 状态动画 → v3/v4 回退 → idle` 解析并在本地按 `fps` 播放，同时让当前帧碰撞体参与本地物理和点击测试。碰撞数据不会作为高频字段重复发送；更换任意帧或碰撞体都会改变 bundle 哈希并触发 R2 上传和远端缓存更新。旧的状态级 v4 collider 草案不再接受。
+pethop v5 的 `asset.profile.grid` 声明素材、锚点和碰撞体共用的 `192×208` 逻辑网格。`asset.profile.actions` 的每个动作都包含 `directions`，必须提供默认 `right`，并可显式提供最多八个方向。接收方优先使用目标方向；缺少左侧方向时水平镜像对应右侧方向（若无则镜像 `right`），其他缺失方向复用 `right` 而不旋转。像素与 ellipse offset 或 polygon 点序一起镜像。v4 状态 profile 与 v3 atlas 继续兼容。
 
 `assetHash` 是可选字段：发送端在每个网络状态帧中提供它。它不是完整素材，也不随 Canvas 的本地渲染帧发送。
 
@@ -344,7 +344,7 @@ vy = velocityV × travel.height
     "sessionId": "session_xxx",
     "state": "playing",
     "scenePose": "ski-jump-rise",
-    "basePose": "move-up",
+    "basePose": "jump",
     "transform": {
       "rotation": -0.18,
       "direction": 1,
@@ -373,18 +373,20 @@ vy = velocityV × travel.height
 `scenePose` 由场景定义；`basePose` 必须是：
 
 ```text
-idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
+idle, walk, run, jump, hit, dizzy, sleep, interact
 ```
 
 接收端回退顺序：
 
 1. 同场景实现可以解释 `scenePose`。
 2. 不支持或未进入场景时使用 `basePose`。
-3. 宠物包没有对应动画时，按 v3 回退规则选择移动动画或 `idle`。
+3. 宠物包缺少 `run` 时使用同方向 `walk`；其他缺失动作使用 `idle`。旧包在载入边界已完成一次性名称转换。
 
-`state: "playing"` 表示宠物正在独立场景中游玩，它与场景内部的 `scenePose` 分离。未进入相同会话的客户端使用 `playing` 状态和 `idle` 一级动画显示固定在桌面原位置的宠物；进入相同会话后才使用跑酷或滑雪的 `basePose`、`transform` 与 `sceneSpace`。雪山、雪坡、树、岩石和雪板不会通过此事件发送。
+`state: "playing"` 表示宠物正在独立场景中游玩，它与场景内部的 `scenePose` 分离。未进入相同会话的客户端使用 `playing` 状态和 `idle` 一级动画显示固定在桌面原位置的宠物；进入相同会话后才使用跑酷或滑雪的 `basePose`、`transform` 与 `sceneSpace`。雪山、雪坡、树、岩石和雪板不会通过此事件发送；滑雪板由接收端根据当前滑雪场景和公开姿态本地派生绘制。
 
 `space` 与 `sceneSpace` 是彼此独立的坐标。进入 Runner 或滑雪时，发送端冻结进入前的桌面 `space` 并把速度清零，后续 50 ms 姿态帧不再用场景角色位置改写它；`sceneSpace` 则继续随场景角色移动。若场景使用世界 camera，发送端先把世界姿态投影到 Canvas，并扣除 camera 速度，再相对于场景 viewport 归一化；它不扣除宠物透明轮廓，也不携带绝对桌面像素。接收端在相同 `sceneId + sessionId` 中把 Canvas 点反投影到本机当前 camera 的世界空间后绘制，否则使用冻结的 `space` 显示“游玩中”。本机之后主动加入相同会话时会立即应用最新缓存姿态。
+
+接收端保留最近的姿态样本，并以约 100 ms 展示延迟在相邻样本间插值位置、速度、旋转和透明度；姿态短暂中断时只按速度外推最多 100 ms。相同场景中的归一化位置会在每个渲染帧使用本机当前 camera 重新反投影，避免 camera 连续移动而网络目标仅按 50 ms 更新所造成的周期性回跳。该缓冲使用本机接收时间，不依赖各节点系统时钟同步。
 
 入站监听方验证 `petId/ownerId` 与 `hello` 身份一致，并按 `seq` 拒绝旧姿态；每个姿态仍携带当前 `assetHash`，用于校验动画应该绑定的皮肤。场景公开姿态与普通快照使用同一渲染端远程宠物副本；进入游戏模式后根据位置、姿态和状态变化最快每约 50 ms 发布，无变化时只发送周期关键帧。
 

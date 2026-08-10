@@ -12,6 +12,11 @@
   let updatePromptBounds = null;
   let localAnimations = new Map();
   let localPetStates = {};
+  let localSpriteGrid = {
+    width: 192,
+    height: 208,
+    anchor: { x: 0.5, y: 198 / 208 }
+  };
   let canvasPhysics = null;
   let localProfileLoadToken = 0;
   const localPoseColliders = new Map();
@@ -58,16 +63,38 @@
       name,
       elapsed,
       direction,
-      fallbackImage || localAnimations.get('idle')?.frames[0] || sprite
+      fallbackImage || localAnimations.get('idle-right')?.frames[0] ||
+        localAnimations.get('idle')?.frames[0] || sprite
     );
   }
 
-  function resolveLocalPose(_sceneAnimation, baseAnimation, elapsed = performance.now() / 1000) {
-    return frameFromAnimation(localAnimations, baseAnimation, elapsed, pet.direction);
+  function resolveLocalPose(
+    sceneAnimation,
+    baseAnimation,
+    elapsed = performance.now() / 1000,
+    direction = pet.direction
+  ) {
+    const animation = window.PetStateProfile.resolvePetPoseAnimation(
+      localPetStates,
+      localAnimations,
+      sceneAnimation,
+      baseAnimation,
+      'idle'
+    );
+    return frameFromAnimation(localAnimations, animation, elapsed, direction);
   }
 
-  const PET_RADIUS = 40;
-  const PET_SIZE = 88;
+  function resolveActiveScenePose(sceneAnimation, baseAnimation, elapsed) {
+    const direction = Number(gameRuntime.publicPose()?.transform?.direction) < 0 ? -1 : 1;
+    return resolveLocalPose(sceneAnimation, baseAnimation, elapsed, direction);
+  }
+
+  const PET_RADIUS = 58;
+  // Grid pixels describe animation geometry; packages normalize visible occupancy.
+  // Keep the shared desktop cell stable so switching pets does not resize the world.
+  const PET_SIZE = 128;
+  const PET_RENDER_HEIGHT = PET_SIZE;
+  const PET_RENDER_WIDTH = PET_SIZE * 192 / 208;
   const PET_COLLIDER_PADDING = 2;
   const MAX_PULL = 150;
   const GRAVITY = 920;
@@ -75,105 +102,16 @@
   const SLING_LAUNCH_MULTIPLIER = 20;
   const SLING_DAMPING_AT_60HZ = 0.99;
   const SLING_STOP_SPEED = 55;
+  const SLING_RETURN_SPEED = 200;
   const PUNCH_KNOCKBACK_DURATION = 0.34;
   const PUNCH_RETURN_SPEED = 72;
 
-  const State = Object.freeze({
-    SLING_READY: 'sling-ready',
-    SLING_MOVING: 'sling-moving',
-    AIM_LEFT: 'aim-left',
-    AIM_RIGHT: 'aim-right',
-    AIM_UP: 'aim-up',
-    DRAG_HOLD: 'drag-hold',
-    DRAG_LEFT: 'drag-left',
-    DRAG_RIGHT: 'drag-right',
-    DRAG_UP: 'drag-up',
-    DRAG_DOWN: 'drag-down',
-    FLY_RISE_LEFT: 'fly-rise-left',
-    FLY_RISE_RIGHT: 'fly-rise-right',
-    FLY_FALL_LEFT: 'fly-fall-left',
-    FLY_FALL_RIGHT: 'fly-fall-right',
-    FLY_LEFT: 'fly-left',
-    FLY_RIGHT: 'fly-right',
-    FLY_UP: 'fly-up',
-    FLY_DOWN: 'fly-down',
-    IMPACT: 'impact',
-    LANDING: 'landing',
-    IDLE: 'idle',
-    WALK_LEFT: 'walk-left',
-    WALK_RIGHT: 'walk-right',
-    WALL_CLING_LEFT: 'wall-cling-left',
-    WALL_CLING_RIGHT: 'wall-cling-right',
-    PUNCHED_LEFT: 'punched-left',
-    PUNCHED_RIGHT: 'punched-right',
-    HEART: 'heart',
-    DIZZY: 'dizzy',
-    SLEEP: 'sleep',
-    PLAYING: 'playing'
-  });
-
-  const stateLabels = Object.freeze({
-    [State.SLING_READY]: '等待发射',
-    [State.SLING_MOVING]: '返回弹射起点',
-    [State.AIM_LEFT]: '瞄准左侧',
-    [State.AIM_RIGHT]: '瞄准右侧',
-    [State.AIM_UP]: '向上蓄力',
-    [State.DRAG_HOLD]: '被抓住',
-    [State.DRAG_LEFT]: '向左拖动',
-    [State.DRAG_RIGHT]: '向右拖动',
-    [State.DRAG_UP]: '向上拖动',
-    [State.DRAG_DOWN]: '向下拖动',
-    [State.FLY_RISE_LEFT]: '向左上升',
-    [State.FLY_RISE_RIGHT]: '向右上升',
-    [State.FLY_FALL_LEFT]: '向左下落',
-    [State.FLY_FALL_RIGHT]: '向右下落',
-    [State.FLY_LEFT]: '向左移动',
-    [State.FLY_RIGHT]: '向右移动',
-    [State.FLY_UP]: '向上移动',
-    [State.FLY_DOWN]: '向下移动',
-    [State.IMPACT]: '碰撞反弹',
-    [State.LANDING]: '落地缓冲',
-    [State.IDLE]: '原地待机',
-    [State.WALK_LEFT]: '向左爬行',
-    [State.WALK_RIGHT]: '向右爬行',
-    [State.WALL_CLING_LEFT]: '抓住左侧屏幕边缘',
-    [State.WALL_CLING_RIGHT]: '抓住右侧屏幕边缘',
-    [State.PUNCHED_LEFT]: '被锤向左',
-    [State.PUNCHED_RIGHT]: '被锤向右',
-    [State.HEART]: '爱心反应',
-    [State.DIZZY]: '眩晕',
-    [State.SLEEP]: '睡眠',
-    [State.PLAYING]: '游玩中'
-  });
-
-  const airborneStates = new Set([
-    State.FLY_RISE_LEFT,
-    State.FLY_RISE_RIGHT,
-    State.FLY_FALL_LEFT,
-    State.FLY_FALL_RIGHT,
-    State.FLY_LEFT,
-    State.FLY_RIGHT,
-    State.FLY_UP,
-    State.FLY_DOWN,
-    State.IMPACT
-  ]);
-
-  const slingshotFlightStates = new Set([
-    State.FLY_LEFT,
-    State.FLY_RIGHT,
-    State.FLY_UP,
-    State.FLY_DOWN
-  ]);
-
-  const aimingStates = new Set([State.AIM_LEFT, State.AIM_RIGHT, State.AIM_UP]);
-  const wallClingStates = new Set([State.WALL_CLING_LEFT, State.WALL_CLING_RIGHT]);
-  const draggingStates = new Set([
-    State.DRAG_HOLD,
-    State.DRAG_LEFT,
-    State.DRAG_RIGHT,
-    State.DRAG_UP,
-    State.DRAG_DOWN
-  ]);
+  const { State, stateLabels, groups: stateGroups } = window.PetStateModel;
+  const airborneStates = stateGroups.airborne;
+  const slingshotFlightStates = stateGroups.slingshotFlight;
+  const aimingStates = stateGroups.aiming;
+  const wallClingStates = stateGroups.wallCling;
+  const draggingStates = stateGroups.dragging;
 
   let desktop = {
     x: 0,
@@ -199,6 +137,7 @@
   let previousPointer = { x: 0, y: 0 };
   let settleTime = 0;
   let petHovered = false;
+  let petHoverStartedAt = 0;
   let updatePromptHovered = false;
   let remoteHovered = null;
   let networkSequence = 0;
@@ -344,14 +283,10 @@
 
     syncAirborne() {
       if (slingshotActive && slingshotLaunched) {
-        const horizontal = Math.abs(pet.vx) >= Math.abs(pet.vy);
-        if (horizontal) pet.direction = pet.vx < 0 ? -1 : 1;
-        else if (Math.abs(pet.vx) > 0.01) pet.direction = pet.vx < 0 ? -1 : 1;
+        if (pet.vx !== 0) pet.direction = pet.vx < 0 ? -1 : 1;
         this.transition(
-          horizontal
-            ? (pet.vx < 0 ? State.FLY_LEFT : State.FLY_RIGHT)
-            : (pet.vy < 0 ? State.FLY_UP : State.FLY_DOWN),
-          'slingshot-velocity-direction'
+          pet.direction < 0 ? State.FLY_LEFT : State.FLY_RIGHT,
+          'slingshot-horizontal-direction'
         );
         return;
       }
@@ -375,7 +310,7 @@
     ...options,
     viewport: () => selectedDisplay(),
     sprite,
-    resolvePose: resolveLocalPose,
+    resolvePose: resolveActiveScenePose,
     onFinish: (result) => gameRuntime.emit('state', {
       phase: 'player-hit',
       score: result.score,
@@ -388,7 +323,7 @@
       ...options,
       viewport: () => selectedDisplay(),
       sprite,
-      resolvePose: resolveLocalPose,
+      resolvePose: resolveActiveScenePose,
       onPlayerDeath: (result) => gameRuntime.emit('state', {
         phase: 'player-death',
         score: result.score,
@@ -416,6 +351,8 @@
   const petCanvasRenderer = new window.PetCanvasRenderer.PetCanvasRenderer({
     context: ctx,
     petSize: PET_SIZE,
+    petWidth: PET_RENDER_WIDTH,
+    petHeight: PET_RENDER_HEIGHT,
     states: State,
     stateLabels,
     airborneStates,
@@ -423,6 +360,8 @@
     basePoseForState,
     getActiveScene: () => gameRuntime.active,
     isSameSceneSession: window.PetGameRuntime.isSameSceneSession,
+    drawSceneAccessory: (context, remote) =>
+      gameRuntime.drawRemoteAccessory(context, remote),
     sceneLabelForId: gameLabel
   });
   const worldCamera = new window.PetCanvasEngine.CanvasCamera();
@@ -451,14 +390,21 @@
   const spriteEngine = new window.PetAnimation.SpriteEngine({
     isDebugEnabled: () => desktop.developmentMode === true,
     getSprites: () => {
-      if (gameRuntime.active?.gameId === 'default') {
-        return [{ shape: canvasPhysics.shapeFor(pet) }];
-      }
       const pose = gameRuntime.publicPose();
-      return pose?.transform ? [{ transform: pose.transform, collider: pose.collider }] : [];
+      const spriteGeometry = pose?.transform ? {
+        transform: pose.transform,
+        grid: localSpriteGrid,
+        anchor: localSpriteGrid.anchor
+      } : null;
+      if (gameRuntime.active?.gameId === 'default') {
+        return spriteGeometry
+          ? [{ ...spriteGeometry, shape: canvasPhysics.shapeFor(pet) }]
+          : [];
+      }
+      return spriteGeometry ? [{ ...spriteGeometry, collider: pose.collider }] : [];
     },
-    drawCollisionShape: (shape, enabled) =>
-      petCanvasRenderer.drawDevelopmentCollisionShape(shape, enabled)
+    drawDebugSprite: (geometry, enabled) =>
+      petCanvasRenderer.drawDevelopmentSpriteGeometry(geometry, enabled)
   });
 
   function isSpecialSceneActive() {
@@ -484,7 +430,7 @@
 
   function startGameMode(gameId, options = {}) {
     pointerMode = null;
-    petHovered = false;
+    setPetHovered(false);
     syncPetCursor();
     setInteractive(true);
     window.desktopPet.setGameInputMode(true);
@@ -565,8 +511,10 @@
     for (const [vx, vy, expected] of [
       [-200, 40, State.FLY_LEFT],
       [200, 40, State.FLY_RIGHT],
-      [40, -200, State.FLY_UP],
-      [40, 200, State.FLY_DOWN]
+      [-40, -200, State.FLY_LEFT],
+      [40, 200, State.FLY_RIGHT],
+      [-0.001, -200, State.FLY_LEFT],
+      [0.001, 200, State.FLY_RIGHT]
     ]) {
       pet.vx = vx;
       pet.vy = vy;
@@ -679,15 +627,15 @@
     }
     if (right < left || bottom < top) return null;
 
-    const scaleX = PET_SIZE / outlineCanvas.width;
-    const scaleY = PET_SIZE / outlineCanvas.height;
+    const scaleX = PET_RENDER_WIDTH / outlineCanvas.width;
+    const scaleY = PET_RENDER_HEIGHT / outlineCanvas.height;
     return {
       radiusX: Math.min(
-        PET_SIZE / 2,
+        PET_RENDER_WIDTH / 2,
         (right - left + 1) * scaleX / 2 + PET_COLLIDER_PADDING
       ),
       radiusY: Math.min(
-        PET_SIZE / 2,
+        PET_RENDER_HEIGHT / 2,
         (bottom - top + 1) * scaleY / 2 + PET_COLLIDER_PADDING
       ),
       offsetX: ((left + right + 1) / 2 - outlineCanvas.width / 2) * scaleX,
@@ -722,23 +670,24 @@
 
   function syncActivePetCollider() {
     if (!canvasPhysics) return;
-    const profileState = basePoseForState(fsm.state);
+    const profileState = displayBasePoseForState(fsm.state);
     const animationName = window.PetStateProfile.animationForPetState(
       localPetStates,
       profileState,
-      profileState || 'idle'
+      profileState || 'idle',
+      pet.direction
     );
     const normalizedCollider = window.PetAnimation.colliderFromAnimation(
       localAnimations,
       animationName,
-      fsm.age,
+      displayPoseAge(),
       pet.direction,
       localPetStates?.[profileState]?.collider || window.PetStateProfile.DEFAULT_COLLIDER
     );
     canvasPhysics.setCollider(window.PetStateProfile.scalePetCollider(
       normalizedCollider,
-      PET_SIZE,
-      PET_SIZE
+      PET_RENDER_WIDTH,
+      PET_RENDER_HEIGHT
     ));
   }
 
@@ -748,7 +697,8 @@
     remote.animationName = window.PetStateProfile.animationForPetState(
       remote.profileStates,
       profileState,
-      profileState || 'idle'
+      profileState || 'idle',
+      remote.direction
     );
     const animationElapsed = remote.animationElapsedOffset +
       (performance.now() - remote.animationStartedAt) / 1000;
@@ -761,8 +711,8 @@
     );
     remote.activeCollider = window.PetStateProfile.scalePetCollider(
       normalizedCollider,
-      PET_SIZE,
-      PET_SIZE
+      PET_RENDER_WIDTH,
+      PET_RENDER_HEIGHT
     );
   }
 
@@ -921,18 +871,19 @@
       remote.statusLabel = '正在切换宠物…';
       remote.statusExpiresAt = performance.now() + 15000;
     }
+    const runtimeProfile = window.PetStateProfile.canonicalRuntimeProfile(asset.profile);
     const loadAnimations = asset.mimeType === 'application/zip'
-      ? loadAnimationSet(asset.profile, loadImageSource)
+      ? loadAnimationSet(runtimeProfile, loadImageSource)
       : loadImageSource(asset.dataUrl).then((image) => {
         remote.image = image;
-        return buildAnimationSet(image, asset.profile);
+        return buildAnimationSet(image, runtimeProfile);
       });
     loadAnimations.then((animations) => {
       if (remote.pendingAssetHash !== assetHash) return;
       remote.assetHash = assetHash;
       remote.pendingAssetHash = null;
       remote.animations = animations;
-      remote.profileStates = asset.profile?.states || {};
+      remote.profileStates = runtimeProfile?.states || {};
       const colliders = [...remote.animations.values()]
         .flatMap((animation) => animation.frames)
         .map((frame) => measureImageCollider(frame))
@@ -977,10 +928,22 @@
     if (!profile?.pet?.dataUrl) return;
     const loadToken = ++localProfileLoadToken;
     localPoseColliders.clear();
-    localPetStates = profile.pet.states || {};
+    const runtimePet = window.PetStateProfile.canonicalRuntimeProfile(profile.pet);
+    localPetStates = runtimePet.states || {};
+    const profileSprite = runtimePet.sprite || {};
+    const anchorX = Number(profileSprite.anchor?.x);
+    const anchorY = Number(profileSprite.anchor?.y);
+    localSpriteGrid = {
+      width: Math.max(1, Number(profileSprite.cellWidth) || 192),
+      height: Math.max(1, Number(profileSprite.cellHeight) || 208),
+      anchor: {
+        x: Math.max(0, Math.min(1, Number.isFinite(anchorX) ? anchorX : 0.5)),
+        y: Math.max(0, Math.min(1, Number.isFinite(anchorY) ? anchorY : 198 / 208))
+      }
+    };
     syncActivePetCollider();
-    if (profile.formatVersion === 4) {
-      loadAnimationSet(profile.pet, loadImageSource).then((animations) => {
+    if (profile.formatVersion === 4 || profile.formatVersion === 5) {
+      loadAnimationSet(runtimePet, loadImageSource).then((animations) => {
         if (loadToken !== localProfileLoadToken) return;
         localAnimations = animations;
         for (const [name, animation] of localAnimations) {
@@ -996,7 +959,7 @@
     }
     sprite.addEventListener('load', () => {
       if (loadToken !== localProfileLoadToken) return;
-      localAnimations = buildAnimationSet(sprite, profile.pet);
+      localAnimations = buildAnimationSet(sprite, runtimePet);
       for (const [name, animation] of localAnimations) {
         for (const [index, frame] of animation.frames.entries()) {
           updateLocalPoseCollider(`${name}:${index}`, frame);
@@ -1011,7 +974,13 @@
   }
 
   function publishNetworkSnapshot(now) {
-    const space = pointToNetworkSpace(pet.x, pet.y, pet.vx, pet.vy);
+    const motionPaused = hoverInteractionPaused();
+    const space = pointToNetworkSpace(
+      pet.x,
+      pet.y,
+      motionPaused ? 0 : pet.vx,
+      motionPaused ? 0 : pet.vy
+    );
     let topologyChanged = false;
     if (networkTopologyDirty || !networkTopology) {
       networkTopology = {
@@ -1231,19 +1200,41 @@
   }
 
   function finishSlingshotFlight() {
-    const anchor = launchAnchor();
-    pet.x = anchor.x;
-    pet.y = anchor.y;
-    pet.prevX = anchor.x;
-    pet.prevY = anchor.y;
     pet.vx = 0;
     pet.vy = 0;
     pet.flightAge = 0;
     pet.rotation = 0;
     settleTime = 0;
-    slingshotActive = false;
     slingshotLaunched = false;
-    fsm.transition(State.IDLE, 'slingshot-teleport-return');
+    fsm.transition(State.SLING_MOVING, 'slingshot-walk-return');
+  }
+
+  function updateSlingshotReturn(dt) {
+    const anchor = launchAnchor();
+    const dx = anchor.x - pet.x;
+    const dy = anchor.y - pet.y;
+    const distance = Math.hypot(dx, dy);
+    const step = SLING_RETURN_SPEED * dt;
+    pet.prevX = pet.x;
+    pet.prevY = pet.y;
+    pet.rotation = 0;
+
+    if (distance <= step || distance < 0.5) {
+      pet.x = anchor.x;
+      pet.y = anchor.y;
+      pet.vx = 0;
+      pet.vy = 0;
+      slingshotActive = false;
+      fsm.transition(State.IDLE, 'slingshot-walk-returned');
+      return;
+    }
+
+    const scale = SLING_RETURN_SPEED / distance;
+    pet.vx = dx * scale;
+    pet.vy = dy * scale;
+    if (Math.abs(dx) >= 0.5) pet.direction = dx < 0 ? -1 : 1;
+    pet.x += pet.vx * dt;
+    pet.y += pet.vy * dt;
   }
 
   function launch(vx, vy) {
@@ -1280,12 +1271,19 @@
     window.desktopPet.setInteractive(value);
   }
 
+  function setPetHovered(value) {
+    const next = Boolean(value);
+    if (next && !petHovered) petHoverStartedAt = performance.now();
+    petHovered = next;
+  }
+
   function syncPetCursor() {
     const root = document.documentElement;
     const cursorEnabled = !isKeyboardGameActive();
+    const pointerAction = window.PetStateModel.capabilitiesFor(fsm.state).pointerAction;
     root.classList.toggle(
       'pet-cursor-hover',
-      cursorEnabled && !updatePromptHovered && petHovered && !pointerMode
+      cursorEnabled && !updatePromptHovered && petHovered && !pointerMode && Boolean(pointerAction)
     );
     root.classList.toggle(
       'pet-cursor-grabbing',
@@ -1302,9 +1300,11 @@
     previousPointer.y = event.clientY;
 
     if (!petHitTest(event.clientX, event.clientY)) return;
+    const pointerAction = window.PetStateModel.capabilitiesFor(fsm.state).pointerAction;
+    if (!pointerAction) return;
     dragOffset.x = event.clientX - pet.x;
     dragOffset.y = event.clientY - pet.y;
-    if (fsm.state === State.SLING_READY) {
+    if (pointerAction === 'aim') {
       pointerMode = 'aim';
       fsm.transition(State.AIM_UP, 'aim-start');
     } else {
@@ -1373,14 +1373,15 @@
       }
     }
     pointerMode = null;
-    petHovered = petHitTest(event.clientX, event.clientY);
+    setPetHovered(petHitTest(event.clientX, event.clientY));
+    if (petHovered) petHoverStartedAt = performance.now();
     syncPetCursor();
     setInteractive(hitTest(event.clientX, event.clientY));
   }
 
   window.addEventListener('mousemove', (event) => {
     if (isKeyboardGameActive()) {
-      petHovered = false;
+      setPetHovered(false);
       updatePromptHovered = false;
       remoteHovered = null;
       syncPetCursor();
@@ -1388,7 +1389,7 @@
       return;
     }
     updatePromptHovered = updatePromptHitTest(event.clientX, event.clientY);
-    petHovered = petHitTest(event.clientX, event.clientY);
+    setPetHovered(petHitTest(event.clientX, event.clientY));
     remoteHovered = remotePetAt(event.clientX, event.clientY)?.petId || null;
     if (pointerMode) updatePointer(event);
     else setInteractive(updatePromptHovered || petHovered || Boolean(remoteHovered));
@@ -1725,6 +1726,13 @@
   }
 
   function updateDefaultDesktopTick(dt) {
+    if (hoverInteractionPaused()) {
+      pet.prevX = pet.x;
+      pet.prevY = pet.y;
+      syncActivePetCollider();
+      return;
+    }
+
     const walkingBeforeUpdate = fsm.state === State.WALK_LEFT || fsm.state === State.WALK_RIGHT;
     const walkingDirection = pet.direction;
     const punchRecoveringBeforeUpdate = Boolean(punchReturnTarget);
@@ -1738,6 +1746,7 @@
       if (pet.reactionAirborne) updateAirborne(dt);
       else if (fsm.age > 1.15) fsm.transition(State.IDLE, 'heart-complete');
     } else if (airborneStates.has(fsm.state)) updateAirborne(dt);
+    else if (fsm.state === State.SLING_MOVING) updateSlingshotReturn(dt);
     else if (!aimingStates.has(fsm.state) && !draggingStates.has(fsm.state) &&
       fsm.state !== State.SLING_READY && fsm.state !== State.SLING_MOVING) {
       updateGrounded(dt);
@@ -1764,18 +1773,20 @@
   }
 
   function defaultDesktopPublicPose() {
+    const basePose = displayBasePoseForState(fsm.state);
+    const motionPaused = hoverInteractionPaused();
     return {
       scenePose: desktopPoseForState(fsm.state),
-      basePose: basePoseForState(fsm.state),
+      basePose,
       transform: {
         x: pet.x,
         y: pet.y,
-        vx: pet.vx,
-        vy: pet.vy,
+        vx: motionPaused ? 0 : pet.vx,
+        vy: motionPaused ? 0 : pet.vy,
         rotation: poseForState(performance.now()).rotation,
         direction: pet.direction,
-        width: PET_SIZE,
-        height: PET_SIZE,
+        width: PET_RENDER_WIDTH,
+        height: PET_RENDER_HEIGHT,
         opacity: 1
       }
     };
@@ -1804,7 +1815,6 @@
 
   function isLaunchState(state) {
     return state === State.SLING_READY ||
-      state === State.SLING_MOVING ||
       aimingStates.has(state);
   }
 
@@ -1924,7 +1934,6 @@
       pose.rotation = Math.sin(t * 16) * 0.12;
       pose.bob = Math.sin(t * 8) * 2;
     } else if (fsm.state === State.SLEEP) {
-      pose.rotation = -0.08;
       pose.sy = 0.96 + Math.sin(t * 1.6) * 0.015;
     } else if (fsm.state === State.LANDING) {
       const settle = Math.exp(-fsm.age * 7);
@@ -1934,13 +1943,7 @@
     } else if (fsm.state === State.IDLE) {
       pose.sy = 1 + Math.sin(t * 2.3) * 0.02;
       pose.bob = Math.sin(t * 2.3) * 1.2;
-    } else if (fsm.state === State.WALK_LEFT || fsm.state === State.WALK_RIGHT) {
-      pose.rotation = Math.sin(t * 10) * 0.06 * pet.direction;
-      pose.bob = -Math.abs(Math.sin(t * 10)) * 3;
-      pose.sx = 1.03;
-      pose.sy = 0.97;
     } else if (wallClingStates.has(fsm.state)) {
-      pose.rotation = (fsm.state === State.WALL_CLING_LEFT ? -1 : 1) * 0.035;
       pose.bob = Math.sin(t * 3.6) * 1.2;
     }
 
@@ -1953,18 +1956,14 @@
 
   function basePoseForState(state) {
     if (state === State.WALK_LEFT || state === State.DRAG_LEFT || state === State.AIM_LEFT) {
-      return 'move-left';
+      return 'walk';
     }
     if (state === State.WALK_RIGHT || state === State.DRAG_RIGHT || state === State.AIM_RIGHT) {
-      return 'move-right';
+      return 'walk';
     }
-    if (state === State.FLY_LEFT) return 'move-left';
-    if (state === State.FLY_RIGHT) return 'move-right';
-    if (state === State.FLY_UP) return 'move-up';
-    if (state === State.FLY_DOWN) return 'move-down';
-    if (state === State.FLY_RISE_LEFT || state === State.FLY_RISE_RIGHT ||
-        state === State.FLY_FALL_LEFT || state === State.FLY_FALL_RIGHT) return 'move-up';
-    if (state === State.DRAG_DOWN) return 'move-down';
+    if (slingshotFlightStates.has(state)) return 'walk';
+    if (airborneStates.has(state)) return 'jump';
+    if (state === State.DRAG_DOWN) return 'walk';
     if (state === State.DRAG_UP || state === State.AIM_UP) return 'idle';
     if (state === State.IMPACT ||
         state === State.PUNCHED_LEFT || state === State.PUNCHED_RIGHT) return 'hit';
@@ -1972,21 +1971,44 @@
     if (state === State.DIZZY) return 'dizzy';
     if (state === State.SLEEP) return 'sleep';
     if (state === State.LANDING || state === State.SLING_MOVING) {
-      return pet.direction < 0 ? 'move-left' : 'move-right';
+      return 'walk';
     }
     return 'idle';
   }
 
   function desktopPoseForState(state) {
-    const profileState = basePoseForState(state);
+    const profileState = displayBasePoseForState(state);
     return window.PetStateProfile.animationForPetState(
       localPetStates,
       profileState,
-      'idle'
+      'idle',
+      pet.direction
     );
   }
 
-  function drawLocalDisplayName(x, y, renderHeight = PET_SIZE) {
+  function interactionPoseActive() {
+    if (!localPetStates?.interact) return false;
+    const capabilities = window.PetStateModel.capabilitiesFor(fsm.state);
+    return (capabilities.hoverPose && petHovered && !pointerMode) ||
+      (capabilities.dragPose && pointerMode === 'pet');
+  }
+
+  function hoverInteractionPaused() {
+    const capabilities = window.PetStateModel.capabilitiesFor(fsm.state);
+    return capabilities.pauseOnHover && interactionPoseActive() && !pointerMode;
+  }
+
+  function displayBasePoseForState(state) {
+    return interactionPoseActive() ? 'interact' : basePoseForState(state);
+  }
+
+  function displayPoseAge() {
+    return interactionPoseActive()
+      ? Math.max(0, (performance.now() - petHoverStartedAt) / 1000)
+      : fsm.age;
+  }
+
+  function drawLocalDisplayName(x, y, renderHeight = PET_RENDER_HEIGHT) {
     petCanvasRenderer.drawLocalDisplayName(localDisplayName, x, y, renderHeight);
     updatePromptBounds = desktopUpdateStatus.available
       ? petCanvasRenderer.drawLocalUpdatePrompt(
@@ -1999,10 +2021,11 @@
   }
 
   function drawPet(now) {
+    const basePose = displayBasePoseForState(fsm.state);
     const image = resolveLocalPose(
       desktopPoseForState(fsm.state),
-      basePoseForState(fsm.state),
-      fsm.age
+      basePose,
+      displayPoseAge()
     );
     const pose = poseForState(now);
     petCanvasRenderer.drawLocalPet({
@@ -2049,7 +2072,7 @@
     window.__petDebug.launchObjectVisible = slingshotActive && isLaunchState(fsm.state);
     window.__petDebug.slingshotActive = slingshotActive;
     window.__petDebug.slingshotFlightModel = 'ballistic';
-    window.__petDebug.slingshotReturnMode = 'teleport';
+    window.__petDebug.slingshotReturnMode = 'walk';
     window.__petDebug.ballisticSelfTestPassed = ballisticSelfTestPassed;
     window.__petDebug.trajectoryGuideVisible = false;
     window.__petDebug.launchPoint = { x: launchAnchorPoint.x, y: launchAnchorPoint.y };

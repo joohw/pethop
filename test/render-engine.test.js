@@ -2,20 +2,107 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { CanvasRenderEngine } = require('../src/engine/render');
 const {
+  DEBUG_SPRITE_COLORS,
   SpriteEngine,
   animationFrameIndex,
   colliderFromAnimation,
   colliderFromSprite,
+  debugGeometryFromSprite,
   fallbackAnimationName,
+  flipColliderX,
   frameFromAnimation,
   previewFrameFromAnimation
 } = require('../src/engine/sprite');
 const {
+  INTERPOLATION_DELAY_MS,
+  MAX_EXTRAPOLATION_MS,
   RemotePetPresentationSystem,
   completeRemoteAssetStatus,
-  failRemoteAssetStatus
+  failRemoteAssetStatus,
+  sampleMotion
 } = require('../src/remote-pet-system');
 const { PetCanvasRenderer } = require('../src/pet-canvas-renderer');
+
+test('desktop pet renderer preserves the declared logical-grid aspect ratio', () => {
+  const drawCalls = [];
+  const noop = () => {};
+  const renderer = new PetCanvasRenderer({
+    context: {
+      save: noop,
+      restore: noop,
+      translate: noop,
+      rotate: noop,
+      scale: noop,
+      drawImage: (...args) => drawCalls.push(args)
+    },
+    petSize: 128,
+    petWidth: 128 * 192 / 208,
+    petHeight: 128,
+    states: {},
+    stateLabels: {},
+    airborneStates: new Set(),
+    frameFromAnimation: () => null,
+    basePoseForState: () => 'idle',
+    getActiveScene: () => null,
+    isSameSceneSession: () => false
+  });
+  renderer.drawLocalPet({
+    image: { width: 192, height: 208 },
+    pet: { x: 40, y: 50 },
+    pose: { bob: 0, rotation: 0, flip: false, sx: 1, sy: 1 },
+    displayName: '',
+    showName: false
+  });
+  assert.deepEqual(drawCalls[0].slice(1), [
+    -(128 * 192 / 208) / 2,
+    -64,
+    128 * 192 / 208,
+    128
+  ]);
+});
+
+test('remote desktop wandering stays upright', () => {
+  const rotations = [];
+  const noop = () => {};
+  const renderer = new PetCanvasRenderer({
+    context: {
+      save: noop,
+      restore: noop,
+      translate: noop,
+      rotate: (rotation) => rotations.push(rotation),
+      scale: noop,
+      drawImage: noop
+    },
+    petSize: 128,
+    states: { WALK_LEFT: 'walk-left', WALK_RIGHT: 'walk-right' },
+    stateLabels: {},
+    airborneStates: new Set(),
+    frameFromAnimation: () => ({ width: 128, height: 128 }),
+    basePoseForState: () => 'walk',
+    getActiveScene: () => ({ gameId: 'default' }),
+    isSameSceneSession: () => false
+  });
+  renderer.drawBadge = () => null;
+  renderer.drawRemotePets(new Map([['pet-b', {
+    petId: 'pet-b',
+    state: 'walk-left',
+    x: 40,
+    y: 50,
+    vx: -36,
+    vy: 0,
+    direction: -1,
+    hit: 0,
+    opacity: 1,
+    publicRotation: null,
+    presentationMode: 'desktop',
+    animations: new Map(),
+    animationElapsedOffset: 0,
+    animationStartedAt: performance.now(),
+    image: { width: 128, height: 128 }
+  }]]), performance.now());
+
+  assert.deepEqual(rotations, [0]);
+});
 
 function createRemoteSystem({ now = () => 0 } = {}) {
   const poses = new Map();
@@ -153,19 +240,81 @@ test('sprite engine derives and draws scene colliders independently of game mode
   }), { type: 'ellipse', x: 10, y: 20, radiusX: 25, radiusY: 15, rotation: 0 });
 });
 
+test('sprite engine natively derives logical grid and anchor geometry', () => {
+  const geometries = [];
+  const sprite = {
+    transform: { x: 100, y: 80, width: 60, height: 40, direction: 1 },
+    grid: {
+      width: 192,
+      height: 208,
+      anchor: { x: 0.5, y: 0.95 }
+    },
+    collider: { radiusX: 20, radiusY: 12, offsetX: 0, offsetY: 2 }
+  };
+  const spriteEngine = new SpriteEngine({
+    isDebugEnabled: () => true,
+    getSprites: () => [sprite],
+    drawDebugSprite: (geometry) => {
+      geometries.push(geometry);
+      return true;
+    }
+  });
+
+  assert.equal(spriteEngine.drawDebug({}), 1);
+  assert.deepEqual(geometries, [debugGeometryFromSprite(sprite)]);
+  assert.deepEqual(geometries[0].grid.points, [
+    { x: 70, y: 60 },
+    { x: 130, y: 60 },
+    { x: 130, y: 100 },
+    { x: 70, y: 100 }
+  ]);
+  assert.deepEqual(geometries[0].grid.anchor, { x: 100, y: 98 });
+  assert.equal(geometries[0].grid.logicalWidth, 192);
+  assert.equal(geometries[0].grid.logicalHeight, 208);
+});
+
 test('animation runtime resolves stable fallbacks and playback frames', () => {
   const animations = new Map([
     ['idle', { fps: 1, playback: 'loop', frames: ['idle-0'] }],
-    ['move-right', { fps: 2, playback: 'loop', frames: ['walk-0', 'walk-1'] }],
+    ['walk-right', { fps: 2, playback: 'loop', frames: ['walk-0', 'walk-1'] }],
+    ['walk-left', { fps: 2, playback: 'loop', frames: ['left-0', 'left-1'] }],
+    ['jump-up-left', { fps: 2, playback: 'once-hold', frames: ['jump-diagonal'] }],
     ['hit', { fps: 4, playback: 'once', frames: ['hit-0', 'hit-1'] }]
   ]);
 
-  assert.equal(fallbackAnimationName('move-left', animations, -1), 'move-right');
-  assert.equal(fallbackAnimationName('move-up', animations, 1), 'move-right');
+  assert.equal(fallbackAnimationName('walk', animations, -1), 'walk-left');
+  assert.equal(fallbackAnimationName('run', animations, 1), 'walk-right');
+  assert.equal(fallbackAnimationName('jump', animations, 'up-left'), 'jump-up-left');
   assert.equal(fallbackAnimationName('unknown', animations, 1), 'idle');
-  assert.equal(frameFromAnimation(animations, 'move-right', 0.6), 'walk-1');
+  assert.equal(fallbackAnimationName(null, animations, 1), 'idle');
+  assert.equal(frameFromAnimation(animations, 'walk', 0.6), 'walk-1');
   assert.equal(frameFromAnimation(animations, 'hit', 10), 'hit-1');
   assert.equal(frameFromAnimation(new Map(), 'idle', 0, 1, 'fallback'), 'fallback');
+});
+
+test('runtime fallback stays within canonical action and resource names', () => {
+  const animations = new Map([
+    ['idle', { frames: ['idle'] }],
+    ['walk-right', { frames: ['walk'] }],
+    ['walk-left', { frames: ['walk-left'] }],
+    ['jump', { frames: ['jump'] }]
+  ]);
+  assert.equal(fallbackAnimationName('run', animations), 'walk-right');
+  assert.equal(fallbackAnimationName('walk', animations, -1), 'walk-left');
+  assert.equal(fallbackAnimationName('jump', animations), 'jump');
+  assert.equal(fallbackAnimationName('move-right', animations), 'idle');
+  assert.deepEqual(flipColliderX({
+    type: 'ellipse', radiusX: 0.3, radiusY: 0.4, offsetX: 0.12, offsetY: 0.03
+  }), {
+    type: 'ellipse', radiusX: 0.3, radiusY: 0.4, offsetX: -0.12, offsetY: 0.03
+  });
+  assert.deepEqual(flipColliderX({
+    type: 'polygon',
+    points: [{ x: -0.4, y: -0.3 }, { x: 0.2, y: -0.3 }, { x: 0.3, y: 0.4 }]
+  }), {
+    type: 'polygon',
+    points: [{ x: -0.3, y: 0.4 }, { x: -0.2, y: -0.3 }, { x: 0.4, y: -0.3 }]
+  });
 });
 
 test('sprite preview resolves atlas and independent frames with optional collider geometry', () => {
@@ -353,6 +502,48 @@ test('canvas renderer draws the active collision ellipse only in development mod
   ]);
 });
 
+test('canvas renderer draws sprite grid, anchor, and collider debug geometry', () => {
+  const strokes = [];
+  const noop = () => {};
+  const context = {
+    save: noop,
+    restore: noop,
+    beginPath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    closePath: noop,
+    stroke: () => strokes.push(context.strokeStyle),
+    fill: noop,
+    arc: noop,
+    ellipse: noop,
+    setLineDash: noop
+  };
+  const renderer = new PetCanvasRenderer({ context });
+
+  assert.equal(renderer.drawDevelopmentSpriteGeometry({
+    grid: {
+      points: [
+        { x: 70, y: 60 },
+        { x: 130, y: 60 },
+        { x: 130, y: 100 },
+        { x: 70, y: 100 }
+      ],
+      anchor: { x: 100, y: 98 }
+    },
+    collider: { x: 100, y: 82, radiusX: 20, radiusY: 12, rotation: 0 }
+  }, true), true);
+  assert.deepEqual(strokes, ['#ffd54f', '#ff5252', '#00e5ff']);
+});
+
+test('sprite debug palette is the shared source for world and management previews', () => {
+  assert.deepEqual(DEBUG_SPRITE_COLORS, {
+    grid: '#ffd54f',
+    anchor: '#ff5252',
+    collider: '#00e5ff',
+    colliderFill: 'rgba(0, 229, 255, 0.1)'
+  });
+});
+
 test('remote presentation switches the same cached pose from desktop to scene space', () => {
   const poses = new Map();
   const poseBuffer = {
@@ -404,7 +595,7 @@ test('remote presentation switches the same cached pose from desktop to scene sp
     sceneId: 'runner',
     sessionId: 'shared',
     scenePose: 'runner-ground',
-    basePose: 'move-right',
+    basePose: 'run',
     transform: { direction: 1, rotation: 0, opacity: 1 },
     space: { u: 0.1, v: 0.2 },
     sceneSpace: { u: 0.8, v: 0.7 }
@@ -441,6 +632,77 @@ test('remote presentation switches the same cached pose from desktop to scene sp
   }), true);
   assert.equal(system.pets.get('pet-b').statusLabel, '正在切换宠物…');
   assert.equal(system.pets.get('pet-b').statusExpiresAt, 16000);
+});
+
+test('remote motion samples interpolate at render time and cap extrapolation', () => {
+  assert.equal(INTERPOLATION_DELAY_MS, 100);
+  assert.equal(MAX_EXTRAPOLATION_MS, 100);
+  const samples = [{
+    receivedAt: 1000,
+    space: { u: 0.1, v: 0.2, velocityU: 1, velocityV: -0.5 },
+    sceneSpace: { u: 0.2, v: 0.4, velocityU: 0.4, velocityV: 0.2 },
+    rotation: Math.PI * 1.9,
+    opacity: 0.4
+  }, {
+    receivedAt: 1050,
+    space: { u: 0.2, v: 0.3, velocityU: 1, velocityV: -0.5 },
+    sceneSpace: { u: 0.4, v: 0.5, velocityU: 0.4, velocityV: 0.2 },
+    rotation: Math.PI * 0.1,
+    opacity: 1
+  }];
+
+  const between = sampleMotion(samples, 1025);
+  assert.ok(Math.abs(between.space.u - 0.15) < 1e-10);
+  assert.ok(Math.abs(between.sceneSpace.u - 0.3) < 1e-10);
+  assert.ok(Math.abs(between.rotation - Math.PI * 2) < 1e-10);
+  assert.ok(Math.abs(between.opacity - 0.7) < 1e-10);
+
+  const extrapolated = sampleMotion(samples, 1250);
+  assert.ok(Math.abs(extrapolated.space.u - 0.3) < 1e-10);
+  assert.ok(Math.abs(extrapolated.sceneSpace.u - 0.44) < 1e-10);
+});
+
+test('remote scene interpolation reprojects through the current camera every frame', () => {
+  let now = 1000;
+  let cameraX = 0;
+  const system = createRemoteSystem({ now: () => now });
+  system.getActiveScene = () => ({ gameId: 'ski-adventure', sessionId: 'shared' });
+  system.isSameSceneSession = (scene, value) =>
+    scene.gameId === value.sceneId && scene.sessionId === value.sessionId;
+  system.isNetworkSyncedScene = (sceneId) => sceneId === 'ski-adventure';
+  system.sceneRenderSize = () => ({ width: 66, height: 68 });
+  system.targetForRemote = (remote) => ({
+    x: cameraX + remote.sceneSpace.u * 100,
+    y: remote.sceneSpace.v * 100,
+    vx: 0,
+    vy: 0
+  });
+  const pose = (seq, u) => ({
+    petId: 'pet-b',
+    ownerId: 'user-b',
+    seq,
+    sceneId: 'ski-adventure',
+    sessionId: 'shared',
+    scenePose: 'ski-glide',
+    basePose: 'run',
+    transform: { direction: 1, rotation: 0, opacity: 1 },
+    space: { u, v: 0.5 },
+    sceneSpace: { u, v: 0.5, velocityU: 1, velocityV: 0 }
+  });
+
+  system.receivePose(pose(1, 0));
+  now = 1050;
+  system.receivePose(pose(2, 0.5));
+  now = 1100;
+  system.receivePose(pose(3, 1));
+  now = 1125;
+  cameraX = 40;
+  system.update(1 / 60);
+  assert.equal(system.pets.get('pet-b').x, 65);
+
+  cameraX = 55;
+  system.update(1 / 60);
+  assert.equal(system.pets.get('pet-b').x, 80);
 });
 
 test('remote asset failure ends the pending switch and ignores stale failures', () => {
@@ -650,6 +912,7 @@ test('remote pets use their orange placeholder instead of the local animation fa
 
 test('remote scene pets use the active scene render dimensions', () => {
   const drawCalls = [];
+  const accessories = [];
   const noop = () => {};
   const context = {
     save: noop,
@@ -680,7 +943,8 @@ test('remote scene pets use the active scene render dimensions', () => {
     frameFromAnimation: () => ({ width: 192, height: 208 }),
     basePoseForState: () => 'idle',
     getActiveScene: () => ({ gameId: 'runner', sessionId: 'shared' }),
-    isSameSceneSession: () => true
+    isSameSceneSession: () => true,
+    drawSceneAccessory: (_context, remote) => accessories.push(remote.petId)
   });
   renderer.drawRemotePets(new Map([['pet-b', {
     petId: 'pet-b',
@@ -692,7 +956,7 @@ test('remote scene pets use the active scene render dimensions', () => {
     hit: 0,
     opacity: 1,
     publicRotation: 0,
-    basePose: 'move-right',
+    basePose: 'walk',
     presentationMode: 'scene',
     animations: new Map(),
     animationElapsedOffset: 0,
@@ -702,6 +966,7 @@ test('remote scene pets use the active scene render dimensions', () => {
   }]]), performance.now());
 
   assert.equal(drawCalls.length, 1);
+  assert.deepEqual(accessories, ['pet-b']);
   assert.deepEqual(drawCalls[0].slice(1), [-31, -34, 62, 68]);
 });
 

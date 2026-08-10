@@ -12,6 +12,87 @@
       : null;
   }
 
+  const INTERPOLATION_DELAY_MS = 100;
+  const MAX_EXTRAPOLATION_MS = 100;
+  const MOTION_SAMPLE_LIMIT = 8;
+
+  function copySpace(space) {
+    return space && typeof space === 'object' ? { ...space } : null;
+  }
+
+  function lerp(start, end, ratio) {
+    return start + (end - start) * ratio;
+  }
+
+  function lerpAngle(start, end, ratio) {
+    let delta = end - start;
+    while (delta > Math.PI) delta -= Math.PI * 2;
+    while (delta < -Math.PI) delta += Math.PI * 2;
+    return start + delta * ratio;
+  }
+
+  function interpolateSpace(start, end, ratio) {
+    if (!start) return copySpace(end);
+    if (!end) return copySpace(start);
+    return {
+      ...end,
+      u: lerp(Number(start.u) || 0, Number(end.u) || 0, ratio),
+      v: lerp(Number(start.v) || 0, Number(end.v) || 0, ratio),
+      velocityU: lerp(
+        Number(start.velocityU) || 0,
+        Number(end.velocityU) || 0,
+        ratio
+      ),
+      velocityV: lerp(
+        Number(start.velocityV) || 0,
+        Number(end.velocityV) || 0,
+        ratio
+      )
+    };
+  }
+
+  function extrapolateSpace(space, elapsedMs) {
+    if (!space) return null;
+    const elapsedSeconds = elapsedMs / 1000;
+    return {
+      ...space,
+      u: (Number(space.u) || 0) + (Number(space.velocityU) || 0) * elapsedSeconds,
+      v: (Number(space.v) || 0) + (Number(space.velocityV) || 0) * elapsedSeconds
+    };
+  }
+
+  function sampleMotion(samples, renderAt) {
+    if (!Array.isArray(samples) || samples.length === 0) return null;
+    const first = samples[0];
+    if (renderAt <= first.receivedAt) return { ...first };
+    for (let index = 1; index < samples.length; index += 1) {
+      const next = samples[index];
+      if (renderAt > next.receivedAt) continue;
+      const previous = samples[index - 1];
+      const duration = Math.max(1, next.receivedAt - previous.receivedAt);
+      const ratio = Math.max(0, Math.min(1,
+        (renderAt - previous.receivedAt) / duration
+      ));
+      return {
+        receivedAt: renderAt,
+        space: interpolateSpace(previous.space, next.space, ratio),
+        sceneSpace: interpolateSpace(previous.sceneSpace, next.sceneSpace, ratio),
+        rotation: lerpAngle(previous.rotation, next.rotation, ratio),
+        opacity: lerp(previous.opacity, next.opacity, ratio)
+      };
+    }
+    const latest = samples[samples.length - 1];
+    const elapsedMs = Math.min(
+      MAX_EXTRAPOLATION_MS,
+      Math.max(0, renderAt - latest.receivedAt)
+    );
+    return {
+      ...latest,
+      space: extrapolateSpace(latest.space, elapsedMs),
+      sceneSpace: extrapolateSpace(latest.sceneSpace, elapsedMs)
+    };
+  }
+
   const SWITCHING_PET_STATUS = '正在切换宠物…';
   const SWITCHING_PET_STATUS_DURATION_MS = 15000;
 
@@ -146,6 +227,7 @@
         animationStartedAt: this.now(),
         renderWidth: null,
         renderHeight: null,
+        motionSamples: [],
         lastSeen: this.now()
       };
       const receivedAt = this.now();
@@ -208,6 +290,10 @@
         remote.renderHeight = normalizedRenderDimension(renderSize?.height);
         remote.basePose = snapshot.basePose;
       }
+
+      this.captureMotionSample(remote, snapshot, receivedAt, {
+        reset: Boolean(!existing || options.snapPosition || returningToDesktop)
+      });
 
       if (!existing) this.applyAsset(remote, snapshot.asset);
       this.pets.set(snapshot.petId, remote);
@@ -325,9 +411,27 @@
 
     update(dt) {
       const smoothing = Math.min(1, dt * 13);
+      const renderAt = this.now() - INTERPOLATION_DELAY_MS;
       for (const remote of this.pets.values()) {
-        remote.x += (remote.targetX - remote.x) * smoothing;
-        remote.y += (remote.targetY - remote.y) * smoothing;
+        const motion = sampleMotion(remote.motionSamples, renderAt);
+        if (motion) {
+          remote.space = motion.space || remote.space;
+          remote.sceneSpace = motion.sceneSpace || remote.sceneSpace;
+          if (remote.presentationMode === 'scene') {
+            remote.publicRotation = motion.rotation;
+            remote.opacity = motion.opacity;
+          }
+          const target = this.targetForRemote(remote);
+          remote.x = target.x;
+          remote.y = target.y;
+          remote.targetX = target.x;
+          remote.targetY = target.y;
+          remote.vx = target.vx;
+          remote.vy = target.vy;
+        } else {
+          remote.x += (remote.targetX - remote.x) * smoothing;
+          remote.y += (remote.targetY - remote.y) * smoothing;
+        }
         remote.hit = Math.max(0, remote.hit - dt * 4.5);
       }
     }
@@ -396,6 +500,29 @@
       return true;
     }
 
+    captureMotionSample(remote, snapshot, receivedAt, { reset = false } = {}) {
+      if (reset || !Array.isArray(remote.motionSamples)) remote.motionSamples = [];
+      const transform = snapshot.transform || {};
+      const sample = {
+        receivedAt,
+        space: copySpace(snapshot.space),
+        sceneSpace: copySpace(snapshot.sceneSpace),
+        rotation: Number(snapshot.publicPose ? transform.rotation : snapshot.rotation) || 0,
+        opacity: snapshot.publicPose
+          ? Math.max(0, Math.min(1, Number(transform.opacity) || 0))
+          : 1
+      };
+      const previous = remote.motionSamples[remote.motionSamples.length - 1];
+      if (previous && receivedAt <= previous.receivedAt) {
+        remote.motionSamples[remote.motionSamples.length - 1] = sample;
+      } else {
+        remote.motionSamples.push(sample);
+      }
+      if (remote.motionSamples.length > MOTION_SAMPLE_LIMIT) {
+        remote.motionSamples.splice(0, remote.motionSamples.length - MOTION_SAMPLE_LIMIT);
+      }
+    }
+
     updateAssetProgress(petId, assetHash, progress = {}) {
       const remote = this.pets.get(petId);
       if (!remote || remote.assetHash === assetHash ||
@@ -416,8 +543,11 @@
   }
 
   return {
+    INTERPOLATION_DELAY_MS,
+    MAX_EXTRAPOLATION_MS,
     RemotePetPresentationSystem,
     completeRemoteAssetStatus,
-    failRemoteAssetStatus
+    failRemoteAssetStatus,
+    sampleMotion
   };
 });

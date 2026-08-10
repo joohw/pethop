@@ -4,9 +4,15 @@ const crypto = require('node:crypto');
 const dgram = require('node:dgram');
 const { WebSocket, WebSocketServer } = require('ws');
 const { MAX_NETWORK_ASSET_BYTES, validCdnAsset } = require('./pet-asset-reference');
-const { normalizeDirectoryPetStates, normalizePetStates } = require('./pet-state-profile');
+const {
+  PET_PACKAGE_FORMAT_VERSION,
+  PREVIOUS_PET_PACKAGE_FORMAT_VERSION,
+  isDirectoryPetFormat,
+  normalizeDirectoryPetManifest,
+  normalizePetStates
+} = require('./pet-state-profile');
 
-const PROTOCOL_VERSION = 8;
+const PROTOCOL_VERSION = 11;
 const NETWORK_PORT = 17654;
 const DISCOVERY_PORT = 17655;
 const DISCOVERY_GROUP = '239.255.176.54';
@@ -47,7 +53,9 @@ const ANIMATION_ROWS = new Map([
   ['sleep', 7],
   ['interact', 8]
 ]);
-const BASE_POSES = new Set(ANIMATION_ROWS.keys());
+const BASE_POSES = new Set([
+  'idle', 'walk', 'run', 'jump', 'hit', 'dizzy', 'sleep', 'interact'
+]);
 
 function isOpen(socket) {
   return socket && socket.readyState === WebSocket.OPEN;
@@ -135,13 +143,14 @@ function validProfile(profile) {
   }
   const formatVersion = Number(profile.formatVersion);
   if (serializedLength > 64 * 1024 ||
-      ![3, 4].includes(formatVersion) ||
+      ![3, PREVIOUS_PET_PACKAGE_FORMAT_VERSION, PET_PACKAGE_FORMAT_VERSION]
+        .includes(formatVersion) ||
       typeof profile.id !== 'string' ||
       !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(profile.id) ||
       typeof profile.name !== 'string' || profile.defaultAnimation !== 'idle') return false;
-  if (formatVersion === 4) {
+  if (isDirectoryPetFormat(formatVersion)) {
     try {
-      normalizeDirectoryPetStates(profile.states);
+      normalizeDirectoryPetManifest(profile);
       return true;
     } catch {
       return false;

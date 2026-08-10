@@ -4,15 +4,23 @@ const {
   GameModeRuntime,
   GameRegistry,
   RemoteScenePoseBuffer,
+  SceneAvatarBinding,
   ScenePetRegistry,
+  blinkOpacity,
   isSameSceneSession,
   normalizeSceneInput
 } = require('../src/engine/game-runtime');
 const GamePhysics = require('../src/game-physics');
-const { RunnerGame, seededRandom } = require('../src/runner-game');
+const {
+  PlayerState: RunnerPlayerState,
+  RunnerGame,
+  playerVisualRotation,
+  seededRandom
+} = require('../src/runner-game');
 const {
   GameState: SkiGameState,
   SkiAdventureGame,
+  drawSkiBoard,
   terrainNoise
 } = require('../src/ski-adventure-game');
 
@@ -23,12 +31,73 @@ function localInput(game, control, phase = 'trigger') {
   );
 }
 
+function scenePose(game) {
+  return game.sceneAvatar.snapshot();
+}
+
 test('registry creates isolated game implementations', () => {
   const registry = new GameRegistry();
   registry.register('test-game', (options) => ({ options }));
   assert.equal(registry.has('test-game'), true);
   assert.equal(registry.create('test-game', { value: 7 }).options.value, 7);
   assert.throws(() => registry.register('test-game', () => ({})), /already registered/);
+});
+
+test('scene avatar binding derives the public pose from a local entity', () => {
+  const player = {
+    x: 40,
+    y: 70,
+    vx: 12,
+    vy: -30,
+    width: 60,
+    height: 80,
+    rotation: 0.25
+  };
+  const avatar = new SceneAvatarBinding({
+    entity: player,
+    scenePose: () => 'test-jump',
+    basePose: () => 'jump',
+    opacity: () => blinkOpacity(0.2)
+  });
+
+  assert.deepEqual(avatar.snapshot(), {
+    scenePose: 'test-jump',
+    basePose: 'jump',
+    transform: {
+      x: 70,
+      y: 110,
+      vx: 12,
+      vy: -30,
+      rotation: 0.25,
+      direction: 1,
+      width: 60,
+      height: 80,
+      opacity: 0.38
+    },
+    collider: {
+      radiusX: 30,
+      radiusY: 40,
+      offsetX: 0,
+      offsetY: 0
+    }
+  });
+});
+
+test('ski adventure exposes the same locally derived board for remote pets', () => {
+  const shapes = [];
+  const noop = () => {};
+  const context = {
+    save: noop,
+    restore: noop,
+    translate: noop,
+    rotate: noop,
+    beginPath: noop,
+    roundRect: (...args) => shapes.push(args),
+    fill: noop
+  };
+  drawSkiBoard(context, { playerWidth: 66, playerHeight: 68 });
+  assert.deepEqual(shapes[0], [-36, -4, 72, 8, 4]);
+  assert.equal(shapes.length, 3);
 });
 
 test('runtime emits ordered session and input events', () => {
@@ -436,12 +505,13 @@ test('runner is deterministic for a shared seed and fixed input', () => {
   }
   assert.deepEqual(alpha.snapshot(), beta.snapshot());
   assert.deepEqual(alpha.obstacles, beta.obstacles);
-  assert.equal(alpha.publicPose().scenePose, alpha.playerState);
-  assert.ok(['move-up', 'move-down', 'move-right', 'hit']
-    .includes(alpha.publicPose().basePose));
-  assert.equal(alpha.publicPose().transform.width, 62);
-  assert.equal(alpha.publicPose().transform.height, 68);
-  assert.deepEqual(alpha.publicPose().collider, {
+  assert.equal(scenePose(alpha).scenePose, alpha.playerState);
+  assert.ok(['jump', 'run', 'hit']
+    .includes(scenePose(alpha).basePose));
+  assert.equal(scenePose(alpha).transform.direction, 1);
+  assert.equal(scenePose(alpha).transform.width, 62);
+  assert.equal(scenePose(alpha).transform.height, 68);
+  assert.deepEqual(scenePose(alpha).collider, {
     radiusX: 31,
     radiusY: 34,
     offsetX: 0,
@@ -460,6 +530,8 @@ test('runner keyboard release cuts jump height compared with trigger jump', () =
 
   assert.equal(localInput(shortHop, 'jump', 'start'), true);
   assert.equal(localInput(fullHop, 'jump', 'trigger'), true);
+  assert.equal(scenePose(shortHop).transform.rotation, 0);
+  assert.equal(scenePose(fullHop).transform.rotation, 0);
   for (let index = 0; index < 8; index += 1) shortHop.step(1 / 120);
   assert.equal(localInput(shortHop, 'jump', 'stop'), true);
 
@@ -475,6 +547,25 @@ test('runner keyboard release cuts jump height compared with trigger jump', () =
   assert.ok(shortMinY > fullMinY + 55);
   assert.equal(shortHop.player.grounded, true);
   assert.equal(fullHop.player.grounded, true);
+});
+
+test('runner starts in run-right presentation before walk-right fallback', () => {
+  const game = new RunnerGame({
+    seed: 1,
+    sessionId: 'runner-initial-pose',
+    viewport: () => ({ x: 0, y: 0, width: 1280, height: 720 })
+  });
+  game.start();
+
+  assert.equal(game.playerState, RunnerPlayerState.RUN);
+  assert.equal(scenePose(game).basePose, 'run');
+  assert.equal(scenePose(game).transform.direction, 1);
+});
+
+test('runner keeps the player upright across the jump apex', () => {
+  assert.equal(playerVisualRotation(RunnerPlayerState.JUMP_RISE), 0);
+  assert.equal(playerVisualRotation(RunnerPlayerState.JUMP_FALL), 0);
+  assert.notEqual(playerVisualRotation(RunnerPlayerState.HIT, 0.5), 0);
 });
 
 test('runner buffers jump inputs just before landing', () => {
@@ -523,8 +614,8 @@ test('runner supports ducking under airborne obstacles', () => {
 
   assert.equal(localInput(game, 'duck', 'start'), true);
   assert.equal(game.playerState, 'runner-duck');
-  assert.equal(game.publicPose().basePose, 'move-down');
-  assert.equal(game.publicPose().transform.height, 44);
+  assert.equal(scenePose(game).basePose, 'run');
+  assert.equal(scenePose(game).transform.height, 44);
   game.step(1 / 120);
   assert.equal(game.hitCount, 0);
 
@@ -610,7 +701,8 @@ test('runner ignores collisions for three seconds then animates a hit and respaw
   assert.equal(game.playerState, 'runner-hit');
   assert.equal(game.hitCount, 1);
   assert.ok(game.hitTimer > 1);
-  assert.equal(game.publicPose().basePose, 'hit');
+  assert.equal(scenePose(game).basePose, 'hit');
+  assert.equal(scenePose(game).transform.rotation, 0);
 
   for (let index = 0; index < 140; index += 1) game.step(1 / 120);
   assert.equal(game.hitTimer, 0);
@@ -667,12 +759,12 @@ test('ski adventure is deterministic for a shared seed and input', () => {
     alpha.player.x - alpha.publicCamera().x,
     alpha.playerAnchorX()
   );
-  assert.equal(alpha.publicPose().scenePose, alpha.playerState);
-  assert.ok(['move-up', 'move-down', 'move-right', 'dizzy', 'hit']
-    .includes(alpha.publicPose().basePose));
-  assert.equal(alpha.publicPose().transform.width, 66);
-  assert.equal(alpha.publicPose().transform.height, 68);
-  assert.deepEqual(alpha.publicPose().collider, {
+  assert.equal(scenePose(alpha).scenePose, alpha.playerState);
+  assert.ok(['jump', 'run', 'dizzy', 'hit']
+    .includes(scenePose(alpha).basePose));
+  assert.equal(scenePose(alpha).transform.width, 66);
+  assert.equal(scenePose(alpha).transform.height, 68);
+  assert.deepEqual(scenePose(alpha).collider, {
     radiusX: 24,
     radiusY: 28,
     offsetX: 0,

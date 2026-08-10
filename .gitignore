@@ -13,3 +13,5 @@ Thumbs.db
 .idea/
 .vscode/
 coverage/
+__pycache__/
+tmp/

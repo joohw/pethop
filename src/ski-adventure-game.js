@@ -46,6 +46,14 @@
     throw new Error('Game physics runtime is unavailable');
   }
 
+  function loadGameRuntime() {
+    if (typeof globalThis !== 'undefined' && globalThis.PetGameRuntime) {
+      return globalThis.PetGameRuntime;
+    }
+    if (typeof require === 'function') return require('./engine/game-runtime');
+    throw new Error('Game mode runtime is unavailable');
+  }
+
   function seededRandom(seed) {
     let value = seed >>> 0;
     const random = () => {
@@ -103,15 +111,49 @@
 
   function basePoseForPlayerState(state) {
     const poses = {
-      [PlayerState.SKI]: 'move-right',
-      [PlayerState.JUMP_RISE]: 'move-up',
-      [PlayerState.JUMP_FALL]: 'move-down',
-      [PlayerState.LAND]: 'move-right',
+      [PlayerState.SKI]: 'run',
+      [PlayerState.JUMP_RISE]: 'jump',
+      [PlayerState.JUMP_FALL]: 'jump',
+      [PlayerState.LAND]: 'run',
       [PlayerState.TUMBLE]: 'dizzy',
       [PlayerState.HIT]: 'hit',
-      [PlayerState.RESPAWN_FALL]: 'move-down'
+      [PlayerState.RESPAWN_FALL]: 'jump'
     };
     return poses[state] || 'idle';
+  }
+
+  function drawSkiBoard(ctx, { playerWidth = 66, playerHeight = 68 } = {}) {
+    const scale = Math.min(
+      Math.max(1, Number(playerWidth) || 66) / 66,
+      Math.max(1, Number(playerHeight) || 68) / 68
+    );
+    ctx.save();
+    ctx.translate(scale, playerHeight * 32 / 68);
+    ctx.rotate(0.06);
+    const width = 72 * scale;
+    const height = 8 * scale;
+    const x = -width / 2;
+    const y = -height / 2;
+    const radius = height / 2;
+    ctx.fillStyle = '#d94a35';
+    ctx.beginPath();
+    ctx.roundRect(x, y, width, height, radius);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 210, 170, 0.82)';
+    ctx.beginPath();
+    ctx.roundRect(x + 8 * scale, y + scale, width - 18 * scale, 2 * scale, scale);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(91, 31, 24, 0.28)';
+    ctx.beginPath();
+    ctx.roundRect(
+      x + 6 * scale,
+      y + height - 2 * scale,
+      width - 12 * scale,
+      2 * scale,
+      scale
+    );
+    ctx.fill();
+    ctx.restore();
   }
 
   class SkiAdventureGame {
@@ -179,6 +221,23 @@
         y: this.player.y,
         width: this.player.width,
         height: this.player.height
+      });
+      const { SceneAvatarBinding, blinkOpacity } = loadGameRuntime();
+      this.sceneAvatar = new SceneAvatarBinding({
+        entity: this.player,
+        scenePose: () => this.playerState,
+        basePose: (state) => basePoseForPlayerState(state),
+        velocity: (player) => ({ vx: this.speed, vy: player.vy }),
+        rotation: (player) => this.playerState === PlayerState.HIT
+          ? player.rotation + 0.8
+          : player.rotation,
+        opacity: () => blinkOpacity(this.invincibleTimer),
+        collider: (player) => ({
+          radiusX: (player.width - 18) / 2,
+          radiusY: (player.height - 12) / 2,
+          offsetX: 0,
+          offsetY: 2
+        })
       });
     }
 
@@ -963,27 +1022,17 @@
     }
 
     drawSkiBoard(ctx) {
-      ctx.save();
-      ctx.translate(1, 32);
-      ctx.rotate(0.06);
-      const width = 72;
-      const height = 8;
-      const x = -width / 2;
-      const y = -height / 2;
-      const radius = height / 2;
-      ctx.fillStyle = '#d94a35';
-      ctx.beginPath();
-      ctx.roundRect(x, y, width, height, radius);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255, 210, 170, 0.82)';
-      ctx.beginPath();
-      ctx.roundRect(x + 8, y + 1, width - 18, 2, 1);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(91, 31, 24, 0.28)';
-      ctx.beginPath();
-      ctx.roundRect(x + 6, y + height - 2, width - 12, 2, 1);
-      ctx.fill();
-      ctx.restore();
+      drawSkiBoard(ctx, {
+        playerWidth: this.player.width,
+        playerHeight: this.player.height
+      });
+    }
+
+    drawRemoteAccessory(ctx, remote) {
+      drawSkiBoard(ctx, {
+        playerWidth: remote?.renderWidth,
+        playerHeight: remote?.renderHeight
+      });
     }
 
     drawSceneFeatures(ctx, area) {
@@ -1239,35 +1288,6 @@
       ctx.restore();
     }
 
-    publicPose() {
-      return {
-        scenePose: this.playerState,
-        basePose: basePoseForPlayerState(this.playerState),
-        transform: {
-          x: this.player.x + this.player.width / 2,
-          y: this.player.y + this.player.height / 2,
-          vx: this.speed,
-          vy: this.player.vy,
-          rotation: this.playerState === PlayerState.HIT
-            ? this.player.rotation + 0.8
-            : this.player.rotation,
-          direction: 1,
-          width: this.player.width,
-          height: this.player.height,
-          opacity: this.invincibleTimer > 0 &&
-            Math.floor(this.invincibleTimer * 10) % 2 === 0
-            ? 0.38
-            : 1
-        },
-        collider: {
-          radiusX: (this.player.width - 18) / 2,
-          radiusY: (this.player.height - 12) / 2,
-          offsetX: 0,
-          offsetY: 2
-        }
-      };
-    }
-
     exportSceneState() {
       return {
         version: 1,
@@ -1377,6 +1397,7 @@
     GameState,
     PlayerState,
     SkiAdventureGame,
+    drawSkiBoard,
     seededRandom,
     terrainNoise,
     DOWNHILL_GRADE,

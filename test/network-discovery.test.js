@@ -67,7 +67,7 @@ test('relay server keeps pet assets separate from high-frequency state', () => {
     sceneId: 'runner',
     sessionId: 'shared-runner',
     scenePose: 'runner-ground',
-    basePose: 'move-right',
+    basePose: 'run',
     space
   });
   const changedAsset = {
@@ -364,7 +364,7 @@ test('client accepts ordered room frames and ignores its own echoed state', () =
     sceneId: 'runner',
     sessionId: 'session-a',
     scenePose: 'runner-ground',
-    basePose: 'move-right',
+    basePose: 'run',
     space: { u: 0.3, v: 0.4 }
   };
   const frame = {

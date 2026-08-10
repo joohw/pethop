@@ -1,14 +1,24 @@
 (function universalPetCanvasRenderer(root, factory) {
-  const api = factory();
+  const api = factory(root?.PetAnimation?.DEBUG_SPRITE_COLORS);
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.PetCanvasRenderer = api;
-})(typeof window !== 'undefined' ? window : globalThis, function createPetCanvasRendererApi() {
+})(typeof window !== 'undefined' ? window : globalThis, function createPetCanvasRendererApi(debugSpriteColors) {
   'use strict';
+
+  const debugColors = {
+    grid: '#ffd54f',
+    anchor: '#ff5252',
+    collider: '#00e5ff',
+    colliderFill: 'rgba(0, 229, 255, 0.1)',
+    ...debugSpriteColors
+  };
 
   class PetCanvasRenderer {
     constructor({
       context,
       petSize,
+      petWidth = petSize,
+      petHeight = petSize,
       states,
       stateLabels,
       airborneStates,
@@ -16,10 +26,13 @@
       basePoseForState,
       getActiveScene,
       isSameSceneSession,
+      drawSceneAccessory = () => false,
       sceneLabelForId = () => null
     }) {
       this.context = context;
       this.petSize = petSize;
+      this.petWidth = petWidth;
+      this.petHeight = petHeight;
       this.states = states;
       this.stateLabels = stateLabels;
       this.airborneStates = airborneStates;
@@ -27,6 +40,7 @@
       this.basePoseForState = basePoseForState;
       this.getActiveScene = getActiveScene;
       this.isSameSceneSession = isSameSceneSession;
+      this.drawSceneAccessory = drawSceneAccessory;
       this.sceneLabelForId = sceneLabelForId;
     }
 
@@ -50,14 +64,14 @@
       return { x: x - width / 2, y: y - height / 2, width, height };
     }
 
-    drawLocalDisplayName(displayName, x, y, renderHeight = this.petSize) {
+    drawLocalDisplayName(displayName, x, y, renderHeight = this.petHeight) {
       return this.drawBadge(displayName, x, y - renderHeight / 2 - 15, {
         background: 'rgba(84, 48, 18, 0.88)',
         foreground: '#fff1d5'
       });
     }
 
-    drawLocalUpdatePrompt(latestVersion, x, y, renderHeight = this.petSize) {
+    drawLocalUpdatePrompt(latestVersion, x, y, renderHeight = this.petHeight) {
       const version = String(latestVersion || '').trim();
       if (!version) return null;
       return this.drawBadge(`发现新版本 v${version} · 点击更新`, x, y - renderHeight / 2 - 41, {
@@ -110,9 +124,9 @@
         0,
         Math.PI * 2
       );
-      ctx.fillStyle = 'rgba(0, 229, 255, 0.1)';
+      ctx.fillStyle = debugColors.colliderFill;
       ctx.fill();
-      ctx.strokeStyle = '#00e5ff';
+      ctx.strokeStyle = debugColors.collider;
       ctx.lineWidth = 2;
       ctx.setLineDash([6, 4]);
       ctx.stroke();
@@ -134,14 +148,58 @@
       ctx.moveTo(shape.points[0].x, shape.points[0].y);
       for (const point of shape.points.slice(1)) ctx.lineTo(point.x, point.y);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(0, 229, 255, 0.1)';
+      ctx.fillStyle = debugColors.colliderFill;
       ctx.fill();
-      ctx.strokeStyle = '#00e5ff';
+      ctx.strokeStyle = debugColors.collider;
       ctx.lineWidth = 2;
       ctx.setLineDash([6, 4]);
       ctx.stroke();
       ctx.restore();
       return true;
+    }
+
+    drawDevelopmentSpriteGeometry(geometry, enabled) {
+      if (!enabled || !geometry) return false;
+      const grid = geometry.grid;
+      const points = grid?.points;
+      let drawn = false;
+      if (Array.isArray(points) && points.length === 4 && points.every((point) =>
+        Number.isFinite(point?.x) && Number.isFinite(point?.y)
+      )) {
+        const ctx = this.context;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, points[0].y);
+        for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
+        ctx.closePath();
+        ctx.strokeStyle = debugColors.grid;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.restore();
+        drawn = true;
+      }
+      const anchor = grid?.anchor;
+      if (Number.isFinite(anchor?.x) && Number.isFinite(anchor?.y)) {
+        const ctx = this.context;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(anchor.x - 7, anchor.y);
+        ctx.lineTo(anchor.x + 7, anchor.y);
+        ctx.moveTo(anchor.x, anchor.y - 7);
+        ctx.lineTo(anchor.x, anchor.y + 7);
+        ctx.strokeStyle = debugColors.anchor;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([]);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(anchor.x, anchor.y, 3, 0, Math.PI * 2);
+        ctx.fillStyle = debugColors.anchor;
+        ctx.fill();
+        ctx.restore();
+        drawn = true;
+      }
+      return this.drawDevelopmentCollisionShape(geometry.collider, enabled) || drawn;
     }
 
     drawLocalPet({ image, pet, pose, displayName, showName }) {
@@ -157,10 +215,10 @@
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(
         image,
-        -this.petSize / 2,
-        -this.petSize / 2,
-        this.petSize,
-        this.petSize
+        -this.petWidth / 2,
+        -this.petHeight / 2,
+        this.petWidth,
+        this.petHeight
       );
       ctx.restore();
       if (showName) this.drawLocalDisplayName(displayName, pet.x, pet.y + pose.bob);
@@ -202,13 +260,13 @@
             (0.28 + Math.sin(t * 36) * 0.09)
           : airborne
           ? Math.atan2(remote.vy, Math.abs(remote.vx || 1)) * 0.25 * remote.direction
-          : walking ? Math.sin(t * 10) * 0.06 * remote.direction : 0;
+          : 0;
         const renderedRotation = remote.publicRotation === null
           ? rotation
           : remote.publicRotation;
         const scenePresentation = remote.presentationMode === 'scene';
-        const renderWidth = scenePresentation ? remote.renderWidth : this.petSize;
-        const renderHeight = scenePresentation ? remote.renderHeight : this.petSize;
+        const renderWidth = scenePresentation ? remote.renderWidth : this.petWidth;
+        const renderHeight = scenePresentation ? remote.renderHeight : this.petHeight;
         if (!renderWidth || !renderHeight) continue;
 
         ctx.save();
@@ -220,6 +278,7 @@
         ctx.shadowBlur = 7;
         ctx.shadowOffsetY = 5;
         ctx.imageSmoothingEnabled = false;
+        if (scenePresentation) this.drawSceneAccessory(ctx, remote);
         ctx.drawImage(
           image,
           -renderWidth / 2,
