@@ -39,7 +39,6 @@
   const RUNNER_RIGHT_BOOST = 260;
   const RUNNER_LEFT_SPEED = 80;
   const RESPAWN_BEHIND_DISTANCE = 140;
-  const RUNNER_VIEW_EDGE_MARGIN = 32;
   const RUNNER_WORLD_GROUND_Y = 646;
   const RUNNER_CAMERA_BOTTOM_MARGIN = 74;
   const RUNNER_CULL_BEHIND = 180;
@@ -256,7 +255,7 @@
 
     rules() {
       return {
-        version: 13,
+        version: 14,
         fixedHz: 120,
         worldGeneratorVersion: RUNNER_WORLD_GENERATOR_VERSION,
         chunkWidth: RUNNER_CHUNK_WIDTH,
@@ -301,13 +300,14 @@
       return {
         x: this.cameraWorldX(),
         y: this.groundY() - Math.max(1, area.height) + RUNNER_CAMERA_BOTTOM_MARGIN,
-        vx: this.state === GameState.PLAYING ? RUNNER_CAMERA_SPEED : 0,
+        vx: this.state === GameState.PLAYING ? this.player.vx : 0,
         vy: 0
       };
     }
 
     cameraWorldX() {
-      return this.elapsed * RUNNER_CAMERA_SPEED + this.cameraOffset;
+      const area = this.viewport();
+      return this.player.x + this.player.width / 2 - Math.max(1, area.width) / 2;
     }
 
     respawnWorldX() {
@@ -518,8 +518,6 @@
       this.jumpBufferTimer = 0;
       this.coyoteTimer = 0;
       this.landingSquashTimer = 0;
-      this.moveLeftHeld = false;
-      this.moveRightHeld = false;
       this.player.grounded = false;
       this.player.vy = -RUNNER_JUMP_SPEED;
       this.physics.setGravity(RUNNER_GRAVITY);
@@ -572,16 +570,6 @@
       if (this.player.vx > 0) this.player.direction = 1;
       else if (this.player.vx < 0) this.player.direction = -1;
       return this.player.direction;
-    }
-
-    constrainPlayerToView() {
-      const area = this.viewport();
-      const left = this.cameraWorldX() + RUNNER_VIEW_EDGE_MARGIN;
-      const right = this.cameraWorldX() + Math.max(
-        RUNNER_VIEW_EDGE_MARGIN,
-        area.width - this.player.width - RUNNER_VIEW_EDGE_MARGIN
-      );
-      this.player.x = Math.max(left, Math.min(right, this.player.x));
     }
 
     configureSimulation({ worldX, obstacleCollisions = true } = {}) {
@@ -722,7 +710,6 @@
       }
 
       if (!respawnedThisStep) this.player.x += this.player.vx * dt;
-      this.constrainPlayerToView();
       this.syncPhysicsFromPlayer();
       this.refreshObstacles();
 

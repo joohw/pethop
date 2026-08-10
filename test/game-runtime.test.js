@@ -866,7 +866,7 @@ test('runner and ski scene grabs use the exact world anchor and keep the release
   }
 });
 
-test('runner A and D controls slow and boost forward world speed', () => {
+test('runner keeps the camera centered while A and D adjust forward speed', () => {
   const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
   const baseline = new RunnerGame({ seed: 11, sessionId: 'baseline', viewport });
   const movingLeft = new RunnerGame({ seed: 11, sessionId: 'left', viewport });
@@ -893,6 +893,39 @@ test('runner A and D controls slow and boost forward world speed', () => {
   assert.equal(state.player.vx, 80);
   assert.equal(state.player.direction, 1);
   assert.equal(state.cameraOffset, 0);
+  for (const game of [baseline, movingLeft, movingRight]) {
+    assert.ok(game.player.vx > 0);
+    assert.ok(Math.abs(
+      game.player.x + game.player.width / 2 -
+      (game.publicCamera().x + viewport().width / 2)
+    ) < 1e-8);
+    assert.equal(game.publicCamera().vx, game.player.vx);
+  }
+  assert.equal(localInput(movingLeft, 'move-right', 'start'), true);
+  assert.equal(movingLeft.player.vx, 300);
+});
+
+test('runner jump changes only vertical velocity and preserves held horizontal speed', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  for (const [control, expectedVelocity] of [
+    ['move-left', 80],
+    ['move-right', 560]
+  ]) {
+    const game = new RunnerGame({ seed: 11, sessionId: control, viewport });
+    game.start();
+    game.configureSimulation({ worldX: 500, obstacleCollisions: false });
+    assert.equal(localInput(game, control, 'start'), true);
+    assert.equal(game.player.vx, expectedVelocity);
+
+    assert.equal(localInput(game, 'jump', 'start'), true);
+    assert.equal(game.player.vx, expectedVelocity);
+    assert.equal(game.player.vy, -840);
+    assert.equal(game.moveLeftHeld, control === 'move-left');
+    assert.equal(game.moveRightHeld, control === 'move-right');
+
+    game.step(1 / 120);
+    assert.equal(game.player.vx, expectedVelocity);
+  }
 });
 
 test('runner derives facing from absolute world velocity instead of the held key', () => {
@@ -920,7 +953,7 @@ test('runner derives facing from absolute world velocity instead of the held key
   assert.equal(game.player.direction, -1);
 });
 
-test('runner respawns behind the leader without moving behind its death position', () => {
+test('runner camera stays centered through hit recovery and respawn', () => {
   const game = new RunnerGame({
     seed: 12,
     sessionId: 'respawn-near-survivor',
@@ -930,38 +963,31 @@ test('runner respawns behind the leader without moving behind its death position
   game.start();
   game.configureSimulation({ worldX: 500, obstacleCollisions: false });
   game.beginHit();
-  const cameraSamples = [game.publicCamera().x];
+  const assertCameraCentered = () => assert.ok(Math.abs(
+    game.player.x + game.player.width / 2 -
+    (game.publicCamera().x + game.viewport().width / 2)
+  ) < 1e-8);
+  assertCameraCentered();
   const holdSteps = Math.round(RESPAWN_CAMERA_HOLD_SECONDS * 120);
   const moveSteps = Math.round(RESPAWN_CAMERA_MOVE_SECONDS * 120);
   for (let index = 0; index < holdSteps; index += 1) {
     game.step(1 / 120);
-    cameraSamples.push(game.publicCamera().x);
+    assertCameraCentered();
   }
 
-  assert.ok(cameraSamples.every((value) => Math.abs(value) < 1e-8));
   for (let index = 0; index < Math.floor(moveSteps / 2); index += 1) {
     game.step(1 / 120);
-    cameraSamples.push(game.publicCamera().x);
+    assertCameraCentered();
   }
-  const targetCameraX = 860 - game.playerAnchorX();
-  assert.ok(game.publicCamera().x > targetCameraX * 0.45 &&
-    game.publicCamera().x < targetCameraX * 0.55);
   while (game.hitTimer > 0) {
     game.step(1 / 120);
-    cameraSamples.push(game.publicCamera().x);
+    assertCameraCentered();
   }
 
   assert.equal(game.hitTimer, 0);
   assert.equal(game.player.x, 860);
-  assert.equal(game.publicCamera().x, targetCameraX);
-  assert.equal(
-    game.player.x + game.player.width / 2,
-    game.publicCamera().x + game.viewport().width / 2
-  );
+  assertCameraCentered();
   assert.equal(game.player.x - game.publicCamera().x, game.playerAnchorX());
-  assert.ok(cameraSamples.every((value, index) =>
-    index === 0 || value >= cameraSamples[index - 1]
-  ));
   assert.ok(game.invincibleTimer > 2.9);
 });
 
@@ -1217,7 +1243,7 @@ test('runner obstacles are a pure function of seed and world chunks', () => {
   );
 });
 
-test('runner camera advances at a fixed speed independently of player movement', () => {
+test('runner camera follows each player instead of a shared fixed-speed timeline', () => {
   const seed = 9;
   const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
   const near = new RunnerGame({ seed, sessionId: 'near', viewport });
@@ -1233,9 +1259,14 @@ test('runner camera advances at a fixed speed independently of player movement',
     far.step(1 / 120);
   }
 
-  assert.ok(Math.abs(near.publicCamera().x - 300) < 1e-8);
-  assert.ok(Math.abs(far.publicCamera().x - 300) < 1e-8);
-  assert.notEqual(near.player.x, far.player.x);
+  for (const game of [near, far]) {
+    assert.ok(Math.abs(
+      game.player.x + game.player.width / 2 -
+      (game.publicCamera().x + viewport().width / 2)
+    ) < 1e-8);
+    assert.equal(game.publicCamera().vx, game.player.vx);
+  }
+  assert.notEqual(near.publicCamera().x, far.publicCamera().x);
   const visibleStart = far.viewBounds().x;
   const visibleEnd = visibleStart + far.viewBounds().width;
   assert.deepEqual(
