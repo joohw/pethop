@@ -71,13 +71,6 @@
     };
   }
 
-  function rectsIntersect(left, right) {
-    return left.x < right.x + right.width &&
-      left.x + left.width > right.x &&
-      left.y < right.y + right.height &&
-      left.y + left.height > right.y;
-  }
-
   function offscreenIndicatorFor(remote, viewport, localTransform, options = {}) {
     const view = {
       x: finiteNumber(viewport?.x),
@@ -85,9 +78,12 @@
       width: Math.max(0, finiteNumber(viewport?.width)),
       height: Math.max(0, finiteNumber(viewport?.height))
     };
-    if (!view.width || !view.height || rectsIntersect(remoteRenderBounds(remote), view)) {
-      return null;
-    }
+    if (!view.width || !view.height) return null;
+    const bounds = remoteRenderBounds(remote);
+    const side = bounds.x + bounds.width <= view.x
+      ? 'left'
+      : (bounds.x >= view.x + view.width ? 'right' : null);
+    if (!side) return null;
 
     const centerX = view.x + view.width / 2;
     const centerY = view.y + view.height / 2;
@@ -97,21 +93,16 @@
 
     const inset = Math.max(0, finiteNumber(options.inset, OFFSCREEN_EDGE_INSET));
     const halfWidth = Math.max(0, view.width / 2 - inset);
-    const halfHeight = Math.max(0, view.height / 2 - inset);
-    const horizontalScale = dx === 0 ? Infinity : halfWidth / Math.abs(dx);
-    const verticalScale = dy === 0 ? Infinity : halfHeight / Math.abs(dy);
-    const rayScale = Math.min(horizontalScale, verticalScale);
-    const hitsVerticalEdge = horizontalScale <= verticalScale;
-    const side = hitsVerticalEdge
-      ? (dx < 0 ? 'left' : 'right')
-      : (dy < 0 ? 'top' : 'bottom');
+    const rayScale = dx === 0 ? 0 : halfWidth / Math.abs(dx);
+    const minY = view.y + inset;
+    const maxY = view.y + view.height - inset;
     const originX = finiteNumber(localTransform?.x, centerX);
     const originY = finiteNumber(localTransform?.y, centerY);
     return {
       remote,
       side,
       x: centerX + dx * rayScale,
-      y: centerY + dy * rayScale,
+      y: Math.max(minY, Math.min(maxY, centerY + dy * rayScale)),
       distance: Math.hypot(finiteNumber(remote?.x) - originX, finiteNumber(remote?.y) - originY)
     };
   }

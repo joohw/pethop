@@ -18,6 +18,8 @@
     CHANGE: 'change'
   });
   const INPUT_PHASES = new Set(Object.values(InputPhase));
+  const PRESENTATION_CORRECTION_HALF_LIFE_SECONDS = 0.08;
+  const PRESENTATION_CORRECTION_SNAP_DISTANCE = 240;
 
   function finiteNumber(value, fallback = 0) {
     const number = Number(value);
@@ -444,7 +446,10 @@
         : this.active.presentationActors;
       for (const actor of simulatedActors.values()) {
         actor.game.update?.(dt);
-        if (!this.isAuthority()) continue;
+        if (!this.isAuthority()) {
+          this.decayPresentationCorrection(actor, dt);
+          continue;
+        }
         const tick = Number(actor.game.sceneTick) || 0;
         const acknowledged = actor.pendingInputs
           .filter((pending) => pending.targetTick <= tick);
@@ -482,10 +487,16 @@
       };
     }
 
-    actorPose(game, petId, ownerId = null, displayName = null) {
+    actorPose(game, petId, ownerId = null, displayName = null,
+      visualCorrection = null) {
       const pose = game.sceneAvatar?.snapshot?.() || game.publicPose?.();
       const state = game.exportActorState?.();
       if (!pose?.transform || !state || !game.coordinates?.encode) return null;
+      const transform = {
+        ...pose.transform,
+        x: finiteNumber(pose.transform.x) + finiteNumber(visualCorrection?.x),
+        y: finiteNumber(pose.transform.y) + finiteNumber(visualCorrection?.y)
+      };
       return {
         petId,
         ownerId,
@@ -494,7 +505,7 @@
         pose: {
           scenePose: pose.scenePose,
           basePose: pose.basePose,
-          transform: game.coordinates.encode(pose.transform),
+          transform: game.coordinates.encode(transform),
           ...(pose.collider ? { collider: { ...pose.collider } } : {})
         }
       };
@@ -520,6 +531,34 @@
       return actors;
     }
 
+    decayPresentationCorrection(actor, dt) {
+      if (!actor?.visualCorrection) return;
+      const elapsed = Math.max(0, finiteNumber(dt));
+      const decay = Math.pow(0.5,
+        elapsed / PRESENTATION_CORRECTION_HALF_LIFE_SECONDS);
+      actor.visualCorrection.x *= decay;
+      actor.visualCorrection.y *= decay;
+      if (Math.abs(actor.visualCorrection.x) < 0.05) actor.visualCorrection.x = 0;
+      if (Math.abs(actor.visualCorrection.y) < 0.05) actor.visualCorrection.y = 0;
+    }
+
+    reconcilePresentationActor(actor, actorState) {
+      const before = actor.game.sceneAvatar?.snapshot?.() || actor.game.publicPose?.();
+      const displayedX = finiteNumber(before?.transform?.x) +
+        finiteNumber(actor.visualCorrection?.x);
+      const displayedY = finiteNumber(before?.transform?.y) +
+        finiteNumber(actor.visualCorrection?.y);
+      if (actor.game.applyActorState?.(actorState) === false) return false;
+      const after = actor.game.sceneAvatar?.snapshot?.() || actor.game.publicPose?.();
+      const correctionX = displayedX - finiteNumber(after?.transform?.x, displayedX);
+      const correctionY = displayedY - finiteNumber(after?.transform?.y, displayedY);
+      actor.visualCorrection = Math.hypot(correctionX, correctionY) >
+        PRESENTATION_CORRECTION_SNAP_DISTANCE
+        ? { x: 0, y: 0 }
+        : { x: correctionX, y: correctionY };
+      return true;
+    }
+
     presentationActorRecords() {
       if (!this.active) return [];
       const actors = [];
@@ -528,7 +567,8 @@
           actor.game,
           petId,
           actor.ownerId,
-          actor.displayName
+          actor.displayName,
+          actor.visualCorrection
         );
         if (record) actors.push(record);
       }
@@ -712,7 +752,10 @@
         addGame(actorPetId, actor.game);
       }
       for (const [actorPetId, actor] of this.active.latestAuthorityActors) {
-        if (!records.has(actorPetId) && actor?.state) records.set(actorPetId, actor.state);
+        if (this.active.participants.has(actorPetId) &&
+            !records.has(actorPetId) && actor?.state) {
+          records.set(actorPetId, actor.state);
+        }
       }
       const candidates = [...records]
         .filter(([actorPetId, state]) =>
@@ -793,7 +836,7 @@
       if (existing) {
         if (ownerId) existing.ownerId = ownerId;
         if (displayName) existing.displayName = displayName;
-        if (actorState && existing.game.applyActorState?.(actorState) === false) return null;
+        if (actorState && !this.reconcilePresentationActor(existing, actorState)) return null;
         return existing;
       }
       const pets = new ScenePetRegistry();
@@ -815,7 +858,13 @@
       const world = this.active.game.exportSceneState?.();
       if (world && game.applySceneState?.(world) === false) return null;
       if (actorState && game.applyActorState?.(actorState) === false) return null;
-      const actor = { ownerId, actorIndex, game, displayName };
+      const actor = {
+        ownerId,
+        actorIndex,
+        game,
+        displayName,
+        visualCorrection: { x: 0, y: 0 }
+      };
       this.active.presentationActors.set(petId, actor);
       return actor;
     }
@@ -1041,6 +1090,7 @@
         this.active.participants.delete(event.actorPetId);
         this.active.authorityActors.delete(event.actorPetId);
         this.active.presentationActors.delete(event.actorPetId);
+        this.active.latestAuthorityActors.delete(event.actorPetId);
         return true;
       }
       if (event.kind === 'session.join') {

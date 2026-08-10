@@ -735,6 +735,7 @@ test('non-authority clients simulate remote runner actors between authority fram
   assert.equal(runtime.applyAuthorityActors([actor], authority.sceneTick), true);
   const replica = runtime.active.presentationActors.get('host-pet');
   assert.ok(replica);
+  assert.equal(replica.game.obstacleCollisionsEnabled, false);
   assert.equal(replica.game.player.y, authority.player.y);
   assert.equal(replica.game.player.vy, authority.player.vy);
 
@@ -755,6 +756,43 @@ test('non-authority clients simulate remote runner actors between authority fram
   assert.equal(replica.game.player.vy, expected.player.vy);
   assert.equal(localFrames.at(-1).actors[0].pose.transform.y,
     expected.coordinates.encode(expected.sceneAvatar.snapshot().transform).y);
+
+  const displayedBeforeCorrection = localFrames.at(-1).actors[0].pose.transform;
+  const correctedState = replica.game.exportActorState();
+  correctedState.sceneTick += 1;
+  correctedState.player = {
+    ...correctedState.player,
+    x: correctedState.player.x - 40,
+    y: correctedState.player.y + 20
+  };
+  assert.equal(runtime.applyAuthorityActors([{
+    ...actor,
+    state: correctedState
+  }], correctedState.sceneTick), true);
+  assert.equal(replica.game.player.x, correctedState.player.x);
+  assert.equal(replica.game.player.y, correctedState.player.y);
+  assert.equal(localFrames.at(-1).actors[0].pose.transform.x,
+    displayedBeforeCorrection.x);
+  assert.equal(localFrames.at(-1).actors[0].pose.transform.y,
+    displayedBeforeCorrection.y);
+  assert.equal(replica.visualCorrection.x, 40);
+  assert.equal(replica.visualCorrection.y, -20);
+
+  runtime.update(0.08);
+  assert.ok(Math.abs(replica.visualCorrection.x - 20) < 0.0001);
+  assert.ok(Math.abs(replica.visualCorrection.y + 10) < 0.0001);
+
+  replica.game.invincibleTimer = 0;
+  replica.game.refreshObstacles = () => {
+    replica.game.obstacles = [{
+      x: replica.game.player.x,
+      y: replica.game.player.y,
+      width: replica.game.player.width,
+      height: replica.game.player.height
+    }];
+  };
+  replica.game.step(1 / 120);
+  assert.equal(replica.game.hitCount, correctedState.hitCount);
 
   assert.equal(runtime.receive({
     gameId: 'runner',
@@ -953,7 +991,7 @@ test('runner derives facing from absolute world velocity instead of the held key
   assert.equal(game.player.direction, -1);
 });
 
-test('runner camera stays centered through hit recovery and respawn', () => {
+test('runner camera brakes smoothly after impact then moves to the respawn point', () => {
   const game = new RunnerGame({
     seed: 12,
     sessionId: 'respawn-near-survivor',
@@ -962,36 +1000,35 @@ test('runner camera stays centered through hit recovery and respawn', () => {
   });
   game.start();
   game.configureSimulation({ worldX: 500, obstacleCollisions: false });
+  const cameraStartX = game.publicCamera().x;
+  const cameraStartVelocity = game.publicCamera().vx;
   game.beginHit();
-  const assertCameraCentered = () => assert.ok(Math.abs(
-    game.player.x + game.player.width / 2 -
-    (game.publicCamera().x + game.viewport().width / 2)
-  ) < 1e-8);
-  assertCameraCentered();
   const holdSteps = Math.round(RESPAWN_CAMERA_HOLD_SECONDS * 120);
   const moveSteps = Math.round(RESPAWN_CAMERA_MOVE_SECONDS * 120);
-  for (let index = 0; index < holdSteps; index += 1) {
-    game.step(1 / 120);
-    assertCameraCentered();
-  }
+  for (let index = 0; index < holdSteps / 2; index += 1) game.step(1 / 120);
+  assert.ok(game.publicCamera().x > cameraStartX);
+  assert.ok(game.publicCamera().vx > 0);
+  assert.ok(game.publicCamera().vx < cameraStartVelocity);
+  assert.notEqual(game.player.x - game.publicCamera().x, game.playerAnchorX());
 
-  for (let index = 0; index < Math.floor(moveSteps / 2); index += 1) {
-    game.step(1 / 120);
-    assertCameraCentered();
-  }
-  while (game.hitTimer > 0) {
-    game.step(1 / 120);
-    assertCameraCentered();
-  }
+  for (let index = holdSteps / 2; index < holdSteps; index += 1) game.step(1 / 120);
+  const stoppedCameraX = game.publicCamera().x;
+  assert.ok(Math.abs(stoppedCameraX -
+    (cameraStartX + cameraStartVelocity * RESPAWN_CAMERA_HOLD_SECONDS / 2)) < 1e-8);
+  assert.ok(Math.abs(game.publicCamera().vx) < 1e-8);
+
+  for (let index = 0; index < Math.floor(moveSteps / 2); index += 1) game.step(1 / 120);
+  assert.ok(game.publicCamera().x > stoppedCameraX);
+  assert.ok(game.publicCamera().vx > 0);
+  while (game.hitTimer > 0) game.step(1 / 120);
 
   assert.equal(game.hitTimer, 0);
   assert.equal(game.player.x, 860);
-  assertCameraCentered();
   assert.equal(game.player.x - game.publicCamera().x, game.playerAnchorX());
   assert.ok(game.invincibleTimer > 2.9);
 });
 
-test('runner never respawns behind its death position', () => {
+test('runner respawns behind the current living leader from any distance', () => {
   const game = new RunnerGame({
     seed: 14,
     sessionId: 'respawn-preserves-lead',
@@ -1003,8 +1040,62 @@ test('runner never respawns behind its death position', () => {
   game.beginHit();
   while (game.hitTimer > 0) game.step(1 / 120);
 
-  assert.equal(game.player.x, 1400);
-  assert.equal(game.publicCamera().x, 1400 - game.playerAnchorX());
+  assert.equal(game.player.x, 860);
+  assert.equal(game.publicCamera().x, 860 - game.playerAnchorX());
+
+  game.configureSimulation({ worldX: -1000000, obstacleCollisions: false });
+  game.invincibleTimer = 0;
+  game.beginHit();
+  while (game.hitTimer > 0) game.step(1 / 120);
+
+  assert.equal(game.player.x, 860);
+  assert.equal(game.publicCamera().x, 860 - game.playerAnchorX());
+});
+
+test('runner respawns one body width behind its death point when alone', () => {
+  const game = new RunnerGame({
+    seed: 18,
+    sessionId: 'solo-respawn',
+    viewport: () => ({ x: 0, y: 0, width: 1280, height: 720 })
+  });
+  game.start();
+  game.configureSimulation({ worldX: 500, obstacleCollisions: false });
+  game.beginHit();
+  while (game.hitTimer > 0) game.step(1 / 120);
+
+  assert.equal(game.rules().soloRespawnBehindDistance, 64);
+  assert.equal(game.player.x, 436);
+  assert.equal(game.player.x - game.publicCamera().x, game.playerAnchorX());
+});
+
+test('runner ignores and clears departed actors when choosing a respawn leader', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const registry = new GameRegistry();
+  registry.register('runner', (options) => new RunnerGame({ ...options, viewport }));
+  const runtime = new GameModeRuntime({ registry, localPetId: 'host-pet' });
+  runtime.start('runner', {
+    sessionId: 'departed-respawn-cache',
+    seed: 19,
+    announce: false
+  });
+  runtime.active.latestAuthorityActors.set('departed-pet', {
+    state: { player: { x: -5000 }, hitTimer: 0 }
+  });
+
+  assert.equal(runtime.respawnWorldXFor('host-pet'), null);
+  runtime.active.participants.add('departed-pet');
+  assert.equal(runtime.respawnWorldXFor('host-pet'), -5000);
+  assert.equal(runtime.receive({
+    gameId: 'runner',
+    sessionId: 'departed-respawn-cache',
+    actorPetId: 'departed-pet',
+    actorOwnerId: 'departed-owner',
+    kind: 'session.end',
+    seq: 1,
+    payload: {}
+  }), true);
+  assert.equal(runtime.active.latestAuthorityActors.has('departed-pet'), false);
+  assert.equal(runtime.respawnWorldXFor('host-pet'), null);
 });
 
 test('runner actor state preserves an in-progress respawn camera transition', () => {
@@ -1031,11 +1122,13 @@ test('runner actor state preserves an in-progress respawn camera transition', ()
   assert.equal(state.version, 4);
   assert.ok(Number.isFinite(state.cameraOffset));
   assert.ok(Number.isFinite(state.respawnCameraStartX));
+  assert.equal(state.respawnCameraVelocity, host.respawnCameraVelocity);
   assert.equal(state.respawnOriginX, 500);
   assert.equal(guest.applySceneState(host.exportSceneState()), true);
   assert.equal(guest.applyActorState(state), true);
   assert.equal(guest.cameraOffset, host.cameraOffset);
   assert.equal(guest.respawnCameraStartX, host.respawnCameraStartX);
+  assert.equal(guest.respawnCameraVelocity, host.respawnCameraVelocity);
   assert.equal(guest.publicCamera().x, host.publicCamera().x);
 });
 

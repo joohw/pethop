@@ -39,6 +39,7 @@
   const RUNNER_RIGHT_BOOST = 260;
   const RUNNER_LEFT_SPEED = 80;
   const RESPAWN_BEHIND_DISTANCE = 140;
+  const SOLO_RESPAWN_BEHIND_DISTANCE = 64;
   const RUNNER_WORLD_GROUND_Y = 646;
   const RUNNER_CAMERA_BOTTOM_MARGIN = 74;
   const RUNNER_CULL_BEHIND = 180;
@@ -171,6 +172,7 @@
       resolvePose = () => sprite,
       onFinish = () => {},
       actorIndex = 0,
+      presentationReplica = false,
       resolveRespawnWorldX = () => null
     }) {
       this.seed = seed >>> 0;
@@ -191,6 +193,7 @@
       this.speed = RUNNER_CAMERA_SPEED;
       this.cameraOffset = 0;
       this.respawnCameraStartX = null;
+      this.respawnCameraVelocity = 0;
       this.respawnOriginX = null;
       this.obstacles = [];
       this.hitTimer = 0;
@@ -205,7 +208,7 @@
       this.landingSquashTimer = 0;
       this.moveLeftHeld = false;
       this.moveRightHeld = false;
-      this.obstacleCollisionsEnabled = true;
+      this.obstacleCollisionsEnabled = presentationReplica !== true;
       this.scheduledAuthorityInputs = [];
       this.sceneGrab = null;
       this.releasedSceneGrab = null;
@@ -255,7 +258,7 @@
 
     rules() {
       return {
-        version: 14,
+        version: 15,
         fixedHz: 120,
         worldGeneratorVersion: RUNNER_WORLD_GENERATOR_VERSION,
         chunkWidth: RUNNER_CHUNK_WIDTH,
@@ -269,6 +272,7 @@
         rightBoost: RUNNER_RIGHT_BOOST,
         leftSpeed: RUNNER_LEFT_SPEED,
         respawnBehindDistance: RESPAWN_BEHIND_DISTANCE,
+        soloRespawnBehindDistance: SOLO_RESPAWN_BEHIND_DISTANCE,
         respawnCameraHoldSeconds: RESPAWN_CAMERA_HOLD_SECONDS,
         respawnCameraMoveSeconds: RESPAWN_CAMERA_MOVE_SECONDS,
         obstacleTypes: ['cactus', 'rock', 'ptero']
@@ -279,6 +283,7 @@
       this.state = GameState.READY;
       this.cameraOffset = 0;
       this.respawnCameraStartX = null;
+      this.respawnCameraVelocity = 0;
       this.respawnOriginX = null;
       this.moveLeftHeld = false;
       this.moveRightHeld = false;
@@ -300,28 +305,74 @@
       return {
         x: this.cameraWorldX(),
         y: this.groundY() - Math.max(1, area.height) + RUNNER_CAMERA_BOTTOM_MARGIN,
-        vx: this.state === GameState.PLAYING ? this.player.vx : 0,
+        vx: this.state === GameState.PLAYING ? this.cameraVelocityX() : 0,
         vy: 0
       };
     }
 
     cameraWorldX() {
+      const transition = this.respawnCameraTransition();
+      if (transition) return transition.x;
       const area = this.viewport();
       return this.player.x + this.player.width / 2 - Math.max(1, area.width) / 2;
+    }
+
+    cameraVelocityX() {
+      return this.respawnCameraTransition()?.vx ?? this.player.vx;
+    }
+
+    respawnLeaderWorldX() {
+      const value = this.resolveRespawnWorldX?.();
+      if (value === null || value === undefined || value === '') return null;
+      const worldX = Number(value);
+      return Number.isFinite(worldX) ? worldX : null;
+    }
+
+    respawnCameraTransition() {
+      if (!(this.hitTimer > 0) || !Number.isFinite(this.respawnCameraStartX)) {
+        return null;
+      }
+      const elapsed = Math.max(0, HIT_RECOVERY_SECONDS - this.hitTimer);
+      const startX = this.respawnCameraStartX;
+      const startVelocity = Number.isFinite(this.respawnCameraVelocity)
+        ? this.respawnCameraVelocity
+        : 0;
+      const stopDuration = Math.max(Number.EPSILON, RESPAWN_CAMERA_HOLD_SECONDS);
+      if (elapsed <= stopDuration) {
+        const progress = Math.max(0, Math.min(1, elapsed / stopDuration));
+        return {
+          x: startX + startVelocity * stopDuration *
+            (progress - progress * progress / 2),
+          vx: startVelocity * (1 - progress)
+        };
+      }
+      const stoppedX = startX + startVelocity * stopDuration / 2;
+      const respawnX = this.respawnWorldX();
+      if (!Number.isFinite(respawnX)) return { x: stoppedX, vx: 0 };
+      const moveDuration = Math.max(Number.EPSILON, RESPAWN_CAMERA_MOVE_SECONDS);
+      const progress = Math.max(0, Math.min(1,
+        (elapsed - stopDuration) / moveDuration
+      ));
+      const eased = progress * progress * (3 - 2 * progress);
+      const targetX = respawnX - this.playerAnchorX();
+      return {
+        x: stoppedX + (targetX - stoppedX) * eased,
+        vx: (targetX - stoppedX) * 6 * progress * (1 - progress) / moveDuration
+      };
     }
 
     respawnWorldX() {
       const originX = Number.isFinite(this.respawnOriginX)
         ? this.respawnOriginX
         : this.player.x;
-      const leaderX = Number(this.resolveRespawnWorldX?.());
+      const leaderX = this.respawnLeaderWorldX();
       return Number.isFinite(leaderX)
-        ? Math.max(originX, leaderX - RESPAWN_BEHIND_DISTANCE)
-        : originX;
+        ? leaderX - RESPAWN_BEHIND_DISTANCE
+        : originX - SOLO_RESPAWN_BEHIND_DISTANCE;
     }
 
     initializeLateJoin() {
-      const leaderX = Number(this.resolveRespawnWorldX?.());
+      const leaderX = this.respawnLeaderWorldX();
       const spawnX = Number.isFinite(leaderX)
         ? Math.max(this.player.x, leaderX - RESPAWN_BEHIND_DISTANCE)
         : this.cameraWorldX() + this.playerAnchorX();
@@ -329,6 +380,7 @@
       this.cameraOffset = spawnX - this.playerAnchorX() -
         this.elapsed * RUNNER_CAMERA_SPEED;
       this.respawnCameraStartX = null;
+      this.respawnCameraVelocity = 0;
       this.respawnOriginX = null;
       this.resetPlayer({ preserveWorldX: true });
       this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
@@ -339,19 +391,6 @@
     updateRespawnCamera() {
       const respawnX = this.respawnWorldX();
       if (!Number.isFinite(respawnX)) return null;
-      if (!Number.isFinite(this.respawnCameraStartX)) {
-        this.respawnCameraStartX = this.cameraWorldX();
-      }
-      const transitionElapsed = HIT_RECOVERY_SECONDS - this.hitTimer;
-      const progress = Math.max(0, Math.min(1,
-        (transitionElapsed - RESPAWN_CAMERA_HOLD_SECONDS) /
-          RESPAWN_CAMERA_MOVE_SECONDS
-      ));
-      const eased = progress * progress * (3 - 2 * progress);
-      const targetCameraX = respawnX - this.playerAnchorX();
-      const cameraX = this.respawnCameraStartX +
-        (targetCameraX - this.respawnCameraStartX) * eased;
-      this.cameraOffset = cameraX - this.elapsed * RUNNER_CAMERA_SPEED;
       return respawnX;
     }
 
@@ -487,6 +526,7 @@
       this.player.ducking = false;
       this.hitTimer = 0;
       this.respawnCameraStartX = null;
+      this.respawnCameraVelocity = 0;
       this.respawnOriginX = null;
       this.physics.setSize(this.player.width, this.player.height);
       this.syncPhysicsFromPlayer();
@@ -539,6 +579,7 @@
       this.speed = RUNNER_CAMERA_SPEED;
       this.cameraOffset = 0;
       this.respawnCameraStartX = null;
+      this.respawnCameraVelocity = 0;
       this.respawnOriginX = null;
       this.obstacles = [];
       this.hitTimer = 0;
@@ -670,6 +711,7 @@
               this.elapsed * RUNNER_CAMERA_SPEED;
           }
           this.respawnCameraStartX = null;
+          this.respawnCameraVelocity = 0;
           this.respawnOriginX = null;
           this.resetPlayer({ preserveWorldX: true });
           this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
@@ -731,11 +773,14 @@
 
     beginHit() {
       if (this.hitTimer > 0 || this.invincibleTimer > 0) return;
+      const cameraStartX = this.cameraWorldX();
+      const cameraStartVelocity = this.player.vx;
       this.hitTimer = HIT_RECOVERY_SECONDS;
       this.respawnOriginX = this.player.x;
       this.respawnCameraStartX = Number.isFinite(this.respawnWorldX())
-        ? this.cameraWorldX()
+        ? cameraStartX
         : null;
+      this.respawnCameraVelocity = cameraStartVelocity;
       this.hitCount += 1;
       this.playerState = PlayerState.HIT;
       this.player.vy = -180;
@@ -1121,6 +1166,7 @@
         moveRightHeld: this.moveRightHeld,
         cameraOffset: this.cameraOffset,
         respawnCameraStartX: this.respawnCameraStartX,
+        respawnCameraVelocity: this.respawnCameraVelocity,
         respawnOriginX: this.respawnOriginX,
         sceneGrab: this.sceneGrab ? { ...this.sceneGrab } : null
       };
@@ -1140,6 +1186,8 @@
           !Number.isFinite(state.cameraOffset) ||
           (state.respawnCameraStartX !== null &&
             !Number.isFinite(state.respawnCameraStartX)) ||
+          (state.respawnCameraVelocity !== undefined &&
+            !Number.isFinite(state.respawnCameraVelocity)) ||
           (state.respawnOriginX !== undefined && state.respawnOriginX !== null &&
             !Number.isFinite(state.respawnOriginX)) ||
           (state.actorIndex !== undefined && (
@@ -1171,6 +1219,9 @@
       this.moveRightHeld = Boolean(state.moveRightHeld);
       this.cameraOffset = state.cameraOffset;
       this.respawnCameraStartX = state.respawnCameraStartX;
+      this.respawnCameraVelocity = Number.isFinite(state.respawnCameraVelocity)
+        ? state.respawnCameraVelocity
+        : (this.hitTimer > 0 ? state.player.vx : 0);
       this.respawnOriginX = state.respawnOriginX === undefined
         ? (this.hitTimer > 0 ? state.player.x : null)
         : state.respawnOriginX;
@@ -1219,6 +1270,7 @@
       if (wasFresh) {
         this.cameraOffset = 0;
         this.respawnCameraStartX = null;
+        this.respawnCameraVelocity = 0;
         this.respawnOriginX = null;
         this.resetPlayer();
         this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;

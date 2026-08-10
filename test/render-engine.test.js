@@ -60,6 +60,23 @@ test('offscreen player indicators use camera bounds and world-space distance', (
   assert.equal(formatWorldDistance(indicator.distance), '900');
   assert.equal(formatWorldDistance(1234), '1.2k');
   assert.equal(formatWorldDistance(12600), '13k');
+
+  assert.equal(offscreenIndicatorFor({
+    x: 400,
+    y: -200,
+    renderWidth: 80,
+    renderHeight: 80
+  }, viewport, localTransform), null);
+
+  const upperRight = offscreenIndicatorFor({
+    x: 1300,
+    y: -900,
+    renderWidth: 80,
+    renderHeight: 80
+  }, viewport, localTransform);
+  assert.equal(upperRight.side, 'right');
+  assert.equal(upperRight.x, 752);
+  assert.equal(upperRight.y, 48);
 });
 
 test('offscreen player indicators avoid overlapping on the same edge', () => {
@@ -127,6 +144,7 @@ test('shared scenes draw circular avatars and distance only for offscreen sessio
   const indicators = renderer.drawRemotePlayerIndicators(new Map([
     ['offscreen', remote()],
     ['visible', remote({ x: 300, y: 200 })],
+    ['vertical-only', remote({ x: 300, y: -200 })],
     ['other-session', remote({ sessionId: 'another-session' })]
   ]), {
     now: 1000,

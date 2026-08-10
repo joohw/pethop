@@ -62,7 +62,7 @@ function authorityActor(manager, sceneTick) {
     petId: manager.identity.petId,
     ownerId: manager.identity.userId,
     ackClientSeq: 0,
-    state: { version: 1, sceneTick },
+    state: { version: 1, sceneTick, respawnCameraVelocity: 300 },
     pose: {
       scenePose: 'ski-ground',
       basePose: 'run',
@@ -385,6 +385,10 @@ async function main() {
     );
     assert.equal(lateSceneState.payload.sceneTick, 480);
     assert.equal(lateSceneState.payload.world.distance, 3040);
+    assert.equal(
+      lateSceneState.payload.actors[0].state.respawnCameraVelocity,
+      300
+    );
     assert.equal(poseOnlyHost.activeSceneStates.size, 1);
     assert.equal(lateClient.sendGameEvent({
       gameId: 'ski-adventure',

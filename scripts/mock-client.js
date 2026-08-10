@@ -120,11 +120,15 @@ function sendSnapshot() {
 
 function runnerActorRecord() {
   const pose = runnerGame.sceneAvatar.snapshot();
+  const state = runnerGame.exportActorState();
+  if (!Number.isFinite(state.respawnCameraVelocity)) {
+    throw new Error('Runner actor state is missing respawnCameraVelocity');
+  }
   return {
     petId,
     ownerId: userId,
     ackClientSeq: 0,
-    state: runnerGame.exportActorState(),
+    state,
     pose: {
       scenePose: pose.scenePose,
       basePose: pose.basePose,
