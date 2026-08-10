@@ -339,7 +339,7 @@
   }));
   gameRegistry.register('runner', (options) => new window.PetRunnerGame.RunnerGame({
     ...options,
-    viewport: () => selectedDisplay(),
+    viewport: () => window.PetScreenSpace.movementBounds(selectedDisplay()),
     sprite,
     resolvePose: resolveActiveScenePose,
     onFinish: options.authorityReplica ? () => {} : (result) => gameRuntime.publishSceneEvent(

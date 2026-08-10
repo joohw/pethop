@@ -32,6 +32,10 @@
   const JUMP_BUFFER_TIME = 0.1;
   const LANDING_SQUASH_SECONDS = 0.12;
   const ACTOR_LANE_SPACING = 14;
+  const RUNNER_WORLD_GROUND_Y = 646;
+  const RUNNER_CAMERA_BOTTOM_MARGIN = 74;
+  const RUNNER_SPAWN_AHEAD = 1310;
+  const RUNNER_CULL_BEHIND = 180;
 
   function loadGamePhysics() {
     if (typeof globalThis !== 'undefined' && globalThis.PetGamePhysics) {
@@ -143,32 +147,15 @@
         SceneCoordinateSystem,
         blinkOpacity
       } = loadGameRuntime();
-      this.coordinates = new SceneCoordinateSystem({
-        version: 1,
-        encodePosition: (transform) => {
-          const area = this.viewport();
-          return {
-            x: Number(transform?.x) - area.x,
-            y: Number(transform?.y) - area.y,
-            vx: Number(transform?.vx) || 0,
-            vy: Number(transform?.vy) || 0
-          };
-        },
-        decodePosition: (transform) => {
-          const area = this.viewport();
-          return {
-            x: area.x + Number(transform?.x),
-            y: area.y + Number(transform?.y),
-            vx: Number(transform?.vx) || 0,
-            vy: Number(transform?.vy) || 0
-          };
-        }
-      });
+      this.coordinates = new SceneCoordinateSystem({ version: 2 });
       this.sceneAvatar = new SceneAvatarBinding({
         entity: this.player,
         scenePose: () => this.playerState,
         basePose: (state) => basePoseForPlayerState(state),
-        velocity: (player) => ({ vx: 0, vy: player.vy }),
+        velocity: (player) => ({
+          vx: this.state === GameState.PLAYING ? this.speed : 0,
+          vy: player.vy
+        }),
         rotation: () => 0,
         opacity: () => blinkOpacity(this.invincibleTimer),
         collider: (player) => ({
@@ -182,7 +169,7 @@
 
     rules() {
       return {
-        version: 3,
+        version: 4,
         fixedHz: 120,
         gravity: RUNNER_GRAVITY,
         jumpSpeed: RUNNER_JUMP_SPEED,
@@ -202,16 +189,36 @@
 
     stop() {}
 
-    resetPlayer() {
+    playerAnchorX() {
+      return Math.min(160, this.viewport().width * 0.18);
+    }
+
+    publicCamera() {
       const area = this.viewport();
-      this.player.x = area.x + Math.min(160, area.width * 0.18) +
-        actorLaneOffset(this.actorIndex);
+      return {
+        x: this.player.x - this.playerAnchorX(),
+        y: this.groundY() - Math.max(1, area.height) + RUNNER_CAMERA_BOTTOM_MARGIN,
+        vx: this.state === GameState.PLAYING ? this.speed : 0,
+        vy: 0
+      };
+    }
+
+    viewBounds() {
+      const area = this.viewport();
+      const camera = this.publicCamera();
+      return { x: camera.x, y: camera.y, width: area.width, height: area.height };
+    }
+
+    resetPlayer({ preserveWorldX = false } = {}) {
+      if (!preserveWorldX) {
+        this.player.x = this.playerAnchorX() + actorLaneOffset(this.actorIndex);
+      }
+      this.player.width = STANDING_PLAYER.width;
+      this.player.height = STANDING_PLAYER.height;
       this.player.y = this.groundY() - this.player.height;
       this.player.vy = 0;
       this.player.grounded = true;
       this.player.ducking = false;
-      this.player.width = STANDING_PLAYER.width;
-      this.player.height = STANDING_PLAYER.height;
       this.playerState = PlayerState.RUN;
       this.jumpHeld = false;
       this.jumpBufferTimer = 0;
@@ -220,8 +227,7 @@
     }
 
     groundY() {
-      const area = this.viewport();
-      return area.y + area.height - 74;
+      return RUNNER_WORLD_GROUND_Y;
     }
 
     handleInput(input, context) {
@@ -380,7 +386,7 @@
         this.syncPlayerFromPhysics();
         if (this.hitTimer === 0) {
           this.physics.setGravity(RUNNER_GRAVITY);
-          this.resetPlayer();
+          this.resetPlayer({ preserveWorldX: true });
           this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
         }
       } else if (!this.player.grounded) {
@@ -417,8 +423,12 @@
         this.coyoteTimer = COYOTE_TIME;
       }
 
-      for (const obstacle of this.obstacles) obstacle.x -= this.speed * dt;
-      this.obstacles = this.obstacles.filter((obstacle) => obstacle.x + obstacle.width > 0);
+      this.player.x += this.speed * dt;
+      this.syncPhysicsFromPlayer();
+      const worldProgress = this.player.x - actorLaneOffset(this.actorIndex);
+      this.obstacles = this.obstacles.filter((obstacle) =>
+        obstacle.x + obstacle.width > worldProgress - RUNNER_CULL_BEHIND
+      );
       this.spawnDistance -= this.speed * dt;
       if (this.spawnDistance <= 0) this.spawnObstacle();
 
@@ -460,7 +470,6 @@
     }
 
     spawnObstacle() {
-      const area = this.viewport();
       const roll = this.random();
       const canSpawnAir = this.elapsed > 5.5 && this.speed > 340;
       const type = canSpawnAir && roll > 0.64
@@ -477,7 +486,7 @@
         id: ++this.obstacleSerial,
         type,
         variant,
-        x: area.x + area.width + 30,
+        x: this.player.x - actorLaneOffset(this.actorIndex) + RUNNER_SPAWN_AHEAD,
         y: this.groundY() - dimensions.height - yOffset,
         width: dimensions.width,
         height: dimensions.height,
@@ -697,7 +706,7 @@
     }
 
     draw(ctx) {
-      const area = this.viewport();
+      const area = this.viewBounds();
       const ground = this.groundY();
       ctx.save();
       if (this.screenShake > 0) {
@@ -713,7 +722,7 @@
       ctx.fillStyle = 'rgba(96, 75, 53, 0.35)';
       ctx.fillRect(area.x, ground + 5, area.width, Math.max(0, area.y + area.height - ground - 5));
       ctx.fillStyle = 'rgba(255, 222, 143, 0.8)';
-      for (let x = area.x - (this.elapsed * this.speed) % 42; x < area.x + area.width; x += 42) {
+      for (let x = Math.floor(area.x / 42) * 42; x < area.x + area.width; x += 42) {
         ctx.fillRect(x, ground + 12, 22, 3);
       }
 
@@ -781,9 +790,10 @@
       ctx.save();
       ctx.strokeStyle = 'rgba(255, 241, 203, 0.12)';
       ctx.lineWidth = 1;
-      const offset = (this.elapsed * this.speed * 0.8) % 320;
       for (let y = area.y + 130; y < ground - 60; y += 140) {
-        for (let x = area.x - offset; x < area.x + area.width + 320; x += 320) {
+        for (let x = Math.floor(area.x / 320) * 320;
+          x < area.x + area.width + 320;
+          x += 320) {
           ctx.beginPath();
           ctx.moveTo(x, y);
           ctx.lineTo(x + 42, y - 5);
@@ -816,9 +826,8 @@
     }
 
     exportSceneState() {
-      const area = this.viewport();
       return {
-        version: 1,
+        version: 2,
         sceneTick: this.sceneTick,
         gameState: this.state,
         elapsed: this.elapsed,
@@ -831,7 +840,7 @@
           id: obstacle.id,
           type: obstacle.type || 'cactus',
           variant: Number(obstacle.variant) || 0,
-          u: (obstacle.x - area.x) / Math.max(1, area.width),
+          x: obstacle.x,
           width: obstacle.width,
           height: obstacle.height,
           yOffset: Number(obstacle.yOffset) || 0
@@ -840,15 +849,14 @@
     }
 
     exportActorState() {
-      const area = this.viewport();
       return {
-        version: 1,
+        version: 2,
         actorIndex: this.actorIndex,
         sceneTick: this.sceneTick,
         playerState: this.playerState,
         player: {
-          x: this.player.x - area.x,
-          y: this.player.y - area.y,
+          x: this.player.x,
+          y: this.player.y,
           vy: this.player.vy,
           width: this.player.width,
           height: this.player.height,
@@ -866,7 +874,7 @@
     }
 
     applyActorState(state) {
-      if (!state || state.version !== 1 ||
+      if (!state || state.version !== 2 ||
           !Number.isInteger(state.sceneTick) || state.sceneTick < 0 ||
           !Object.values(PlayerState).includes(state.playerState) ||
           !state.player ||
@@ -877,13 +885,12 @@
           (state.actorIndex !== undefined && (
             !Number.isInteger(state.actorIndex) || state.actorIndex < 0 || state.actorIndex > 15
           ))) return false;
-      const area = this.viewport();
       this.scheduledAuthorityInputs = [];
       this.actorIndex = state.actorIndex === undefined ? this.actorIndex : state.actorIndex;
       this.sceneTick = state.sceneTick;
       this.playerState = state.playerState;
-      this.player.x = area.x + state.player.x;
-      this.player.y = area.y + state.player.y;
+      this.player.x = state.player.x;
+      this.player.y = state.player.y;
       this.player.vy = state.player.vy;
       this.player.width = state.player.width;
       this.player.height = state.player.height;
@@ -902,7 +909,7 @@
     }
 
     applySceneState(snapshot) {
-      if (!snapshot || snapshot.version !== 1 ||
+      if (!snapshot || snapshot.version !== 2 ||
           !Number.isInteger(snapshot.sceneTick) ||
           snapshot.sceneTick < 0 ||
           !Object.values(GameState).includes(snapshot.gameState) ||
@@ -917,13 +924,11 @@
           !Array.isArray(snapshot.obstacles) ||
           snapshot.obstacles.length > 64) return false;
       const obstacles = [];
-      const area = this.viewport();
       for (const obstacle of snapshot.obstacles) {
         if (!obstacle ||
             !Number.isInteger(obstacle.id) ||
-            !Number.isFinite(obstacle.u) ||
-            obstacle.u < -2 ||
-            obstacle.u > 3 ||
+            !Number.isFinite(obstacle.x) ||
+            Math.abs(obstacle.x) > 1000000000 ||
             !Number.isFinite(obstacle.width) ||
             obstacle.width <= 0 ||
             obstacle.width > 200 ||
@@ -945,7 +950,7 @@
           id: obstacle.id,
           type: obstacle.type || 'cactus',
           variant: Number(obstacle.variant) || 0,
-          x: area.x + obstacle.u * area.width,
+          x: obstacle.x,
           y: this.groundY() - obstacle.height - yOffset,
           width: obstacle.width,
           height: obstacle.height,

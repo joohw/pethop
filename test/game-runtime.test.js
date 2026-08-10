@@ -164,14 +164,15 @@ test('scene runtime delegates network transforms to the active coordinate system
   });
 });
 
-test('runner uses viewport-local coordinates while ski preserves its large world coordinates', () => {
+test('runner and ski publish scene poses in world coordinates', () => {
   const viewport = () => ({ x: 1000, y: 200, width: 1200, height: 800 });
   const runner = new RunnerGame({ seed: 1, sessionId: 'runner-space', viewport });
   runner.start();
   const runnerPose = runner.sceneAvatar.snapshot();
   const runnerNetwork = runner.coordinates.encode(runnerPose.transform);
-  assert.equal(runnerNetwork.x, runnerPose.transform.x - 1000);
-  assert.equal(runnerNetwork.y, runnerPose.transform.y - 200);
+  assert.equal(runnerNetwork.coordinateVersion, 2);
+  assert.equal(runnerNetwork.x, runnerPose.transform.x);
+  assert.equal(runnerNetwork.y, runnerPose.transform.y);
   assert.equal(runner.coordinates.decode(runnerNetwork).x, runnerPose.transform.x);
 
   const ski = new SkiAdventureGame({ seed: 1, sessionId: 'ski-space', viewport });
@@ -647,6 +648,33 @@ test('runner staggers multiplayer actors into deterministic horizontal lanes', (
   assert.equal(restored.player.x, firstGuest.player.x);
 });
 
+test('runner actor state stays in one world across different viewport sizes', () => {
+  const host = new RunnerGame({
+    seed: 9,
+    sessionId: 'runner-world',
+    viewport: () => ({ x: 1000, y: 200, width: 1280, height: 720 })
+  });
+  const guest = new RunnerGame({
+    seed: 9,
+    sessionId: 'runner-world',
+    viewport: () => ({ x: -400, y: 25, width: 900, height: 1000 })
+  });
+  host.start();
+  guest.start();
+  localInput(host, 'jump');
+  for (let index = 0; index < 90; index += 1) host.step(1 / 120);
+
+  assert.equal(guest.applyActorState(host.exportActorState()), true);
+  assert.equal(guest.player.x, host.player.x);
+  assert.equal(guest.player.y, host.player.y);
+  assert.equal(guest.groundY(), host.groundY());
+  assert.notEqual(guest.publicCamera().y, host.publicCamera().y);
+  assert.equal(
+    guest.player.y - guest.publicCamera().y,
+    guest.viewport().height - 74 - (guest.groundY() - guest.player.y)
+  );
+});
+
 test('runtime rejects duplicate or stale remote events per actor', () => {
   let receives = 0;
   const registry = new GameRegistry();
@@ -885,8 +913,8 @@ test('runner restores shared progress for a late joining client', () => {
   assert.equal(guest.speed, host.speed);
   assert.equal(guest.obstacleSerial, host.obstacleSerial);
   assert.deepEqual(
-    guest.exportSceneState().obstacles.map((obstacle) => obstacle.u),
-    checkpoint.obstacles.map((obstacle) => obstacle.u)
+    guest.exportSceneState().obstacles.map((obstacle) => obstacle.x),
+    checkpoint.obstacles.map((obstacle) => obstacle.x)
   );
   assert.equal(guest.state, 'playing');
   assert.ok(guest.invincibleTimer >= 3);

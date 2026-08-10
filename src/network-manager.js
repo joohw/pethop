@@ -12,7 +12,7 @@ const {
   normalizePetStates
 } = require('./pet-state-profile');
 
-const PROTOCOL_VERSION = 13;
+const PROTOCOL_VERSION = 14;
 const NETWORK_PORT = 17654;
 const DISCOVERY_PORT = 17655;
 const DISCOVERY_GROUP = '239.255.176.54';
