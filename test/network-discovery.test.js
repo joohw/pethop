@@ -11,6 +11,54 @@ const {
   isDisplayableLanAddress
 } = require('../src/network-manager');
 
+function sceneTransform(overrides = {}) {
+  return {
+    coordinateVersion: 1,
+    x: 120,
+    y: 240,
+    vx: 0,
+    vy: 0,
+    rotation: 0,
+    direction: 1,
+    width: 62,
+    height: 68,
+    scaleX: 1,
+    scaleY: 1,
+    opacity: 1,
+    ...overrides
+  };
+}
+
+test('scene poses require a complete bounded scene transform', () => {
+  const network = new PetNetworkManager({
+    identity: { userId: 'owner-a', petId: 'pet-a', displayName: 'Alpha' }
+  });
+  const pose = {
+    petId: 'pet-b',
+    ownerId: 'owner-b',
+    seq: 1,
+    sceneId: 'ski-adventure',
+    sessionId: 'ski-session',
+    scenePose: 'ski-ground',
+    basePose: 'run',
+    transform: sceneTransform({ x: 230000 })
+  };
+
+  assert.equal(network.validPose(pose), true);
+  assert.equal(network.validPose({
+    ...pose,
+    transform: { ...pose.transform, coordinateVersion: undefined }
+  }), false);
+  assert.equal(network.validPose({
+    ...pose,
+    transform: { ...pose.transform, scaleX: 100 }
+  }), false);
+  assert.equal(network.validPose({
+    ...pose,
+    space: { u: 0.2, v: 0.4 }
+  }), false);
+});
+
 test('remote server addresses accept WebSocket URLs only', () => {
   assert.equal(normalizeUrl('192.168.1.20'), 'ws://192.168.1.20:17654');
   assert.equal(normalizeUrl('pets.local:19000'), 'ws://pets.local:19000');
@@ -68,7 +116,7 @@ test('relay server keeps pet assets separate from high-frequency state', () => {
     sessionId: 'shared-runner',
     scenePose: 'runner-ground',
     basePose: 'run',
-    space
+    transform: sceneTransform()
   });
   const changedAsset = {
     hash: 'asset-b',
@@ -365,7 +413,7 @@ test('client accepts ordered room frames and ignores its own echoed state', () =
     sessionId: 'session-a',
     scenePose: 'runner-ground',
     basePose: 'run',
-    space: { u: 0.3, v: 0.4 }
+    transform: sceneTransform()
   };
   const frame = {
     type: 'room.frame',

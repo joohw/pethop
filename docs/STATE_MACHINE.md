@@ -123,9 +123,9 @@ hover 表现不会改变正式 `state` 或发布新的网络状态，但公开�
 
 | 状态值 | 中文含义 | 行为 |
 | --- | --- | --- |
-| `playing` | 游玩中 | 本机进入 Runner 或滑雪场景后使用；桌面世界坐标保持进入前的位置，场景动画和移动由 `scenePose + sceneSpace` 独立表达 |
+| `playing` | 游玩中 | 本机进入 Runner 或滑雪场景后使用；桌面世界坐标保持进入前的位置，场景动画和移动由 `scenePose + transform` 独立表达 |
 
-`playing` 不参与桌面物理、碰撞或漫游。未进入同一场景的客户端在冻结的桌面位置显示宠物和“正在玩：具体游戏”标记；右键可加入支持联机的同一 `sceneId + sessionId`，加入后才使用场景坐标及场景动画。退出游戏后恢复为 `idle`。
+`playing` 不参与桌面物理、碰撞或漫游。未进入同一场景的客户端可在本机缓存的最后桌面位置显示宠物和“正在玩：具体游戏”标记；右键可加入支持联机的同一 `sceneId + sessionId`，加入后才使用场景坐标及场景动画。退出游戏后恢复为 `idle`。
 
 ### 远程互动反应
 
@@ -202,7 +202,7 @@ stateDiagram-v2
 
 ## 网络语义
 
-普通快照发送 `state`、`stateAgeMs`、`direction`、`rotation`、位置和速度。场景姿态使用 `state: "playing"`，并将冻结的桌面 `space` 与持续变化的 `sceneSpace` 分开发送。远程端不会运行完整状态机，只根据状态选择简化姿态，并对位置做插值。因此：
+普通快照发送 `state`、`stateAgeMs`、`direction`、`rotation`、位置和速度。场景姿态使用 `state: "playing"`，且只发送当前场景坐标系统编码的 `transform`；不同时携带桌面位置。远程端不会运行完整状态机，只根据状态选择简化姿态，并在场景坐标系内对 transform 做插值。因此：
 
 - 状态值是跨版本兼容面。
 - `reason`、`previous`、技能 ID 和转换次数不发送。

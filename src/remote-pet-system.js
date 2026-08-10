@@ -61,6 +61,35 @@
     };
   }
 
+  function interpolateTransform(start, end, ratio) {
+    if (!start) return end ? { ...end } : null;
+    if (!end) return { ...start };
+    if (Number(start.coordinateVersion) !== Number(end.coordinateVersion)) return { ...end };
+    return {
+      ...end,
+      x: lerp(Number(start.x) || 0, Number(end.x) || 0, ratio),
+      y: lerp(Number(start.y) || 0, Number(end.y) || 0, ratio),
+      vx: lerp(Number(start.vx) || 0, Number(end.vx) || 0, ratio),
+      vy: lerp(Number(start.vy) || 0, Number(end.vy) || 0, ratio),
+      rotation: lerpAngle(Number(start.rotation) || 0, Number(end.rotation) || 0, ratio),
+      width: lerp(Number(start.width) || 0, Number(end.width) || 0, ratio),
+      height: lerp(Number(start.height) || 0, Number(end.height) || 0, ratio),
+      scaleX: lerp(Number(start.scaleX) || 1, Number(end.scaleX) || 1, ratio),
+      scaleY: lerp(Number(start.scaleY) || 1, Number(end.scaleY) || 1, ratio),
+      opacity: lerp(Number(start.opacity) || 0, Number(end.opacity) || 0, ratio)
+    };
+  }
+
+  function extrapolateTransform(transform, elapsedMs) {
+    if (!transform) return null;
+    const elapsedSeconds = elapsedMs / 1000;
+    return {
+      ...transform,
+      x: (Number(transform.x) || 0) + (Number(transform.vx) || 0) * elapsedSeconds,
+      y: (Number(transform.y) || 0) + (Number(transform.vy) || 0) * elapsedSeconds
+    };
+  }
+
   function sampleMotion(samples, renderAt) {
     if (!Array.isArray(samples) || samples.length === 0) return null;
     const first = samples[0];
@@ -76,9 +105,7 @@
       return {
         receivedAt: renderAt,
         space: interpolateSpace(previous.space, next.space, ratio),
-        sceneSpace: interpolateSpace(previous.sceneSpace, next.sceneSpace, ratio),
-        rotation: lerpAngle(previous.rotation, next.rotation, ratio),
-        opacity: lerp(previous.opacity, next.opacity, ratio)
+        transform: interpolateTransform(previous.transform, next.transform, ratio)
       };
     }
     const latest = samples[samples.length - 1];
@@ -89,7 +116,7 @@
     return {
       ...latest,
       space: extrapolateSpace(latest.space, elapsedMs),
-      sceneSpace: extrapolateSpace(latest.sceneSpace, elapsedMs)
+      transform: extrapolateTransform(latest.transform, elapsedMs)
     };
   }
 
@@ -169,7 +196,8 @@
     }
 
     receive(snapshot, options = {}) {
-      if (!snapshot || typeof snapshot.petId !== 'string' || !snapshot.space) return false;
+      if (!snapshot || typeof snapshot.petId !== 'string' ||
+          (!snapshot.publicPose && !snapshot.space)) return false;
       if (!snapshot.publicPose && !options.skipDesktopCache) {
         this.rememberDesktopSnapshot(snapshot);
       }
@@ -210,7 +238,7 @@
         pendingAssetHash: null,
         statusLabel: null,
         statusExpiresAt: null,
-        space: snapshot.space,
+        space: snapshot.space || null,
         targetDisplayId: snapshot.targetDisplayId,
         hit: 0,
         opacity: 1,
@@ -218,7 +246,7 @@
         animations: new Map(),
         sceneId: null,
         sessionId: null,
-        sceneSpace: null,
+        sceneTransform: null,
         presentationMode: 'desktop',
         stateAgeMs: Number(snapshot.stateAgeMs) || 0,
         stateReceivedAt: this.now(),
@@ -250,11 +278,11 @@
       if (snapshot.publicPose) {
         remote.sceneId = snapshot.sceneId;
         remote.sessionId = snapshot.sessionId;
-        remote.sceneSpace = snapshot.sceneSpace || null;
+        remote.sceneTransform = snapshot.transform ? { ...snapshot.transform } : null;
       } else {
         remote.sceneId = null;
         remote.sessionId = null;
-        remote.sceneSpace = null;
+        remote.sceneTransform = null;
         remote.scenePose = null;
         remote.presentationMode = 'desktop';
       }
@@ -286,8 +314,10 @@
         remote.basePose = this.basePoseForState(snapshot.state);
       } else {
         const renderSize = this.sceneRenderSize(snapshot.sceneId);
-        remote.renderWidth = normalizedRenderDimension(renderSize?.width);
-        remote.renderHeight = normalizedRenderDimension(renderSize?.height);
+        remote.renderWidth = normalizedRenderDimension(snapshot.transform?.width) ||
+          normalizedRenderDimension(renderSize?.width);
+        remote.renderHeight = normalizedRenderDimension(snapshot.transform?.height) ||
+          normalizedRenderDimension(renderSize?.height);
         remote.basePose = snapshot.basePose;
       }
 
@@ -301,7 +331,7 @@
     }
 
     applyScenePose(pose) {
-      if (!pose || typeof pose.petId !== 'string' || !pose.space) return false;
+      if (!pose || typeof pose.petId !== 'string' || !pose.transform) return false;
       const direction = Number(pose.transform?.direction) < 0 ? -1 : 1;
       const existing = this.pets.get(pose.petId);
       const enteringScene = !existing ||
@@ -323,7 +353,7 @@
       if (!remote || Number(remote.seq) !== Number(pose.seq)) return false;
       remote.sceneId = pose.sceneId;
       remote.sessionId = pose.sessionId;
-      remote.sceneSpace = pose.sceneSpace || null;
+      remote.sceneTransform = { ...pose.transform };
       remote.scenePose = pose.scenePose;
       remote.basePose = pose.basePose;
       remote.presentationMode = 'scene';
@@ -333,12 +363,16 @@
     }
 
     applyPlayingPresence(pose) {
-      if (!pose || typeof pose.petId !== 'string' || !pose.space) return false;
+      if (!pose || typeof pose.petId !== 'string') return false;
+      const desktopSnapshot = this.desktopSnapshots.get(pose.petId);
+      if (!desktopSnapshot?.space) return false;
       const direction = Number(pose.transform?.direction) < 0 ? -1 : 1;
       const existing = this.pets.get(pose.petId);
       const returningToDesktop = existing?.presentationMode === 'scene';
       this.receive({
+        ...desktopSnapshot,
         ...pose,
+        space: desktopSnapshot.space,
         publicPose: true,
         state: this.statePlaying,
         stateAgeMs: 0,
@@ -346,6 +380,7 @@
         scenePose: 'playing',
         basePose: 'idle',
         transform: {
+          ...pose.transform,
           direction,
           rotation: 0,
           opacity: 1
@@ -361,7 +396,7 @@
       if (!remote || Number(remote.seq) !== Number(pose.seq)) return false;
       remote.sceneId = pose.sceneId;
       remote.sessionId = pose.sessionId;
-      remote.sceneSpace = pose.sceneSpace || null;
+      remote.sceneTransform = { ...pose.transform };
       remote.scenePose = pose.scenePose;
       remote.basePose = 'idle';
       remote.state = this.statePlaying;
@@ -416,10 +451,16 @@
         const motion = sampleMotion(remote.motionSamples, renderAt);
         if (motion) {
           remote.space = motion.space || remote.space;
-          remote.sceneSpace = motion.sceneSpace || remote.sceneSpace;
+          remote.sceneTransform = motion.transform || remote.sceneTransform;
           if (remote.presentationMode === 'scene') {
-            remote.publicRotation = motion.rotation;
-            remote.opacity = motion.opacity;
+            remote.publicRotation = Number(remote.sceneTransform?.rotation) || 0;
+            remote.opacity = Math.max(0, Math.min(1,
+              Number(remote.sceneTransform?.opacity) || 0
+            ));
+            remote.renderWidth = normalizedRenderDimension(remote.sceneTransform?.width) ||
+              remote.renderWidth;
+            remote.renderHeight = normalizedRenderDimension(remote.sceneTransform?.height) ||
+              remote.renderHeight;
           }
           const target = this.targetForRemote(remote);
           remote.x = target.x;
@@ -465,7 +506,7 @@
 
     retargetAll({ snap = true } = {}) {
       for (const remote of this.pets.values()) {
-        if (!remote.space) continue;
+        if (!remote.space && !remote.sceneTransform) continue;
         const target = this.targetForRemote(remote);
         if (snap) {
           remote.x = target.x;
@@ -506,11 +547,7 @@
       const sample = {
         receivedAt,
         space: copySpace(snapshot.space),
-        sceneSpace: copySpace(snapshot.sceneSpace),
-        rotation: Number(snapshot.publicPose ? transform.rotation : snapshot.rotation) || 0,
-        opacity: snapshot.publicPose
-          ? Math.max(0, Math.min(1, Number(transform.opacity) || 0))
-          : 1
+        transform: snapshot.publicPose ? { ...transform } : null
       };
       const previous = remote.motionSamples[remote.motionSamples.length - 1];
       if (previous && receivedAt <= previous.receivedAt) {

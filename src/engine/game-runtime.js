@@ -32,6 +32,65 @@
       : 1;
   }
 
+  class SceneCoordinateSystem {
+    constructor({
+      version = 1,
+      encodePosition = (transform) => ({
+        x: finiteNumber(transform?.x),
+        y: finiteNumber(transform?.y),
+        vx: finiteNumber(transform?.vx),
+        vy: finiteNumber(transform?.vy)
+      }),
+      decodePosition = (transform) => ({
+        x: finiteNumber(transform?.x),
+        y: finiteNumber(transform?.y),
+        vx: finiteNumber(transform?.vx),
+        vy: finiteNumber(transform?.vy)
+      })
+    } = {}) {
+      if (!Number.isInteger(version) || version < 1) {
+        throw new TypeError('A scene coordinate system requires a positive version');
+      }
+      if (typeof encodePosition !== 'function' || typeof decodePosition !== 'function') {
+        throw new TypeError('A scene coordinate system requires encode/decode functions');
+      }
+      this.version = version;
+      this.encodePosition = encodePosition;
+      this.decodePosition = decodePosition;
+    }
+
+    encode(transform = {}) {
+      const position = this.encodePosition(transform) || {};
+      return {
+        coordinateVersion: this.version,
+        x: finiteNumber(position.x),
+        y: finiteNumber(position.y),
+        vx: finiteNumber(position.vx),
+        vy: finiteNumber(position.vy),
+        rotation: finiteNumber(transform.rotation),
+        direction: finiteNumber(transform.direction, 1) < 0 ? -1 : 1,
+        width: Math.max(0, finiteNumber(transform.width)),
+        height: Math.max(0, finiteNumber(transform.height)),
+        scaleX: finiteNumber(transform.scaleX, 1),
+        scaleY: finiteNumber(transform.scaleY, 1),
+        opacity: Math.max(0, Math.min(1, finiteNumber(transform.opacity, 1)))
+      };
+    }
+
+    decode(transform = {}) {
+      if (Number(transform.coordinateVersion) !== this.version) return null;
+      const position = this.decodePosition(transform);
+      if (!position) return null;
+      return {
+        ...transform,
+        x: finiteNumber(position.x),
+        y: finiteNumber(position.y),
+        vx: finiteNumber(position.vx),
+        vy: finiteNumber(position.vy)
+      };
+    }
+  }
+
   class SceneAvatarBinding {
     constructor({
       entity,
@@ -375,6 +434,23 @@
       };
     }
 
+    publicNetworkPose() {
+      const pose = this.publicPose();
+      if (!pose?.transform || !this.active?.game?.coordinates?.encode) return null;
+      return {
+        ...pose,
+        transform: this.active.game.coordinates.encode(pose.transform)
+      };
+    }
+
+    decodeRemoteTransform(pose) {
+      if (!this.active || !pose ||
+          pose.sceneId !== this.active.gameId ||
+          pose.sessionId !== this.active.sessionId ||
+          !this.active.game.coordinates?.decode) return null;
+      return this.active.game.coordinates.decode(pose.transform);
+    }
+
     publicCamera() {
       if (!this.active || typeof this.active.game.publicCamera !== 'function') return null;
       const camera = this.active.game.publicCamera();
@@ -530,6 +606,7 @@
     GameRegistry,
     InputPhase,
     RemoteScenePoseBuffer,
+    SceneCoordinateSystem,
     SceneAvatarBinding,
     ScenePetRegistry,
     SessionState,

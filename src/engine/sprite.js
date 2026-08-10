@@ -280,6 +280,21 @@
   }
 
   function gridFromSprite(sprite) {
+    if (sprite?.spriteNode?.worldBounds && sprite.spriteNode?.localToWorld) {
+      const bounds = sprite.spriteNode.worldBounds();
+      const grid = sprite?.grid || {};
+      const anchor = sprite.spriteNode.localToWorld({ x: 0, y: 0 });
+      const matrix = sprite.spriteNode.worldMatrix();
+      return {
+        type: 'grid',
+        logicalWidth: Math.max(1, Number(grid.width) || sprite.spriteNode.width || 1),
+        logicalHeight: Math.max(1, Number(grid.height) || sprite.spriteNode.height || 1),
+        points: bounds.points,
+        anchor,
+        anchorNormalized: { ...sprite.spriteNode.anchor },
+        rotation: Math.atan2(matrix.b, matrix.a)
+      };
+    }
     const transform = sprite?.transform || {};
     const grid = sprite?.grid || {};
     const width = Math.max(0, Number(transform.width) || 0);

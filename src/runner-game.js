@@ -134,7 +134,28 @@
         width: this.player.width,
         height: this.player.height
       });
-      const { SceneAvatarBinding, blinkOpacity } = loadGameRuntime();
+      const { SceneAvatarBinding, SceneCoordinateSystem, blinkOpacity } = loadGameRuntime();
+      this.coordinates = new SceneCoordinateSystem({
+        version: 1,
+        encodePosition: (transform) => {
+          const area = this.viewport();
+          return {
+            x: Number(transform?.x) - area.x,
+            y: Number(transform?.y) - area.y,
+            vx: Number(transform?.vx) || 0,
+            vy: Number(transform?.vy) || 0
+          };
+        },
+        decodePosition: (transform) => {
+          const area = this.viewport();
+          return {
+            x: area.x + Number(transform?.x),
+            y: area.y + Number(transform?.y),
+            vx: Number(transform?.vx) || 0,
+            vy: Number(transform?.vy) || 0
+          };
+        }
+      });
       this.sceneAvatar = new SceneAvatarBinding({
         entity: this.player,
         scenePose: () => this.playerState,

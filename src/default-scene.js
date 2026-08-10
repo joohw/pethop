@@ -10,12 +10,14 @@
       update = () => {},
       draw = () => {},
       publicPose = () => null,
-      handleInput = () => false
+      handleInput = () => false,
+      coordinates = null
     } = {}) {
       this.updateDesktop = update;
       this.drawDesktop = draw;
       this.readPublicPose = publicPose;
       this.handleDesktopInput = handleInput;
+      this.coordinates = coordinates;
     }
 
     start() {}

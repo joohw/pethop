@@ -148,7 +148,6 @@
   let networkTopologyDirty = true;
   let slingshotActive = false;
   let slingshotLaunched = false;
-  let gameWorldSpace = null;
   let punchReturnTarget = null;
 
   const NETWORK_SYNCED_GAME_IDS = new Set(NETWORK_GAME_IDS);
@@ -301,10 +300,35 @@
 
   const fsm = new PetStateMachine();
   const gameRegistry = new window.PetGameRuntime.GameRegistry();
+  const desktopSceneCoordinates = new window.PetGameRuntime.SceneCoordinateSystem({
+    version: 2,
+    encodePosition: (transform) => {
+      const space = pointToNetworkSpace(
+        Number(transform?.x) || 0,
+        Number(transform?.y) || 0,
+        Number(transform?.vx) || 0,
+        Number(transform?.vy) || 0
+      );
+      return {
+        x: space.u,
+        y: space.v,
+        vx: space.velocityU,
+        vy: space.velocityV
+      };
+    },
+    decodePosition: (transform) => networkSpaceToPoint({
+      coordinateVersion: 2,
+      u: transform.x,
+      v: transform.y,
+      velocityU: transform.vx,
+      velocityV: transform.vy
+    })
+  });
   gameRegistry.register('default', () => new window.PetDefaultScene.DefaultDesktopScene({
     update: updateDefaultDesktop,
     draw: drawDefaultDesktop,
-    publicPose: defaultDesktopPublicPose
+    publicPose: defaultDesktopPublicPose,
+    coordinates: desktopSceneCoordinates
   }));
   gameRegistry.register('runner', (options) => new window.PetRunnerGame.RunnerGame({
     ...options,
@@ -397,9 +421,11 @@
         anchor: localSpriteGrid.anchor
       } : null;
       if (gameRuntime.active?.gameId === 'default') {
-        return spriteGeometry
-          ? [{ ...spriteGeometry, shape: canvasPhysics.shapeFor(pet) }]
-          : [];
+        const descriptor = petCanvasRenderer.localSpriteDebugDescriptor(
+          canvasPhysics.shapeFor(pet),
+          localSpriteGrid
+        );
+        return descriptor ? [descriptor] : [];
       }
       return spriteGeometry ? [{ ...spriteGeometry, collider: pose.collider }] : [];
     },
@@ -419,7 +445,6 @@
     pointerMode = null;
     slingshotActive = false;
     slingshotLaunched = false;
-    gameWorldSpace = null;
     fsm.transition(State.IDLE, reason);
     gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
     syncRemoteScenePresentations();
@@ -435,13 +460,6 @@
     setInteractive(true);
     window.desktopPet.setGameInputMode(true);
     if (NETWORK_SYNCED_GAME_IDS.has(gameId)) {
-      if (!gameWorldSpace) {
-        gameWorldSpace = {
-          ...pointToNetworkSpace(pet.x, pet.y, 0, 0),
-          velocityU: 0,
-          velocityV: 0
-        };
-      }
       fsm.transition(State.PLAYING, `game-enter:${gameId}`);
     }
     const advertisedSession = NETWORK_SYNCED_GAME_IDS.has(gameId)
@@ -755,27 +773,6 @@
     };
   }
 
-  function pointToSceneSpace(x, y, vx, vy) {
-    const display = selectedDisplay();
-    return {
-      coordinateVersion: 1,
-      u: (x - display.x) / display.width,
-      v: (y - display.y) / display.height,
-      velocityU: vx / display.width,
-      velocityV: vy / display.height
-    };
-  }
-
-  function sceneSpaceToPoint(space) {
-    const display = selectedDisplay();
-    return {
-      x: display.x + Number(space.u) * display.width,
-      y: display.y + Number(space.v) * display.height,
-      vx: Number(space.velocityU || 0) * display.width,
-      vy: Number(space.velocityV || 0) * display.height
-    };
-  }
-
   function mapNetworkSpaceToDisplay(space, display, collider) {
     return window.PetScreenSpace.mapNetworkSpace(
       space,
@@ -808,16 +805,18 @@
   }
 
   function targetForRemote(remote) {
-    const sameSceneSession = remote.sceneSpace &&
+    const sameSceneSession = remote.sceneTransform &&
       gameRuntime.active?.gameId === remote.sceneId &&
       gameRuntime.active?.sessionId === remote.sessionId;
-    return sameSceneSession
-      ? (() => {
-        const point = sceneSpaceToPoint(remote.sceneSpace);
-        const world = worldCanvas.canvasToWorld(point);
-        return { ...point, ...world };
-      })()
-      : networkSpaceToPoint(
+    if (sameSceneSession) {
+      const transform = gameRuntime.decodeRemoteTransform({
+        sceneId: remote.sceneId,
+        sessionId: remote.sessionId,
+        transform: remote.sceneTransform
+      });
+      if (transform) return transform;
+    }
+    return networkSpaceToPoint(
         remote.space,
         remote.targetDisplayId,
         remote.collider
@@ -862,6 +861,20 @@
     }, duration);
   }
 
+  function spriteGridForRuntimeProfile(runtimePet) {
+    const profileSprite = runtimePet?.sprite || {};
+    const anchorX = Number(profileSprite.anchor?.x);
+    const anchorY = Number(profileSprite.anchor?.y);
+    return {
+      width: Math.max(1, Number(profileSprite.cellWidth) || 192),
+      height: Math.max(1, Number(profileSprite.cellHeight) || 208),
+      anchor: {
+        x: Math.max(0, Math.min(1, Number.isFinite(anchorX) ? anchorX : 0.5)),
+        y: Math.max(0, Math.min(1, Number.isFinite(anchorY) ? anchorY : 198 / 208))
+      }
+    };
+  }
+
   function applyRemoteAsset(remote, asset) {
     if (!asset?.dataUrl || asset.hash === remote.assetHash) return false;
     const assetHash = asset.hash;
@@ -884,6 +897,7 @@
       remote.pendingAssetHash = null;
       remote.animations = animations;
       remote.profileStates = runtimeProfile?.states || {};
+      remote.spriteGrid = spriteGridForRuntimeProfile(runtimeProfile);
       const colliders = [...remote.animations.values()]
         .flatMap((animation) => animation.frames)
         .map((frame) => measureImageCollider(frame))
@@ -930,17 +944,7 @@
     localPoseColliders.clear();
     const runtimePet = window.PetStateProfile.canonicalRuntimeProfile(profile.pet);
     localPetStates = runtimePet.states || {};
-    const profileSprite = runtimePet.sprite || {};
-    const anchorX = Number(profileSprite.anchor?.x);
-    const anchorY = Number(profileSprite.anchor?.y);
-    localSpriteGrid = {
-      width: Math.max(1, Number(profileSprite.cellWidth) || 192),
-      height: Math.max(1, Number(profileSprite.cellHeight) || 208),
-      anchor: {
-        x: Math.max(0, Math.min(1, Number.isFinite(anchorX) ? anchorX : 0.5)),
-        y: Math.max(0, Math.min(1, Number.isFinite(anchorY) ? anchorY : 198 / 208))
-      }
-    };
+    localSpriteGrid = spriteGridForRuntimeProfile(runtimePet);
     syncActivePetCollider();
     if (profile.formatVersion === 4 || profile.formatVersion === 5) {
       loadAnimationSet(runtimePet, loadImageSource).then((animations) => {
@@ -974,13 +978,24 @@
   }
 
   function publishNetworkSnapshot(now) {
-    const motionPaused = hoverInteractionPaused();
-    const space = pointToNetworkSpace(
-      pet.x,
-      pet.y,
-      motionPaused ? 0 : pet.vx,
-      motionPaused ? 0 : pet.vy
-    );
+    const networkPose = gameRuntime.publicNetworkPose();
+    const encoded = networkPose?.transform;
+    const display = selectedDisplay();
+    const space = encoded && Number(encoded.coordinateVersion) === 2
+      ? {
+          coordinateVersion: 2,
+          displayIndex: display.index,
+          displayRole: display.role,
+          displayWidth: display.width,
+          displayHeight: display.height,
+          petWidth: petCollider.radiusX * 2,
+          petHeight: petCollider.radiusY * 2,
+          u: encoded.x,
+          v: encoded.y,
+          velocityU: encoded.vx,
+          velocityV: encoded.vy
+        }
+      : pointToNetworkSpace(pet.x, pet.y, pet.vx, pet.vy);
     let topologyChanged = false;
     if (networkTopologyDirty || !networkTopology) {
       networkTopology = {
@@ -1026,17 +1041,9 @@
   }
 
   function publishGamePose(now) {
-    const pose = gameRuntime.publicPose();
+    const pose = gameRuntime.publicNetworkPose();
     if (!pose?.transform) return;
     const transform = pose.transform;
-    const canvasPoint = worldCanvas.worldToCanvas(transform);
-    const sceneCamera = gameRuntime.publicCamera();
-    const sceneSpace = pointToSceneSpace(
-      canvasPoint.x,
-      canvasPoint.y,
-      (Number(transform.vx) || 0) - (sceneCamera?.vx || 0),
-      (Number(transform.vy) || 0) - (sceneCamera?.vy || 0)
-    );
     if (!scenePublishScheduler.shouldPublish({
       now,
       state: State.PLAYING,
@@ -1046,10 +1053,10 @@
         sessionId: pose.sessionId,
         scenePose: pose.scenePose,
         basePose: pose.basePose,
-        sceneU: sceneSpace.u,
-        sceneV: sceneSpace.v,
-        velocityU: sceneSpace.velocityU,
-        velocityV: sceneSpace.velocityV,
+        sceneX: transform.x,
+        sceneY: transform.y,
+        velocityX: transform.vx,
+        velocityY: transform.vy,
         rotation: Number(transform.rotation) || 0,
         direction: Number(transform.direction) < 0 ? -1 : 1,
         opacity: Math.max(0, Math.min(1, Number(transform.opacity) || 0))
@@ -1067,18 +1074,7 @@
         : {}),
       scenePose: pose.scenePose,
       basePose: pose.basePose,
-      transform: {
-        rotation: Number(transform.rotation) || 0,
-        direction: Number(transform.direction) < 0 ? -1 : 1,
-        opacity: Math.max(0, Math.min(1, Number(transform.opacity) || 0))
-      },
-      sceneSpace,
-      space: gameWorldSpace || pointToNetworkSpace(
-        pet.x,
-        pet.y,
-        pet.vx,
-        pet.vy
-      )
+      transform
     });
   }
 
@@ -2032,6 +2028,7 @@
       image,
       pet,
       pose,
+      grid: localSpriteGrid,
       displayName: localDisplayName,
       showName: gameRuntime.active?.gameId === 'default'
     });

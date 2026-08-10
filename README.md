@@ -14,13 +14,13 @@
 - 每个网络状态帧携带当前皮肤的 `assetHash`；远端换宠物时会显示提示，素材更新不会回滚移动状态或场景 tick。
 - 宠物间使用椭圆近似刚体碰撞；远程宠物的位置不会被本机直接改写。
 - 支持 PNG、JPEG、WebP，以及 `.pet.json` / `.zip` 宠物包。
-- 内置 WebSocket 协议 v11，可同步 v3/v4/v5 宠物素材引用、状态、方向、速度、显示器局部归一化坐标和客户端场景进度；一级公开动作统一为 `idle / walk / run / jump / …`，方向独立传递；中继把 50 ms 窗口内的高频状态合并为公共 `room.frame`，并负责状态缓存、背压和压缩。
+- 内置 WebSocket 协议 v12，可同步 v3/v4/v5 宠物素材引用、状态、方向、速度、显示器局部归一化坐标和客户端场景进度；场景拥有自己的坐标系统并编码公开 Transform，一级公开动作统一为 `idle / walk / run / jump / …`；中继把 50 ms 窗口内的高频状态合并为公共 `room.frame`，并负责状态缓存、背压和压缩。
 - 远程互动目前只有 `punch` 和 `heart`。
 - 内置确定性跳跃模式和滑雪大冒险；跳跃模式包含下蹲、空中障碍和更强碰撞/落地反馈，滑雪大冒险使用程序化世界坐标地形与角色跟随相机，并包含自动滑行、A/D 前后翻、跳台地形、洞穴/桥梁/屋顶场景段、输入缓冲、宽容落地和贴坡障碍。同一服务器上同一种游戏同时只有一个进度，其他玩家不会被强制切换场景，主动进入后会恢复创建者客户端发布的最新 `sceneTick`、地图距离、障碍和随机数状态并立即一起游玩。小游戏规则与动作只存在于客户端，扩展游戏不要求更新服务器。
 - 游戏场景使用按 `petId` 路由的通用输入事件，统一支持瞬时、按住、释放和连续值输入。
 - 默认场景支持自动抓住左右屏幕边缘，并以镜像 Transform 共用一张贴墙姿态。
-- 场景通过 `pet.pose` 分享场景姿态和通用基础姿态；进入游戏后桌面坐标保持不变，未进入同一会话的玩家会在宠物原位置看到具体游戏名称，右键可选择“一起玩”，加入后才按场景坐标显示其他宠物的跳跃、翻转或复活。
-- 同一 Runner 或滑雪会话使用独立的归一化场景坐标，不复用桌面宠物的透明轮廓 travel rect。
+- 场景通过 `pet.pose` 分享当前场景、场景姿态、通用基础姿态和该场景唯一的 Transform；未进入同一会话的玩家可依据本机缓存的最后桌面快照看到具体游戏名称，右键选择“一起玩”后才按场景坐标显示其他宠物的跳跃、翻转或复活。
+- 每个场景拥有独立坐标系统：默认桌面场景使用显示器活动矩形的归一化 UV，Runner 使用 viewport 局部单位，滑雪使用大范围世界坐标；它们不复用桌面宠物的透明轮廓 travel rect。
 - 跳跃模式开始和复活后有 3 秒无敌时间；撞击会播放受击动画并自动复活，不会阻塞共享场景。
 - 桌面安装版启动约 5 秒后检查新版本，并在持续运行期间每 30 分钟复查一次；发现更新时在本机宠物名称上方显示可点击提示。点击后打开管理中心，由用户确认开始下载；安装包通过 SHA-256 校验后会自动启动安装并退出当前应用。
 
@@ -169,6 +169,7 @@ src/
 ├── engine/              帧循环、camera、sprite、物理和游戏运行时
 │   ├── render.js        场景合成与跨模式 overlay
 │   ├── canvas.js        局部、世界、Canvas 坐标和 camera
+│   ├── scene-graph.js   Canvas 父子节点、局部变换、层级与锚点 Sprite
 │   ├── sprite.js        独立帧/v3 atlas 动画、sprite collider 和开发调试层
 │   ├── physics.js       固定步长积分与碰撞求解
 │   └── game-runtime.js  游戏注册、模式切换、会话和远端事件入口
@@ -177,7 +178,7 @@ src/
 ├── game-physics.js      小游戏的 Planck 物理适配层
 ├── runner-game.js       固定步进的跳跃跑酷实现
 ├── ski-adventure-game.js 固定步进的确定性雪坡、滑雪和障碍实现
-├── network-manager.js   WebSocket v11 的通用中继、客户端、路由和校验
+├── network-manager.js   WebSocket v12 的通用中继、客户端、路由和校验
 ├── preload.js           桌宠覆盖层的安全 IPC 桥
 └── management-preload.js 管理中心的安全 IPC 桥
 ui/
@@ -185,7 +186,7 @@ ui/
 └── src/routes/          网络、宠物属性、宠物包、详情和设置页面
 scripts/
 ├── dev.mjs              Vite 与 Electron 联合开发入口
-├── mock-client.js       协议 v11 模拟客户端
+├── mock-client.js       协议 v12 模拟客户端
 └── network-smoke.js     两个网络管理器的端到端冒烟测试
 test/                    Node 测试
 docs/                    架构、状态机、协议和发布文档
@@ -194,7 +195,7 @@ docs/                    架构、状态机、协议和发布文档
 ## 文档
 
 - [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md)：22 个宠物状态、转换条件和副作用。
-- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v11 消息与处理规则。
+- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v12 消息与处理规则。
 - [`docs/GAME_FRAMEWORK.md`](docs/GAME_FRAMEWORK.md)：游戏模式分层、Runner 实现及联机扩展契约。
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：当前对等架构与未来中心房间服务方向。
 - [`docs/ROADMAP.md`](docs/ROADMAP.md)：pethop 产品化、公网互动、Steamworks 集成和 Steam 发售路线。

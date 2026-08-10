@@ -1,9 +1,29 @@
 (function universalPetCanvasRenderer(root, factory) {
-  const api = factory(root?.PetAnimation?.DEBUG_SPRITE_COLORS);
+  const commonJs = typeof module === 'object' && module.exports;
+  const api = factory(
+    commonJs ? require('./engine/sprite').DEBUG_SPRITE_COLORS : root?.PetAnimation?.DEBUG_SPRITE_COLORS,
+    commonJs ? require('./engine/scene-graph') : root?.PetSceneGraph
+  );
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.PetCanvasRenderer = api;
-})(typeof window !== 'undefined' ? window : globalThis, function createPetCanvasRendererApi(debugSpriteColors) {
+})(typeof window !== 'undefined' ? window : globalThis, function createPetCanvasRendererApi(
+  debugSpriteColors,
+  sceneGraph
+) {
   'use strict';
+
+  if (!sceneGraph?.CanvasNode || !sceneGraph?.SpriteNode) {
+    throw new Error('PetCanvasRenderer requires PetSceneGraph');
+  }
+
+  const {
+    CallbackNode,
+    CanvasNode,
+    SpriteNode,
+    anchorPositionForCenteredFrame,
+    centerOffsetFromAnchor,
+    normalizeAnchor
+  } = sceneGraph;
 
   const debugColors = {
     grid: '#ffd54f',
@@ -19,6 +39,7 @@
       petSize,
       petWidth = petSize,
       petHeight = petSize,
+      spriteGrid = null,
       states,
       stateLabels,
       airborneStates,
@@ -33,6 +54,11 @@
       this.petSize = petSize;
       this.petWidth = petWidth;
       this.petHeight = petHeight;
+      this.spriteGrid = spriteGrid || {
+        width: 192,
+        height: 208,
+        anchor: { x: 0.5, y: 198 / 208 }
+      };
       this.states = states;
       this.stateLabels = stateLabels;
       this.airborneStates = airborneStates;
@@ -42,6 +68,59 @@
       this.isSameSceneSession = isSameSceneSession;
       this.drawSceneAccessory = drawSceneAccessory;
       this.sceneLabelForId = sceneLabelForId;
+      this.localPetScene = null;
+    }
+
+    createPetScene({
+      image,
+      centerX,
+      centerY,
+      width,
+      height,
+      grid = this.spriteGrid,
+      rotation = 0,
+      scaleX = 1,
+      scaleY = 1,
+      opacity = 1,
+      shadow = null,
+      accessory = null
+    }) {
+      const anchor = normalizeAnchor(grid?.anchor);
+      const anchorPosition = anchorPositionForCenteredFrame(
+        { x: centerX, y: centerY },
+        width,
+        height,
+        anchor
+      );
+      const root = new CanvasNode({
+        name: 'pet',
+        x: anchorPosition.x,
+        y: anchorPosition.y,
+        rotation,
+        scaleX,
+        scaleY,
+        opacity
+      });
+      if (typeof accessory === 'function') {
+        const centerOffset = centerOffsetFromAnchor(width, height, anchor);
+        root.add(new CallbackNode({
+          name: 'accessory',
+          x: centerOffset.x,
+          y: centerOffset.y,
+          zIndex: -1,
+          draw: accessory
+        }));
+      }
+      const sprite = root.add(new SpriteNode({
+        name: 'sprite',
+        image,
+        width,
+        height,
+        anchor,
+        shadow,
+        imageSmoothingEnabled: false
+      }));
+      return { root, sprite, anchor };
     }
 
     drawBadge(label, x, y, colors = {}) {
@@ -202,27 +281,43 @@
       return this.drawDevelopmentCollisionShape(geometry.collider, enabled) || drawn;
     }
 
-    drawLocalPet({ image, pet, pose, displayName, showName }) {
+    drawLocalPet({ image, pet, pose, displayName, showName, grid = this.spriteGrid }) {
       if (!(image?.naturalWidth || image?.width)) return false;
-      const ctx = this.context;
-      ctx.save();
-      ctx.translate(pet.x, pet.y + pose.bob);
-      ctx.rotate(pose.rotation);
-      ctx.scale(pose.flip ? -pose.sx : pose.sx, pose.sy);
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
-      ctx.shadowBlur = 7;
-      ctx.shadowOffsetY = 5;
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(
+      const scene = this.createPetScene({
         image,
-        -this.petWidth / 2,
-        -this.petHeight / 2,
-        this.petWidth,
-        this.petHeight
-      );
-      ctx.restore();
-      if (showName) this.drawLocalDisplayName(displayName, pet.x, pet.y + pose.bob);
+        centerX: pet.x,
+        centerY: pet.y + pose.bob,
+        width: this.petWidth,
+        height: this.petHeight,
+        grid,
+        rotation: pose.rotation,
+        scaleX: pose.flip ? -pose.sx : pose.sx,
+        scaleY: pose.sy,
+        shadow: {
+          color: 'rgba(0, 0, 0, 0.28)',
+          blur: 7,
+          offsetY: 5
+        }
+      });
+      scene.root.render(this.context);
+      this.localPetScene = scene;
+      if (showName) {
+        const bounds = scene.sprite.worldBounds();
+        this.drawBadge(displayName, bounds.x + bounds.width / 2, bounds.y - 15, {
+          background: 'rgba(84, 48, 18, 0.88)',
+          foreground: '#fff1d5'
+        });
+      }
       return true;
+    }
+
+    localSpriteDebugDescriptor(shape = null, grid = this.spriteGrid) {
+      if (!this.localPetScene?.sprite) return null;
+      return {
+        spriteNode: this.localPetScene.sprite,
+        grid,
+        ...(shape ? { shape } : {})
+      };
     }
 
     drawRemotePets(remotePets, now) {
@@ -267,29 +362,40 @@
         const scenePresentation = remote.presentationMode === 'scene';
         const renderWidth = scenePresentation ? remote.renderWidth : this.petWidth;
         const renderHeight = scenePresentation ? remote.renderHeight : this.petHeight;
+        const sceneScaleX = scenePresentation
+          ? Number(remote.sceneTransform?.scaleX) || 1
+          : 1;
+        const sceneScaleY = scenePresentation
+          ? Number(remote.sceneTransform?.scaleY) || 1
+          : 1;
         if (!renderWidth || !renderHeight) continue;
 
-        ctx.save();
-        ctx.translate(remote.x, remote.y + bob);
-        ctx.rotate(renderedRotation + hitScale * 0.12);
-        ctx.scale(1 + hitScale * 0.14, 1 - hitScale * 0.16);
-        ctx.globalAlpha = 0.9 * remote.opacity;
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
-        ctx.shadowBlur = 7;
-        ctx.shadowOffsetY = 5;
-        ctx.imageSmoothingEnabled = false;
-        if (scenePresentation) this.drawSceneAccessory(ctx, remote);
-        ctx.drawImage(
+        const scene = this.createPetScene({
           image,
-          -renderWidth / 2,
-          -renderHeight / 2,
-          renderWidth,
-          renderHeight
-        );
-        ctx.restore();
+          centerX: remote.x,
+          centerY: remote.y + bob,
+          width: renderWidth,
+          height: renderHeight,
+          grid: remote.spriteGrid || this.spriteGrid,
+          rotation: renderedRotation + hitScale * 0.12,
+          scaleX: sceneScaleX * (1 + hitScale * 0.14),
+          scaleY: sceneScaleY * (1 - hitScale * 0.16),
+          opacity: 0.9 * remote.opacity,
+          shadow: {
+            color: 'rgba(0, 0, 0, 0.25)',
+            blur: 7,
+            offsetY: 5
+          },
+          accessory: scenePresentation
+            ? (context) => this.drawSceneAccessory(context, remote)
+            : null
+        });
+        scene.root.render(ctx);
 
-        const nameY = remote.y + bob - renderHeight / 2 - 15;
-        this.drawBadge(remote.displayName || '远程宠物', remote.x, nameY);
+        const spriteBounds = scene.sprite.worldBounds();
+        const nameX = spriteBounds.x + spriteBounds.width / 2;
+        const nameY = spriteBounds.y - 15;
+        this.drawBadge(remote.displayName || '远程宠物', nameX, nameY);
         let statusY = nameY - 26;
 
         if (remote.statusLabel &&

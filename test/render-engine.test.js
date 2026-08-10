@@ -2,6 +2,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { CanvasRenderEngine } = require('../src/engine/render');
 const {
+  CallbackNode,
+  CanvasNode,
+  SpriteNode
+} = require('../src/engine/scene-graph');
+const {
   DEBUG_SPRITE_COLORS,
   SpriteEngine,
   animationFrameIndex,
@@ -25,12 +30,13 @@ const { PetCanvasRenderer } = require('../src/pet-canvas-renderer');
 
 test('desktop pet renderer preserves the declared logical-grid aspect ratio', () => {
   const drawCalls = [];
+  const translations = [];
   const noop = () => {};
   const renderer = new PetCanvasRenderer({
     context: {
       save: noop,
       restore: noop,
-      translate: noop,
+      translate: (x, y) => translations.push({ x, y }),
       rotate: noop,
       scale: noop,
       drawImage: (...args) => drawCalls.push(args)
@@ -55,10 +61,48 @@ test('desktop pet renderer preserves the declared logical-grid aspect ratio', ()
   });
   assert.deepEqual(drawCalls[0].slice(1), [
     -(128 * 192 / 208) / 2,
-    -64,
+    -(198 / 208) * 128,
     128 * 192 / 208,
     128
   ]);
+  assert.deepEqual(translations[0], {
+    x: 40,
+    y: 50 + (198 / 208 - 0.5) * 128
+  });
+  assert.ok(Math.abs(translations[0].y + drawCalls[0][2] - (50 - 64)) < 1e-9);
+});
+
+test('canvas scene graph composes parent and child transforms', () => {
+  const root = new CanvasNode({ x: 10, y: 20, rotation: Math.PI / 2, scaleX: 2, scaleY: 2 });
+  const child = root.add(new CanvasNode({ x: 5, y: 0 }));
+  const point = child.localToWorld({ x: 0, y: 0 });
+  assert.ok(Math.abs(point.x - 10) < 1e-9);
+  assert.ok(Math.abs(point.y - 30) < 1e-9);
+});
+
+test('canvas scene graph renders siblings by z-index and sprites around their anchor', () => {
+  const calls = [];
+  const noop = () => {};
+  const context = {
+    save: noop,
+    restore: noop,
+    translate: noop,
+    rotate: noop,
+    scale: noop,
+    drawImage: (...args) => calls.push(['sprite', ...args])
+  };
+  const root = new CanvasNode();
+  root.add(new SpriteNode({
+    image: { width: 192, height: 208 },
+    width: 96,
+    height: 104,
+    anchor: { x: 0.5, y: 198 / 208 }
+  }));
+  root.add(new CallbackNode({ zIndex: -1, draw: () => calls.push(['accessory']) }));
+  root.render(context);
+
+  assert.equal(calls[0][0], 'accessory');
+  assert.deepEqual(calls[1].slice(2), [-48, -99, 96, 104]);
 });
 
 test('remote desktop wandering stays upright', () => {
@@ -101,7 +145,7 @@ test('remote desktop wandering stays upright', () => {
     image: { width: 128, height: 128 }
   }]]), performance.now());
 
-  assert.deepEqual(rotations, [0]);
+  assert.deepEqual(rotations, []);
 });
 
 function createRemoteSystem({ now = () => 0 } = {}) {
@@ -544,7 +588,7 @@ test('sprite debug palette is the shared source for world and management preview
   });
 });
 
-test('remote presentation switches the same cached pose from desktop to scene space', () => {
+test('remote presentation switches the same cached pose from desktop to the scene transform', () => {
   const poses = new Map();
   const poseBuffer = {
     update(pose) {
@@ -574,10 +618,10 @@ test('remote presentation switches the same cached pose from desktop to scene sp
     statePlaying: 'playing',
     basePoseForState: () => 'idle',
     targetForRemote: (remote) => ({
-      x: sameSession(active, remote) ? remote.sceneSpace.u * 100 : remote.space.u * 100,
-      y: sameSession(active, remote) ? remote.sceneSpace.v * 100 : remote.space.v * 100,
-      vx: 0,
-      vy: 0
+      x: sameSession(active, remote) ? remote.sceneTransform.x : remote.space.u * 100,
+      y: sameSession(active, remote) ? remote.sceneTransform.y : remote.space.v * 100,
+      vx: sameSession(active, remote) ? remote.sceneTransform.vx : 0,
+      vy: sameSession(active, remote) ? remote.sceneTransform.vy : 0
     }),
     applyAsset: () => false,
     getActiveScene: () => active,
@@ -596,11 +640,28 @@ test('remote presentation switches the same cached pose from desktop to scene sp
     sessionId: 'shared',
     scenePose: 'runner-ground',
     basePose: 'run',
-    transform: { direction: 1, rotation: 0, opacity: 1 },
-    space: { u: 0.1, v: 0.2 },
-    sceneSpace: { u: 0.8, v: 0.7 }
+    transform: {
+      coordinateVersion: 1,
+      x: 80,
+      y: 70,
+      vx: 0,
+      vy: 0,
+      direction: 1,
+      rotation: 0,
+      width: 62,
+      height: 68,
+      opacity: 1
+    }
   };
 
+  assert.equal(system.receive({
+    petId: 'pet-b',
+    ownerId: 'user-b',
+    seq: 0,
+    state: 'idle',
+    direction: 1,
+    space: { u: 0.1, v: 0.2 }
+  }), true);
   assert.equal(system.receivePose(pose), true);
   assert.equal(system.pets.get('pet-b').presentationMode, 'desktop');
   assert.equal(system.pets.get('pet-b').x, 10);
@@ -614,7 +675,7 @@ test('remote presentation switches the same cached pose from desktop to scene sp
   assert.equal(system.receivePose({
     ...pose,
     seq: 2,
-    sceneSpace: { u: 0.9, v: 0.6 }
+    transform: { ...pose.transform, x: 90, y: 60 }
   }), true);
   system.update(1 / 13);
   assert.equal(system.pets.get('pet-b').x, 90);
@@ -640,31 +701,46 @@ test('remote motion samples interpolate at render time and cap extrapolation', (
   const samples = [{
     receivedAt: 1000,
     space: { u: 0.1, v: 0.2, velocityU: 1, velocityV: -0.5 },
-    sceneSpace: { u: 0.2, v: 0.4, velocityU: 0.4, velocityV: 0.2 },
-    rotation: Math.PI * 1.9,
-    opacity: 0.4
+    transform: {
+      coordinateVersion: 1,
+      x: 200,
+      y: 400,
+      vx: 400,
+      vy: 200,
+      rotation: Math.PI * 1.9,
+      width: 60,
+      height: 68,
+      opacity: 0.4
+    }
   }, {
     receivedAt: 1050,
     space: { u: 0.2, v: 0.3, velocityU: 1, velocityV: -0.5 },
-    sceneSpace: { u: 0.4, v: 0.5, velocityU: 0.4, velocityV: 0.2 },
-    rotation: Math.PI * 0.1,
-    opacity: 1
+    transform: {
+      coordinateVersion: 1,
+      x: 400,
+      y: 500,
+      vx: 400,
+      vy: 200,
+      rotation: Math.PI * 0.1,
+      width: 60,
+      height: 68,
+      opacity: 1
+    }
   }];
 
   const between = sampleMotion(samples, 1025);
   assert.ok(Math.abs(between.space.u - 0.15) < 1e-10);
-  assert.ok(Math.abs(between.sceneSpace.u - 0.3) < 1e-10);
-  assert.ok(Math.abs(between.rotation - Math.PI * 2) < 1e-10);
-  assert.ok(Math.abs(between.opacity - 0.7) < 1e-10);
+  assert.ok(Math.abs(between.transform.x - 300) < 1e-10);
+  assert.ok(Math.abs(between.transform.rotation - Math.PI * 2) < 1e-10);
+  assert.ok(Math.abs(between.transform.opacity - 0.7) < 1e-10);
 
   const extrapolated = sampleMotion(samples, 1250);
   assert.ok(Math.abs(extrapolated.space.u - 0.3) < 1e-10);
-  assert.ok(Math.abs(extrapolated.sceneSpace.u - 0.44) < 1e-10);
+  assert.ok(Math.abs(extrapolated.transform.x - 440) < 1e-10);
 });
 
-test('remote scene interpolation reprojects through the current camera every frame', () => {
+test('remote scene interpolation remains in scene world coordinates', () => {
   let now = 1000;
-  let cameraX = 0;
   const system = createRemoteSystem({ now: () => now });
   system.getActiveScene = () => ({ gameId: 'ski-adventure', sessionId: 'shared' });
   system.isSameSceneSession = (scene, value) =>
@@ -672,10 +748,10 @@ test('remote scene interpolation reprojects through the current camera every fra
   system.isNetworkSyncedScene = (sceneId) => sceneId === 'ski-adventure';
   system.sceneRenderSize = () => ({ width: 66, height: 68 });
   system.targetForRemote = (remote) => ({
-    x: cameraX + remote.sceneSpace.u * 100,
-    y: remote.sceneSpace.v * 100,
-    vx: 0,
-    vy: 0
+    x: remote.sceneTransform.x,
+    y: remote.sceneTransform.y,
+    vx: remote.sceneTransform.vx,
+    vy: remote.sceneTransform.vy
   });
   const pose = (seq, u) => ({
     petId: 'pet-b',
@@ -685,9 +761,18 @@ test('remote scene interpolation reprojects through the current camera every fra
     sessionId: 'shared',
     scenePose: 'ski-glide',
     basePose: 'run',
-    transform: { direction: 1, rotation: 0, opacity: 1 },
-    space: { u, v: 0.5 },
-    sceneSpace: { u, v: 0.5, velocityU: 1, velocityV: 0 }
+    transform: {
+      coordinateVersion: 1,
+      x: u * 100,
+      y: 50,
+      vx: 100,
+      vy: 0,
+      direction: 1,
+      rotation: 0,
+      width: 66,
+      height: 68,
+      opacity: 1
+    }
   });
 
   system.receivePose(pose(1, 0));
@@ -696,13 +781,11 @@ test('remote scene interpolation reprojects through the current camera every fra
   now = 1100;
   system.receivePose(pose(3, 1));
   now = 1125;
-  cameraX = 40;
   system.update(1 / 60);
-  assert.equal(system.pets.get('pet-b').x, 65);
+  assert.equal(system.pets.get('pet-b').x, 25);
 
-  cameraX = 55;
   system.update(1 / 60);
-  assert.equal(system.pets.get('pet-b').x, 80);
+  assert.equal(system.pets.get('pet-b').x, 25);
 });
 
 test('remote asset failure ends the pending switch and ignores stale failures', () => {
@@ -967,7 +1050,7 @@ test('remote scene pets use the active scene render dimensions', () => {
 
   assert.equal(drawCalls.length, 1);
   assert.deepEqual(accessories, ['pet-b']);
-  assert.deepEqual(drawCalls[0].slice(1), [-31, -34, 62, 68]);
+  assert.deepEqual(drawCalls[0].slice(1), [-31, -(198 / 208) * 68, 62, 68]);
 });
 
 test('remote playing badge names the advertised game', () => {

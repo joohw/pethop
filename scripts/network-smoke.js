@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const AdmZip = require('adm-zip');
 const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
 
-assert.equal(PROTOCOL_VERSION, 11);
+assert.equal(PROTOCOL_VERSION, 12);
 
 function identity(name) {
   return {
@@ -42,25 +42,18 @@ function pose(sequence, x) {
     scenePose: 'ski-jump-rise',
     basePose: 'jump',
     transform: {
+      coordinateVersion: 1,
+      x,
+      y: 640,
+      vx: 420,
+      vy: -180,
       rotation: -0.2,
       direction: 1,
+      width: 66,
+      height: 68,
+      scaleX: 1,
+      scaleY: 1,
       opacity: 1
-    },
-    sceneSpace: {
-      coordinateVersion: 1,
-      u: x,
-      v: 0.35,
-      velocityU: 0,
-      velocityV: -0.4
-    },
-    space: {
-      coordinateVersion: 2,
-      displayIndex: 0,
-      displayRole: 'primary',
-      u: 0.2,
-      v: 0.35,
-      velocityU: 0,
-      velocityV: -0.4
     }
   };
 }
@@ -267,14 +260,14 @@ async function main() {
         if (remotePose.sessionId === 'pose-smoke') done(remotePose);
       });
     });
-    assert.equal(alpha.updateLocalPose(pose(3, 0.44)), true);
+    assert.equal(alpha.updateLocalPose(pose(3, 14400)), true);
     const receivedPose = await poseSeenByBeta;
     assert.equal(receivedPose.scenePose, 'ski-jump-rise');
     assert.equal(receivedPose.basePose, 'jump');
     assert.equal(receivedPose.state, 'playing');
-    assert.equal(receivedPose.space.u, 0.2);
-    assert.equal(receivedPose.sceneSpace.u, 0.44);
-    assert.equal(receivedPose.sceneSpace.v, 0.35);
+    assert.equal('space' in receivedPose, false);
+    assert.equal(receivedPose.transform.x, 14400);
+    assert.equal(receivedPose.transform.y, 640);
     assert.equal(receivedPose.asset, undefined);
     assert.equal(receivedPose.assetHash, 'changed-asset');
 

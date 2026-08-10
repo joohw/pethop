@@ -4,6 +4,7 @@ const {
   GameModeRuntime,
   GameRegistry,
   RemoteScenePoseBuffer,
+  SceneCoordinateSystem,
   SceneAvatarBinding,
   ScenePetRegistry,
   blinkOpacity,
@@ -81,6 +82,76 @@ test('scene avatar binding derives the public pose from a local entity', () => {
       offsetY: 0
     }
   });
+});
+
+test('scene runtime delegates network transforms to the active coordinate system', () => {
+  const coordinates = new SceneCoordinateSystem({
+    version: 3,
+    encodePosition: (transform) => ({
+      x: transform.x - 1000,
+      y: transform.y - 200,
+      vx: transform.vx,
+      vy: transform.vy
+    }),
+    decodePosition: (transform) => ({
+      x: transform.x + 1000,
+      y: transform.y + 200,
+      vx: transform.vx,
+      vy: transform.vy
+    })
+  });
+  const registry = new GameRegistry();
+  registry.register('coordinate-test', () => ({
+    coordinates,
+    publicPose: () => ({
+      scenePose: 'test-run',
+      basePose: 'run',
+      transform: {
+        x: 1450,
+        y: 320,
+        vx: 80,
+        vy: -20,
+        rotation: 0.1,
+        direction: 1,
+        width: 60,
+        height: 68,
+        opacity: 1
+      }
+    })
+  }));
+  const runtime = new GameModeRuntime({ registry, makeSessionId: () => 'coordinate-session' });
+  runtime.start('coordinate-test', { announce: false });
+
+  const networkPose = runtime.publicNetworkPose();
+  assert.equal(networkPose.transform.coordinateVersion, 3);
+  assert.equal(networkPose.transform.x, 450);
+  assert.equal(networkPose.transform.y, 120);
+  assert.deepEqual(runtime.decodeRemoteTransform(networkPose), {
+    ...networkPose.transform,
+    x: 1450,
+    y: 320,
+    vx: 80,
+    vy: -20
+  });
+});
+
+test('runner uses viewport-local coordinates while ski preserves its large world coordinates', () => {
+  const viewport = () => ({ x: 1000, y: 200, width: 1200, height: 800 });
+  const runner = new RunnerGame({ seed: 1, sessionId: 'runner-space', viewport });
+  runner.start();
+  const runnerPose = runner.sceneAvatar.snapshot();
+  const runnerNetwork = runner.coordinates.encode(runnerPose.transform);
+  assert.equal(runnerNetwork.x, runnerPose.transform.x - 1000);
+  assert.equal(runnerNetwork.y, runnerPose.transform.y - 200);
+  assert.equal(runner.coordinates.decode(runnerNetwork).x, runnerPose.transform.x);
+
+  const ski = new SkiAdventureGame({ seed: 1, sessionId: 'ski-space', viewport });
+  ski.start();
+  ski.player.x = 230000;
+  const skiPose = ski.sceneAvatar.snapshot();
+  const skiNetwork = ski.coordinates.encode(skiPose.transform);
+  assert.equal(skiNetwork.x, 230000 + ski.player.width / 2);
+  assert.equal(ski.coordinates.decode(skiNetwork).x, skiNetwork.x);
 });
 
 test('ski adventure exposes the same locally derived board for remote pets', () => {

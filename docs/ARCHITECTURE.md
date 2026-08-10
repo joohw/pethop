@@ -47,11 +47,12 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 - `renderer.js` 是组合根和桌面领域适配器：注册场景、处理输入、提供当前 Canvas 视口，并把网络快照转换为远程宠物副本；它不再实现重力、边界反弹或宠物碰撞公式。
 - `engine/render.js` 拥有唯一的帧循环。它先推进跨场景表现系统，再更新当前 `GameModeRuntime` 场景，然后通过 Canvas camera 绘制场景，最后执行对应的合成、发布和引擎 overlay。
 - `engine/canvas.js` 定义角色局部坐标、世界坐标、Canvas 坐标和 `CanvasCamera` 观察起点之间的投影，并负责将 camera 变换应用到一次世界绘制。
+- `engine/scene-graph.js` 提供 Canvas 场景树的基础节点、父子变换、层级透明度、`zIndex`、回调节点和锚点 Sprite 节点。本地与远程桌宠由“角色节点 → 道具节点 / Sprite 节点”组合；`grid` 是 Sprite 的局部画布，`anchor` 是该画布的局部原点，平移、旋转、缩放和翻转沿父子变换链累积。物理与网络位置仍表示角色实体中心，由 renderer 适配为 Sprite 锚点位置，不改变协议坐标语义。
 - 场景可通过 `GameModeRuntime.publicCamera()` 提供 camera 世界原点。滑雪场景让角色、程序化地形和障碍保留世界坐标，由 camera 跟随角色；默认桌面场景则把 camera 原点设为所选显示器活动区域原点。
 - `engine/physics.js` 在 camera 对应的世界区域内以固定 120 Hz 推进重力、速度积分、边界反弹和本地权威的椭圆碰撞；它不持有 DOM、Electron 显示器或网络对象。
 - `desktop` 分支只发布普通桌面快照；`scene` 分支绘制同会话远程角色、场景内本地名称，并发布 `pet.pose`。新增场景复用 `scene` 分支，只有出现真正不同的合成策略时才注册新分支。
-- `engine/sprite.js` 负责 v4 独立帧加载、v3 atlas 帧切分、动画回退、播放索引，以及 sprite 原生的 `transform / collider / grid / anchor` 几何。开发调试层由引擎统一把碰撞体、逻辑网格四角和锚点转换到世界坐标；`pet-canvas-renderer.js` 只执行 Canvas 画线，不定义这些几何语义。Sprite engine 不感知网络传输。
-- `pet-canvas-renderer.js` 只负责本地/远程宠物、名称、状态标签和爱心粒子的 Canvas 表现，不修改宠物位置或网络状态。
+- `engine/sprite.js` 负责 v4 独立帧加载、v3 atlas 帧切分、动画回退、播放索引，以及 sprite 原生的 `transform / collider / grid / anchor` 几何。开发调试层优先读取场景树 Sprite 节点的世界矩阵，把碰撞体、逻辑网格四角和锚点统一转换到世界坐标。Sprite engine 不感知网络传输。
+- `pet-canvas-renderer.js` 使用场景树组合本地/远程宠物、场景道具与 Sprite，并绘制名称、状态标签和爱心粒子；它不修改宠物位置或网络状态。Runner 与滑雪场景现有的程序化背景和角色绘制仍由各自场景拥有，后续可逐节点迁移到同一场景树，而无需改变帧循环。
 - `remote-pet-system.js` 管理远程副本、最后桌面快照、场景姿态缓存、`desktop/scene` 展示模式切换、命中测试和网络插值；它不解析传输消息，也不直接绘制 Canvas。
 - `engine/game-runtime.js` 继续负责场景生命周期、会话和结构化输入，不持有 Canvas 资源。
 
@@ -157,7 +158,7 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 ```json
 {
   "type": "hello",
-  "protocolVersion": 11,
+  "protocolVersion": 12,
   "userId": "user_xxx",
   "petId": "pet_xxx",
   "displayName": "示例用户",
@@ -192,7 +193,7 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 ```json
 {
   "type": "pet.snapshot",
-  "protocolVersion": 11,
+  "protocolVersion": 12,
   "roomId": "room_xxx",
   "petId": "pet_xxx",
   "ownerId": "user_xxx",
@@ -226,7 +227,7 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 
 - `seq` 防止乱序消息覆盖新状态。
 - 弹弓通过普通 `pet.snapshot.state` 公开弹射流程；`sling-ready` 表示可以开始蓄力，`aim-*` 表示正在瞄准，进入飞行姿态后完成发射。它不产生 `pet.pose` 游戏会话。
-- 协议不传递独立弹弓坐标、图片或其他发射器配置；同会话场景位置使用归一化 `sceneSpace`。Runner 和滑雪开始时冻结桌面 `space`，场景移动不再改写它；未进入同一会话时由该冻结坐标提供“游玩中”的桌面回退。
+- 协议不传递独立弹弓坐标、图片或其他发射器配置；每条消息只有当前场景的一套位置。默认场景的 `pet.snapshot` 使用显示器局部 UV；Runner 与滑雪的 `pet.pose` 由该场景的 `SceneCoordinateSystem` 编码为完整 `transform`，分别使用 viewport 局部单位和大范围世界坐标；camera 仅是本机渲染属性。未进入同一会话时若要显示“游玩中”，使用接收端缓存的最后一份桌面快照，不在场景消息中夹带另一套坐标。
 - `sentAt` 用于延迟估算，不直接相信客户端时间决定胜负。
 - 普通桌宠以客户端所有权为准；抢夺或传送时由服务端发放短期 `leaseToken`。
 - 接收端保留 100–150 ms 插值缓冲，短暂断网时使用最后速度外推，随后平滑停下。

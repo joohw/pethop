@@ -12,7 +12,7 @@ const {
   normalizePetStates
 } = require('./pet-state-profile');
 
-const PROTOCOL_VERSION = 11;
+const PROTOCOL_VERSION = 12;
 const NETWORK_PORT = 17654;
 const DISCOVERY_PORT = 17655;
 const DISCOVERY_GROUP = '239.255.176.54';
@@ -228,22 +228,32 @@ function validPose(pose) {
     /^[a-z][a-z0-9-]{0,63}$/.test(pose.scenePose) &&
     BASE_POSES.has(pose.basePose) &&
     (pose.state === undefined || pose.state === 'playing') &&
-    (!pose.sceneSpace || (
-      typeof pose.sceneSpace === 'object' &&
-      Number(pose.sceneSpace.coordinateVersion) === 1 &&
-      Number.isFinite(Number(pose.sceneSpace.u)) &&
-      Number.isFinite(Number(pose.sceneSpace.v)) &&
-      Number.isFinite(Number(pose.sceneSpace.velocityU || 0)) &&
-      Number.isFinite(Number(pose.sceneSpace.velocityV || 0))
-    )) &&
-    pose.space &&
-    Number.isFinite(Number(pose.space.u)) &&
-    Number.isFinite(Number(pose.space.v)) &&
-    (!pose.transform || (
-      typeof pose.transform === 'object' &&
-      Number.isFinite(Number(pose.transform.rotation || 0)) &&
-      Number.isFinite(Number(pose.transform.opacity ?? 1))
-    ));
+    pose.space === undefined &&
+    pose.sceneSpace === undefined &&
+    pose.transform &&
+    typeof pose.transform === 'object' &&
+    Number.isInteger(Number(pose.transform.coordinateVersion)) &&
+    Number(pose.transform.coordinateVersion) >= 1 &&
+    Number(pose.transform.coordinateVersion) <= 1000 &&
+    Number.isFinite(Number(pose.transform.x)) &&
+    Number.isFinite(Number(pose.transform.y)) &&
+    Number.isFinite(Number(pose.transform.vx)) &&
+    Number.isFinite(Number(pose.transform.vy)) &&
+    Number.isFinite(Number(pose.transform.rotation)) &&
+    (Number(pose.transform.direction) === -1 || Number(pose.transform.direction) === 1) &&
+    Number.isFinite(Number(pose.transform.width)) &&
+    Number(pose.transform.width) > 0 && Number(pose.transform.width) <= 512 &&
+    Number.isFinite(Number(pose.transform.height)) &&
+    Number(pose.transform.height) > 0 && Number(pose.transform.height) <= 512 &&
+    Number.isFinite(Number(pose.transform.scaleX)) &&
+    Math.abs(Number(pose.transform.scaleX)) > 0 &&
+    Math.abs(Number(pose.transform.scaleX)) <= 8 &&
+    Number.isFinite(Number(pose.transform.scaleY)) &&
+    Math.abs(Number(pose.transform.scaleY)) > 0 &&
+    Math.abs(Number(pose.transform.scaleY)) <= 8 &&
+    Number.isFinite(Number(pose.transform.opacity)) &&
+    Number(pose.transform.opacity) >= 0 &&
+    Number(pose.transform.opacity) <= 1;
 }
 
 function validAssetReference(assetHash) {

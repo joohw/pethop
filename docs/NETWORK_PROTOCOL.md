@@ -1,8 +1,8 @@
-# PetHop 局域网发现与 WebSocket 宠物事件协议 v11
+# PetHop 局域网发现与 WebSocket 宠物事件协议 v12
 
 本文记录 `src/network-manager.js` 当前实际接受和发送的协议。设备通过 UDP 自动发现，再使用 WebSocket 文本帧交换 JSON；WebSocket 协商压缩并把单连接 `maxPayload` 设为 14 MiB，以容纳 10 MiB 目录式宠物包 bundle 的 Base64 握手。解码后的素材仍单独执行 10 MiB/2 MiB 限制。
 
-独立的 `server/main-server/` 控制面负责登录、R2 素材上传、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v11 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位。协议 v11 改写 pethop v5 的 `asset.profile.actions`：每个一级动作都以 `directions.right` 为默认素材，并可显式提供最多八个方向；v10 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`。
+独立的 `server/main-server/` 控制面负责登录、R2 素材上传、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v12 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位。协议 v12 将 `pet.pose` 的视口归一化 `sceneSpace` 替换为由场景坐标系统编码的完整 `transform`；v11 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`。
 
 ## 范围和信任模型
 
@@ -22,7 +22,7 @@
 {
   "type": "pethop.discovery",
   "discoveryVersion": 1,
-  "protocolVersion": 11,
+  "protocolVersion": 12,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -85,7 +85,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 ```json
 {
   "type": "hello",
-  "protocolVersion": 11,
+  "protocolVersion": 12,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -135,7 +135,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 
 强制检查：
 
-- `protocolVersion === 11`
+- `protocolVersion === 12`
 - `userId` 和 `petId` 是字符串
 
 协议 9 接受 pethop v5 动作 profile，并继续接受 v4 目录帧与 v3 atlas。协议 8 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。
@@ -172,7 +172,7 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 {
   "type": "pet.snapshot",
   "pet": {
-  "protocolVersion": 11,
+  "protocolVersion": 12,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "displayName": "Alice-Mac",
@@ -222,7 +222,7 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 }
 ```
 
-弹弓飞行严格按水平速度正负公开 `fly-left` 或 `fly-right`，并发布 `walk` 一级移动动作；只有 `vx === 0` 时保持最近的 `direction`，侧边反弹后随水平速度换向。旧端可能发送的 `fly-up` / `fly-down` 仍可作为普通字符串状态接收，但本机不再产生。速度降到停止阈值后，所有者发布 `sling-moving` 快照，并以 `walk` 一级动作走回本机弹射锚点；抵达后发布 `idle`。锚点仍是所有者本地状态，不发送独立弹弓坐标。该状态语义不改变 v11 消息结构。
+弹弓飞行严格按水平速度正负公开 `fly-left` 或 `fly-right`，并发布 `walk` 一级移动动作；只有 `vx === 0` 时保持最近的 `direction`，侧边反弹后随水平速度换向。旧端可能发送的 `fly-up` / `fly-down` 仍可作为普通字符串状态接收，但本机不再产生。速度降到停止阈值后，所有者发布 `sling-moving` 快照，并以 `walk` 一级动作走回本机弹射锚点；抵达后发布 `idle`。锚点仍是所有者本地状态，不发送独立弹弓坐标。
 
 网络层当前只强制检查：
 
@@ -334,7 +334,7 @@ vy = velocityV × travel.height
 {
   "type": "pet.pose",
   "pose": {
-    "protocolVersion": 6,
+    "protocolVersion": 12,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "seq": 1843,
@@ -346,29 +346,24 @@ vy = velocityV × travel.height
     "scenePose": "ski-jump-rise",
     "basePose": "jump",
     "transform": {
+      "coordinateVersion": 1,
+      "x": 231420.5,
+      "y": 638.2,
+      "vx": 460,
+      "vy": -180,
       "rotation": -0.18,
       "direction": 1,
+      "width": 66,
+      "height": 68,
+      "scaleX": 1,
+      "scaleY": 1,
       "opacity": 1
-    },
-    "sceneSpace": {
-      "coordinateVersion": 1,
-      "u": 0.18,
-      "v": 0.42,
-      "velocityU": 0,
-      "velocityV": -0.38
-    },
-    "space": {
-      "coordinateVersion": 2,
-      "displayIndex": 0,
-      "displayRole": "primary",
-      "u": 0.23,
-      "v": 0.36,
-      "velocityU": 0,
-      "velocityV": 0
     }
   }
 }
 ```
+
+`transform` 的字段全部必填，且 `pet.pose` 不接受 `space` 或旧 `sceneSpace`，避免同一姿态出现多个位置入口。`coordinateVersion`、`x/y` 和 `vx/vy` 的含义由 `sceneId` 对应的场景坐标系统定义；网络层不把它们统一解释为 UV，也不应用 camera。`width/height` 是角色在场景中的逻辑绘制尺寸，`scaleX/scaleY`、`rotation`、`direction` 和 `opacity` 组成公开渲染变换。网络层只接受有限数值、1–512 的尺寸、绝对值不超过 8 的非零缩放和 0–1 的透明度。
 
 `scenePose` 由场景定义；`basePose` 必须是：
 
@@ -382,11 +377,11 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 2. 不支持或未进入场景时使用 `basePose`。
 3. 宠物包缺少 `run` 时使用同方向 `walk`；其他缺失动作使用 `idle`。旧包在载入边界已完成一次性名称转换。
 
-`state: "playing"` 表示宠物正在独立场景中游玩，它与场景内部的 `scenePose` 分离。未进入相同会话的客户端使用 `playing` 状态和 `idle` 一级动画显示固定在桌面原位置的宠物；进入相同会话后才使用跑酷或滑雪的 `basePose`、`transform` 与 `sceneSpace`。雪山、雪坡、树、岩石和雪板不会通过此事件发送；滑雪板由接收端根据当前滑雪场景和公开姿态本地派生绘制。
+`state: "playing"` 表示宠物正在独立场景中游玩，它与场景内部的 `scenePose` 分离。进入相同会话的客户端使用跑酷或滑雪的 `basePose` 与 `transform`；未进入该会话时若本机已有该宠物的桌面快照，可用最后一次桌面快照显示“游玩中”，但这只是接收端缓存行为，不属于 `pet.pose`。雪山、雪坡、树、岩石和雪板不会通过此事件发送；滑雪板由接收端根据当前滑雪场景和公开姿态本地派生绘制。
 
-`space` 与 `sceneSpace` 是彼此独立的坐标。进入 Runner 或滑雪时，发送端冻结进入前的桌面 `space` 并把速度清零，后续 50 ms 姿态帧不再用场景角色位置改写它；`sceneSpace` 则继续随场景角色移动。若场景使用世界 camera，发送端先把世界姿态投影到 Canvas，并扣除 camera 速度，再相对于场景 viewport 归一化；它不扣除宠物透明轮廓，也不携带绝对桌面像素。接收端在相同 `sceneId + sessionId` 中把 Canvas 点反投影到本机当前 camera 的世界空间后绘制，否则使用冻结的 `space` 显示“游玩中”。本机之后主动加入相同会话时会立即应用最新缓存姿态。
+`pet.pose` 只有一个位置入口：由当前场景的 `SceneCoordinateSystem` 编码的 `transform`。默认桌面场景的常规 `pet.snapshot` 使用显示器活动矩形的归一化 UV；Runner 的 `pet.pose` 使用场景 viewport 局部单位；滑雪场景直接使用可达到很大数值的世界坐标。`coordinateVersion` 由场景解释，接收端只在相同 `sceneId + sessionId` 中交给对应场景解码；camera 不进入协议。本机之后主动加入相同会话时会立即应用最新缓存姿态。
 
-接收端保留最近的姿态样本，并以约 100 ms 展示延迟在相邻样本间插值位置、速度、旋转和透明度；姿态短暂中断时只按速度外推最多 100 ms。相同场景中的归一化位置会在每个渲染帧使用本机当前 camera 重新反投影，避免 camera 连续移动而网络目标仅按 50 ms 更新所造成的周期性回跳。该缓冲使用本机接收时间，不依赖各节点系统时钟同步。
+接收端保留最近的姿态样本，并以约 100 ms 展示延迟在相邻样本间插值场景坐标、速度、旋转、缩放和透明度；姿态短暂中断时只按场景速度外推最多 100 ms。插值始终在场景自己的坐标系内完成，camera 只参与本机最终绘制，不进入协议。该缓冲使用本机接收时间，不依赖各节点系统时钟同步。
 
 入站监听方验证 `petId/ownerId` 与 `hello` 身份一致，并按 `seq` 拒绝旧姿态；每个姿态仍携带当前 `assetHash`，用于校验动画应该绑定的皮肤。场景公开姿态与普通快照使用同一渲染端远程宠物副本；进入游戏模式后根据位置、姿态和状态变化最快每约 50 ms 发布，无变化时只发送周期关键帧。
 
