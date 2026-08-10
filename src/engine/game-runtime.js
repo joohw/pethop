@@ -321,6 +321,7 @@
         ...options,
         sessionId,
         seed,
+        actorIndex: 0,
         pets,
         requestExit: (reason = 'scene-complete') => {
           if (this.active?.sessionId !== sessionId) return false;
@@ -607,6 +608,19 @@
       return Array.isArray(contacts) ? contacts : [];
     }
 
+    nextAuthorityActorIndex(preferred = null) {
+      const used = new Set([0]);
+      for (const actor of this.active?.authorityActors.values() || []) {
+        if (Number.isInteger(actor.actorIndex)) used.add(actor.actorIndex);
+      }
+      if (Number.isInteger(preferred) && preferred > 0 && preferred <= 15 &&
+          !used.has(preferred)) return preferred;
+      for (let index = 1; index <= 15; index += 1) {
+        if (!used.has(index)) return index;
+      }
+      return 15;
+    }
+
     ensureAuthorityActor(petId, ownerId = null, actorState = null) {
       if (!this.isAuthority() || !petId || petId === this.localPetId) return null;
       const existing = this.active.authorityActors.get(petId);
@@ -617,9 +631,11 @@
       }
       const pets = new ScenePetRegistry();
       pets.ensure(petId, { ownerId, local: true });
+      const actorIndex = this.nextAuthorityActorIndex(actorState?.actorIndex);
       const game = this.registry.create(this.active.gameId, {
         sessionId: this.active.sessionId,
         seed: this.active.seed,
+        actorIndex,
         pets,
         authorityReplica: true,
         requestExit: () => false
@@ -627,9 +643,12 @@
       game.start?.();
       const world = this.active.game.exportSceneState?.();
       if (world) game.applySceneState?.(world);
-      if (actorState) game.applyActorState?.(actorState);
+      if (actorState) game.applyActorState?.(
+        actorState.actorIndex === undefined ? actorState : { ...actorState, actorIndex }
+      );
       const actor = {
         ownerId,
+        actorIndex,
         game,
         lastClientSeq: 0,
         pendingInputs: []

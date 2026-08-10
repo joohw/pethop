@@ -31,6 +31,7 @@
   const COYOTE_TIME = 0.08;
   const JUMP_BUFFER_TIME = 0.1;
   const LANDING_SQUASH_SECONDS = 0.12;
+  const ACTOR_LANE_SPACING = 14;
 
   function loadGamePhysics() {
     if (typeof globalThis !== 'undefined' && globalThis.PetGamePhysics) {
@@ -88,7 +89,8 @@
       viewport,
       sprite,
       resolvePose = () => sprite,
-      onFinish = () => {}
+      onFinish = () => {},
+      actorIndex = 0
     }) {
       this.seed = seed >>> 0;
       this.sessionId = sessionId;
@@ -96,6 +98,7 @@
       this.sprite = sprite;
       this.resolvePose = resolvePose;
       this.onFinish = onFinish;
+      this.actorIndex = Math.max(0, Math.floor(Number(actorIndex) || 0));
       this.random = seededRandom(this.seed);
       this.fixedStep = 1 / 120;
       this.accumulator = 0;
@@ -201,7 +204,8 @@
 
     resetPlayer() {
       const area = this.viewport();
-      this.player.x = area.x + Math.min(160, area.width * 0.18);
+      this.player.x = area.x + Math.min(160, area.width * 0.18) +
+        actorLaneOffset(this.actorIndex);
       this.player.y = this.groundY() - this.player.height;
       this.player.vy = 0;
       this.player.grounded = true;
@@ -839,6 +843,7 @@
       const area = this.viewport();
       return {
         version: 1,
+        actorIndex: this.actorIndex,
         sceneTick: this.sceneTick,
         playerState: this.playerState,
         player: {
@@ -868,9 +873,13 @@
           !Number.isFinite(state.player.x) || !Number.isFinite(state.player.y) ||
           !Number.isFinite(state.player.vy) ||
           !Number.isFinite(state.player.width) || state.player.width <= 0 ||
-          !Number.isFinite(state.player.height) || state.player.height <= 0) return false;
+          !Number.isFinite(state.player.height) || state.player.height <= 0 ||
+          (state.actorIndex !== undefined && (
+            !Number.isInteger(state.actorIndex) || state.actorIndex < 0 || state.actorIndex > 15
+          ))) return false;
       const area = this.viewport();
       this.scheduledAuthorityInputs = [];
+      this.actorIndex = state.actorIndex === undefined ? this.actorIndex : state.actorIndex;
       this.sceneTick = state.sceneTick;
       this.playerState = state.playerState;
       this.player.x = area.x + state.player.x;
@@ -979,10 +988,18 @@
     }
   }
 
+  function actorLaneOffset(actorIndex) {
+    const index = Math.max(0, Math.floor(Number(actorIndex) || 0));
+    if (index === 0) return 0;
+    const distance = Math.ceil(index / 2) * ACTOR_LANE_SPACING;
+    return index % 2 === 1 ? distance : -distance;
+  }
+
   return {
     GameState,
     PlayerState,
     RunnerGame,
+    actorLaneOffset,
     playerVisualRotation,
     seededRandom,
     SPAWN_INVINCIBLE_SECONDS,

@@ -15,6 +15,7 @@ const GamePhysics = require('../src/game-physics');
 const {
   PlayerState: RunnerPlayerState,
   RunnerGame,
+  actorLaneOffset,
   playerVisualRotation,
   seededRandom
 } = require('../src/runner-game');
@@ -601,6 +602,49 @@ test('scene authority queues remote input on the actor replica', () => {
     }
   });
   assert.equal(runtime.active.authorityActors.get('remote-pet').ownerId, 'remote-owner');
+  assert.equal(runtime.active.authorityActors.get('remote-pet').actorIndex, 1);
+});
+
+test('scene authority reuses only a vacant multiplayer actor lane', () => {
+  const registry = new GameRegistry();
+  registry.register('test-game', () => ({
+    sceneTick: 0,
+    exportSceneState: () => ({ version: 1, sceneTick: 0 }),
+    applySceneState: () => true,
+    queueAuthorityInput: () => true
+  }));
+  const runtime = new GameModeRuntime({ registry, localPetId: 'host-pet' });
+  runtime.start('test-game', { sessionId: 'shared', seed: 1, announce: false });
+  const first = runtime.ensureAuthorityActor('first');
+  const second = runtime.ensureAuthorityActor('second');
+  assert.equal(first.actorIndex, 1);
+  assert.equal(second.actorIndex, 2);
+  runtime.active.authorityActors.delete('first');
+  assert.equal(runtime.ensureAuthorityActor('third').actorIndex, 1);
+});
+
+test('runner staggers multiplayer actors into deterministic horizontal lanes', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const host = new RunnerGame({ actorIndex: 0, viewport });
+  const firstGuest = new RunnerGame({ actorIndex: 1, viewport });
+  const secondGuest = new RunnerGame({ actorIndex: 2, viewport });
+  host.start();
+  firstGuest.start();
+  secondGuest.start();
+
+  assert.equal(actorLaneOffset(0), 0);
+  assert.equal(actorLaneOffset(1), 14);
+  assert.equal(actorLaneOffset(2), -14);
+  assert.equal(firstGuest.player.x - host.player.x, 14);
+  assert.equal(secondGuest.player.x - host.player.x, -14);
+
+  const state = firstGuest.exportActorState();
+  const restored = new RunnerGame({ actorIndex: 0, viewport });
+  restored.start();
+  assert.equal(restored.applyActorState(state), true);
+  assert.equal(restored.actorIndex, 1);
+  restored.resetPlayer();
+  assert.equal(restored.player.x, firstGuest.player.x);
 });
 
 test('runtime rejects duplicate or stale remote events per actor', () => {
