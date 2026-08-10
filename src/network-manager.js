@@ -12,7 +12,7 @@ const {
   normalizePetStates
 } = require('./pet-state-profile');
 
-const PROTOCOL_VERSION = 19;
+const PROTOCOL_VERSION = 20;
 const NETWORK_PORT = 17654;
 const DISCOVERY_PORT = 17655;
 const DISCOVERY_GROUP = '239.255.176.54';
@@ -48,6 +48,8 @@ const ALLOWED_GAME_EVENTS = new Set([
 const SCENE_FIXED_HZ = 120;
 const MAX_SCENE_EVENT_LOG = 256;
 const MAX_GAME_EVENT_PAYLOAD_BYTES = 64 * 1024;
+const INCOMPATIBLE_PROTOCOL_ERROR =
+  '通信协议不兼容，请将两端 PetHop 更新到支持相同通信协议的版本';
 const ANIMATION_ROWS = new Map([
   ['idle', 0],
   ['move-right', 1],
@@ -238,9 +240,6 @@ function validPose(pose) {
     pose.sceneSpace === undefined &&
     pose.transform &&
     typeof pose.transform === 'object' &&
-    Number.isInteger(Number(pose.transform.coordinateVersion)) &&
-    Number(pose.transform.coordinateVersion) >= 1 &&
-    Number(pose.transform.coordinateVersion) <= 1000 &&
     Number.isFinite(Number(pose.transform.x)) &&
     Number.isFinite(Number(pose.transform.y)) &&
     Number.isFinite(Number(pose.transform.vx)) &&
@@ -277,9 +276,7 @@ function validInteraction(event) {
   if (typeof event.grabId !== 'string' || event.grabId.length < 1 ||
       event.grabId.length > 100 ||
       !['start', 'change', 'stop'].includes(event.phase)) return false;
-  if (event.phase === 'stop') return event.space === undefined;
   return event.space &&
-    Number(event.space.coordinateVersion) === 2 &&
     Number.isFinite(Number(event.space.u)) &&
     Number(event.space.u) >= 0 && Number(event.space.u) <= 1 &&
     Number.isFinite(Number(event.space.v)) &&
@@ -325,7 +322,6 @@ function validAuthorityActor(actor) {
     typeof actor.pose.scenePose === 'string' && actor.pose.scenePose.length <= 100 &&
     typeof actor.pose.basePose === 'string' && actor.pose.basePose.length <= 100 &&
     transform && typeof transform === 'object' && !Array.isArray(transform) &&
-    Number.isInteger(Number(transform.coordinateVersion)) &&
     [transform.x, transform.y, transform.vx, transform.vy, transform.rotation,
       transform.width, transform.height, transform.scaleX, transform.scaleY,
       transform.opacity].every((value) => Number.isFinite(Number(value)));
@@ -1345,7 +1341,7 @@ class PetNetworkManager extends EventEmitter {
     if (!message ||
         message.type !== DISCOVERY_TYPE ||
         message.discoveryVersion !== DISCOVERY_VERSION ||
-        message.protocolVersion !== PROTOCOL_VERSION ||
+        !Number.isInteger(message.protocolVersion) ||
         typeof message.userId !== 'string' ||
         typeof message.petId !== 'string' ||
         message.userId === this.identity.userId ||
@@ -1358,6 +1354,7 @@ class PetNetworkManager extends EventEmitter {
       ? rinfo.address.slice('::ffff:'.length)
       : rinfo.address;
     const url = `ws://${address}:${Number(message.port)}`;
+    const compatible = message.protocolVersion === PROTOCOL_VERSION;
     const previous = this.discoveredPeers.get(message.userId);
     this.discoveredPeers.set(message.userId, {
       userId: message.userId,
@@ -1366,11 +1363,15 @@ class PetNetworkManager extends EventEmitter {
       address,
       port: Number(message.port),
       url,
+      protocolVersion: message.protocolVersion,
+      compatible,
       lastSeenAt: Date.now()
     });
     if (!previous ||
         previous.url !== url ||
-        previous.displayName !== this.discoveredPeers.get(message.userId).displayName) {
+        previous.displayName !== this.discoveredPeers.get(message.userId).displayName ||
+        previous.protocolVersion !== message.protocolVersion ||
+        previous.compatible !== compatible) {
       this.emitStatus();
     }
     if (message.requestReply !== false) this.replyToDiscovery(rinfo);
@@ -1380,6 +1381,11 @@ class PetNetworkManager extends EventEmitter {
   connectDiscoveredPeer(userId) {
     const peer = this.discoveredPeers.get(userId);
     if (!peer) throw new Error('该设备已离开局域网，请等待重新发现');
+    if (peer.compatible === false) {
+      throw new Error(
+        `${INCOMPATIBLE_PROTOCOL_ERROR}（本机协议 v${PROTOCOL_VERSION}，对方协议 v${peer.protocolVersion}）`
+      );
+    }
     const alreadyInbound = this.relayServer.hasUser(peer.userId);
     if (alreadyInbound) return peer.url;
     return this.connectRemoteServer(peer.url, {
@@ -1729,7 +1735,13 @@ class PetNetworkManager extends EventEmitter {
       const session = socket.meta.remoteSession;
       if (session && !socket.meta.intentionalClose) {
         const closeReason = Buffer.isBuffer(reason) ? reason.toString('utf8') : String(reason || '');
-        if (session.networkMode === 'petnet' && code === 1008 && closeReason === 'room-full') {
+        if (code === 1008 && closeReason === 'invalid-hello') {
+          session.stopped = true;
+          session.reconnecting = false;
+          session.lastError = INCOMPATIBLE_PROTOCOL_ERROR;
+          if (session.timer) clearTimeout(session.timer);
+          session.timer = null;
+        } else if (session.networkMode === 'petnet' && code === 1008 && closeReason === 'room-full') {
           session.stopped = true;
           session.reconnecting = false;
           session.lastError = '房间已满（最多 16 人）';
@@ -2015,7 +2027,7 @@ class PetNetworkManager extends EventEmitter {
         ? {
             grabId: payload?.grabId,
             phase: payload?.phase,
-            ...(payload?.phase === 'stop' ? {} : { space: payload?.space })
+            space: payload?.space
           }
         : {})
     };
@@ -2252,7 +2264,7 @@ class PetNetworkManager extends EventEmitter {
       });
     }
     return {
-      identity: this.identity,
+      identity: { ...this.identity, protocolVersion: PROTOCOL_VERSION },
       server: {
         running: Boolean(this.relayServer.server && this.relayServer.port),
         port: this.serverPort,

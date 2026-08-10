@@ -19,3 +19,15 @@ test('game mode focuses the overlay for keyboard input and releases focus on exi
   assert.match(renderer, /rotate-backward/);
   assert.match(renderer, /rotate-forward/);
 });
+
+test('development runner adds a local-only jumping simulation player', () => {
+  const renderer = fs.readFileSync(path.join(root, 'src', 'renderer.js'), 'utf8');
+
+  assert.match(renderer,
+    /desktop\.developmentMode !== true[\s\S]*ensureLocalSimulationActor\('development-runner-bot'/);
+  assert.match(renderer, /displayName: '模拟玩家'/);
+  assert.match(renderer, /obstacleCollisions: false/);
+  assert.match(renderer,
+    /handleInput\?\.\(\{ control: 'jump', phase: 'trigger' \}/);
+  assert.match(renderer, /bot\.nextJumpAt = now \+ 1200/);
+});

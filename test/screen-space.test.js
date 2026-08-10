@@ -6,6 +6,7 @@ const {
   mergeColliders,
   movementBounds,
   pointToRelative,
+  relativeAfterPointerDelta,
   relativeToPoint,
   systemBarMovementBounds,
   travelBounds
@@ -165,7 +166,6 @@ test('network coordinates map to the same relative travel position', () => {
   const collider = { radiusX: 38, radiusY: 42, offsetX: 3, offsetY: -2 };
   const travel = travelBounds(display, collider);
   const mapped = mapNetworkSpace({
-    coordinateVersion: 2,
     u: 1,
     v: 0,
     velocityU: 0.25,
@@ -176,4 +176,25 @@ test('network coordinates map to the same relative travel position', () => {
   assert.equal(mapped.y, travel.minY);
   assert.equal(mapped.vx, travel.width * 0.25);
   assert.equal(mapped.vy, travel.height * -0.5);
+});
+
+test('desktop drag converts pointer delta directly into travel-rectangle UV delta', () => {
+  const source = { x: -2560, y: 0, width: 2560, height: 1440 };
+  const target = { x: 0, y: 0, width: 1920, height: 1080 };
+  const collider = { radiusX: 38, radiusY: 42, offsetX: 3, offsetY: -2 };
+  const start = { u: 0.61, v: 0.37 };
+  const sourceTravel = travelBounds(source, collider);
+  const moved = relativeAfterPointerDelta(start, {
+    x: sourceTravel.width * 0.125,
+    y: sourceTravel.height * -0.2
+  }, source, collider);
+
+  assert.deepEqual(relativeAfterPointerDelta(start, { x: 0, y: 0 }, source, collider), start);
+  assert.ok(Math.abs(moved.u - 0.735) < 1e-12);
+  assert.ok(Math.abs(moved.v - 0.17) < 1e-12);
+
+  const targetTravel = travelBounds(target, collider);
+  const mapped = relativeToPoint(moved, target, collider);
+  assert.ok(Math.abs(mapped.x - (targetTravel.minX + targetTravel.width * 0.735)) < 1e-9);
+  assert.ok(Math.abs(mapped.y - (targetTravel.minY + targetTravel.height * 0.17)) < 1e-9);
 });

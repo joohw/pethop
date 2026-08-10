@@ -8,6 +8,7 @@ const {
   CanvasNode,
   SpriteNode
 } = require('../src/engine/scene-graph');
+const { CanvasCamera, CanvasViewport } = require('../src/engine/canvas');
 const {
   DEBUG_SPRITE_COLORS,
   SpriteEngine,
@@ -28,6 +29,7 @@ const {
   failRemoteAssetStatus,
   sampleMotion
 } = require('../src/remote-pet-system');
+
 const {
   PetCanvasRenderer,
   formatWorldDistance,
@@ -790,7 +792,6 @@ test('remote presentation switches the same cached pose from desktop to the scen
     scenePose: 'runner-ground',
     basePose: 'run',
     transform: {
-      coordinateVersion: 1,
       x: 80,
       y: 70,
       vx: 0,
@@ -896,7 +897,7 @@ test('a local simulation visitor restores its cached desktop presence after leav
     seq: 1,
     state: 'idle',
     direction: -1,
-    space: { coordinateVersion: 2, u: 0.68, v: 0.72 }
+    space: { u: 0.68, v: 0.72 }
   }), true);
   assert.equal(system.pets.get('remote-runner-visitor').presentationMode, 'desktop');
   assert.equal(system.pets.get('remote-runner-visitor').x, 68);
@@ -915,7 +916,6 @@ test('a local simulation visitor restores its cached desktop presence after leav
         scenePose: 'runner-ground',
         basePose: 'run',
         transform: {
-          coordinateVersion: 2,
           x: 900,
           y: 420,
           vx: 300,
@@ -948,7 +948,6 @@ test('remote motion samples interpolate at render time and cap extrapolation', (
     receivedAt: 1000,
     space: { u: 0.1, v: 0.2, velocityU: 1, velocityV: -0.5 },
     transform: {
-      coordinateVersion: 1,
       x: 200,
       y: 400,
       vx: 400,
@@ -962,7 +961,6 @@ test('remote motion samples interpolate at render time and cap extrapolation', (
     receivedAt: 1050,
     space: { u: 0.2, v: 0.3, velocityU: 1, velocityV: -0.5 },
     transform: {
-      coordinateVersion: 1,
       x: 400,
       y: 500,
       vx: 400,
@@ -1008,7 +1006,6 @@ test('remote scenes use the latest authoritative world transform without interpo
     scenePose: 'ski-glide',
     basePose: 'run',
     transform: {
-      coordinateVersion: 1,
       x: u * 100,
       y: 50,
       vx: 100,

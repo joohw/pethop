@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const { WebSocketServer } = require('ws');
 const {
   PetNetworkManager,
   PetRelayServer,
@@ -13,7 +14,6 @@ const {
 
 function sceneTransform(overrides = {}) {
   return {
-    coordinateVersion: 1,
     x: 120,
     y: 240,
     vx: 0,
@@ -65,7 +65,7 @@ test('scene poses require a complete bounded scene transform', () => {
   assert.equal(network.validPose(pose), true);
   assert.equal(network.validPose({
     ...pose,
-    transform: { ...pose.transform, coordinateVersion: undefined }
+    transform: { ...pose.transform, x: undefined }
   }), false);
   assert.equal(network.validPose({
     ...pose,
@@ -446,6 +446,20 @@ function manager(userId = 'device-a') {
     asset: null
   });
 }
+
+test('desktop coordinates use the sole travel-rectangle semantics without a version', () => {
+  const network = manager();
+  assert.equal(network.validInteraction({
+    eventId: 'grab-without-version',
+    action: 'grab',
+    targetPetId: 'pet-device-b',
+    actorPetId: 'pet-device-a',
+    actorOwnerId: 'device-a',
+    grabId: 'grab-a',
+    phase: 'stop',
+    space: { u: 0.4, v: 0.6 }
+  }), true);
+});
 
 test('client accepts ordered room frames and ignores its own echoed state', () => {
   const network = manager('device-a');
@@ -889,6 +903,40 @@ test('petnet connections are marked separately from LAN servers', () => {
   assert.equal(connections[0].metadata.remoteSession.networkMode, 'petnet');
 });
 
+test('invalid hello rejection stops LAN reconnect and reports version incompatibility', async () => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise((resolve) => server.once('listening', resolve));
+  server.on('connection', (socket) => {
+    socket.once('message', () => socket.close(1008, 'invalid-hello'));
+  });
+  const network = manager('device-a');
+  const url = `ws://127.0.0.1:${server.address().port}`;
+
+  try {
+    const failed = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('incompatible close was not reported')), 1000);
+      const onStatus = (status) => {
+        const connection = status.outbound.find((candidate) => candidate.url === url);
+        if (connection?.state !== 'CLOSED' || !connection.error) return;
+        clearTimeout(timer);
+        network.off('status', onStatus);
+        resolve(connection);
+      };
+      network.on('status', onStatus);
+    });
+    network.connectRemoteServer(url);
+    const connection = await failed;
+
+    assert.equal(connection.reconnecting, false);
+    assert.match(connection.error, /通信协议不兼容/);
+    assert.equal(network.remoteSession.stopped, true);
+    assert.equal(network.remoteSession.timer, null);
+  } finally {
+    network.disconnect(url);
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('outbound heartbeat terminates an unresponsive connection', () => {
   const network = manager('device-a');
   network.heartbeatTimeoutMs = 20;
@@ -1241,7 +1289,7 @@ test('active room detection and exit cover petnet plus LAN connections', () => {
   assert.ok(closed.every(({ code, reason }) => code === 1000 && reason === 'user-disconnect'));
 });
 
-test('discovery ignores self and incompatible protocols without connecting', () => {
+test('discovery ignores self and exposes incompatible protocols without connecting', () => {
   const network = manager('device-z');
   network.connect = () => assert.fail('discovery must not connect without a user action');
   const self = network.discoveryAnnouncement();
@@ -1259,11 +1307,24 @@ test('discovery ignores self and incompatible protocols without connecting', () 
   assert.equal(network.handleDiscoveryMessage(
     Buffer.from(JSON.stringify(incompatible)),
     { address: '192.168.1.20' }
-  ), false);
+  ), true);
+  assert.deepEqual(
+    network.status().discovery.peers.map(({ userId, protocolVersion, compatible }) => ({
+      userId,
+      protocolVersion,
+      compatible
+    })),
+    [{ userId: 'device-a', protocolVersion: PROTOCOL_VERSION - 1, compatible: false }]
+  );
+  assert.throws(
+    () => network.connectDiscoveredPeer('device-a'),
+    /通信协议不兼容.*本机协议.*对方协议/
+  );
   assert.equal(network.handleDiscoveryMessage(
     Buffer.from(JSON.stringify({ ...incompatible, protocolVersion: PROTOCOL_VERSION })),
     { address: '192.168.1.20' }
   ), true);
+  assert.equal(network.status().discovery.peers[0].compatible, true);
 });
 
 test('game events use only the selected server socket', () => {

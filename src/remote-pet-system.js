@@ -64,7 +64,6 @@
   function interpolateTransform(start, end, ratio) {
     if (!start) return end ? { ...end } : null;
     if (!end) return { ...start };
-    if (Number(start.coordinateVersion) !== Number(end.coordinateVersion)) return { ...end };
     return {
       ...end,
       x: lerp(Number(start.x) || 0, Number(end.x) || 0, ratio),

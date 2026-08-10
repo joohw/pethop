@@ -155,6 +155,7 @@
   let remoteGrab = null;
   let remoteGrabGesture = null;
   let remoteGrabTimer = null;
+  let remoteGrabChangeTimer = null;
   let releasedRemoteGrabPreview = null;
   let pendingRemoteGrabSpace = null;
 
@@ -310,7 +311,6 @@
   const fsm = new PetStateMachine();
   const gameRegistry = new window.PetGameRuntime.GameRegistry();
   const desktopSceneCoordinates = new window.PetGameRuntime.SceneCoordinateSystem({
-    version: 2,
     encodePosition: (transform) => {
       const space = pointToNetworkSpace(
         Number(transform?.x) || 0,
@@ -326,7 +326,6 @@
       };
     },
     decodePosition: (transform) => networkSpaceToPoint({
-      coordinateVersion: 2,
       u: transform.x,
       v: transform.y,
       velocityU: transform.vx,
@@ -386,6 +385,7 @@
     onAuthorityFrame: applyAuthorityFrame,
     onExit: () => restoreDefaultScene('scene-exit')
   });
+  let developmentRunnerBot = null;
   gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
   const petCanvasRenderer = new window.PetCanvasRenderer.PetCanvasRenderer({
     context: ctx,
@@ -462,6 +462,7 @@
   }
 
   function restoreDefaultScene(reason = 'scene-exit') {
+    developmentRunnerBot = null;
     pointerMode = null;
     slingshotActive = false;
     slingshotLaunched = false;
@@ -471,6 +472,46 @@
     window.desktopPet.setGameInputMode(false);
     syncPetCursor();
     setInteractive(petHovered || Boolean(remoteHovered));
+  }
+
+  function attachDevelopmentRunnerBot() {
+    if (desktop.developmentMode !== true ||
+        gameRuntime.active?.gameId !== 'runner' ||
+        !gameRuntime.isAuthority()) return false;
+    const actor = gameRuntime.ensureLocalSimulationActor('development-runner-bot', {
+      displayName: '模拟玩家'
+    });
+    if (!actor) return false;
+    developmentRunnerBot = {
+      actor,
+      sessionId: gameRuntime.active.sessionId,
+      started: false,
+      nextJumpAt: 0
+    };
+    return true;
+  }
+
+  function updateDevelopmentRunnerBot(now) {
+    const bot = developmentRunnerBot;
+    const active = gameRuntime.active;
+    if (!bot || !active || active.gameId !== 'runner' ||
+        active.sessionId !== bot.sessionId) return;
+    const game = bot.actor.game;
+    if (!bot.started) {
+      if (active.game.state !== 'playing') return;
+      game.configureSimulation?.({
+        worldX: Number(active.game.player?.x) + 180,
+        obstacleCollisions: false
+      });
+      bot.started = true;
+      bot.nextJumpAt = now + 500;
+    }
+    if (now < bot.nextJumpAt || !game.player?.grounded || game.hitTimer > 0) return;
+    game.handleInput?.({ control: 'jump', phase: 'trigger' }, {
+      source: 'simulation',
+      petId: 'development-runner-bot'
+    });
+    bot.nextJumpAt = now + 1200;
   }
 
   function startGameMode(gameId, options = {}) {
@@ -493,16 +534,19 @@
       if (gameRuntime.active?.gameId === advertisedSession.gameId &&
           gameRuntime.active?.sessionId === advertisedSession.sessionId) {
         syncRemoteScenePresentations();
+        attachDevelopmentRunnerBot();
         return;
       }
       if (gameRuntime.join(advertisedSession)) {
         applyAdvertisedSceneState(advertisedSession);
         syncRemoteScenePresentations();
+        attachDevelopmentRunnerBot();
         return;
       }
     }
     gameRuntime.start(gameId, options);
     syncRemoteScenePresentations();
+    attachDevelopmentRunnerBot();
   }
 
   function joinRemoteGame({ targetPetId, gameId, sessionId } = {}) {
@@ -592,8 +636,21 @@
     stateActionLaunch: true,
     state: fsm.state,
     transitionCount: 0,
-    launchPoint: { x: launchAnchorPoint.x, y: launchAnchorPoint.y }
+    launchPoint: { x: launchAnchorPoint.x, y: launchAnchorPoint.y },
+    remoteGrabEvents: []
   };
+
+  function traceRemoteGrab(stage, details = {}) {
+    if (desktop.developmentMode !== true) return;
+    const entry = {
+      stage,
+      at: Math.round(performance.now() * 1000) / 1000,
+      ...details
+    };
+    window.__petDebug.remoteGrabEvents.push(entry);
+    window.__petDebug.remoteGrabEvents = window.__petDebug.remoteGrabEvents.slice(-80);
+    console.info(`[remote-grab] ${JSON.stringify(entry)}`);
+  }
 
   function displays() {
     return Array.isArray(desktop.displays) && desktop.displays.length
@@ -785,7 +842,6 @@
     const display = selectedDisplay();
     const travel = travelBounds(display, petCollider);
     return {
-      coordinateVersion: 2,
       displayIndex: display.index,
       displayRole: display.role,
       displayWidth: display.width,
@@ -856,7 +912,6 @@
     const sourceTravel = travelBounds(sourceDisplay, collider);
     const targetTravel = travelBounds(targetDisplay, collider);
     const mapped = mapNetworkSpaceToDisplay({
-      coordinateVersion: 2,
       u: 1,
       v: 1,
       velocityU: 0.25,
@@ -975,6 +1030,12 @@
         remote.y = anchor.y;
         remote.targetX = anchor.x;
         remote.targetY = anchor.y;
+        traceRemoteGrab('initiator-confirm-snapshot', {
+          petId: snapshot.petId,
+          seq: Number(snapshot.seq),
+          space: { u: Number(snapshot.space?.u), v: Number(snapshot.space?.v) },
+          point: { x: anchor.x, y: anchor.y }
+        });
         releasedRemoteGrabPreview = null;
       }
     }
@@ -1029,7 +1090,6 @@
     const display = selectedDisplay();
     const space = pendingRemoteGrabSpace
       ? {
-          coordinateVersion: 2,
           displayIndex: display.index,
           displayRole: display.role,
           displayWidth: display.width,
@@ -1041,9 +1101,8 @@
           velocityU: 0,
           velocityV: 0
         }
-      : encoded && Number(encoded.coordinateVersion) === 2
+      : encoded
         ? {
-          coordinateVersion: 2,
           displayIndex: display.index,
           displayRole: display.role,
           displayWidth: display.width,
@@ -1231,6 +1290,11 @@
         const actor = remotePets.get(event.actorPetId);
         if (!actor || actor.presentationMode !== 'desktop') return;
         if (event.phase === 'start' && !remoteGrab) {
+          traceRemoteGrab('owner-receive-start', {
+            actorPetId: event.actorPetId,
+            space: { u: Number(event.space?.u), v: Number(event.space?.v) },
+            petBefore: { x: pet.x, y: pet.y }
+          });
           punchReturnTarget = null;
           remoteGrab = {
             actorPetId: event.actorPetId,
@@ -1253,7 +1317,15 @@
             remoteGrab.actorPetId === event.actorPetId &&
             remoteGrab.grabId === event.grabId) {
           if (event.phase === 'change') remoteGrab.space = event.space;
-          else if (event.phase === 'stop') finishReceivedRemoteGrab('remote-grab-release');
+          else if (event.phase === 'stop') {
+            traceRemoteGrab('owner-receive-stop', {
+              actorPetId: event.actorPetId,
+              space: { u: Number(event.space?.u), v: Number(event.space?.v) },
+              petBefore: { x: pet.x, y: pet.y }
+            });
+            remoteGrab.space = event.space;
+            finishReceivedRemoteGrab('remote-grab-release');
+          }
         }
       }
       return;
@@ -1266,6 +1338,9 @@
 
   function finishReceivedRemoteGrab(reason) {
     if (!remoteGrab) return false;
+    movePointToDisplay(pet, remoteGrab.space, selectedDisplay());
+    pet.prevX = pet.x;
+    pet.prevY = pet.y;
     pendingRemoteGrabSpace = {
       u: remoteGrab.space.u,
       v: remoteGrab.space.v
@@ -1273,6 +1348,11 @@
     remoteGrab = null;
     pet.vx = 0;
     pet.vy = 0;
+    traceRemoteGrab('owner-apply-stop', {
+      reason,
+      space: { u: pendingRemoteGrabSpace.u, v: pendingRemoteGrabSpace.v },
+      petAfter: { x: pet.x, y: pet.y }
+    });
     fsm.transition(State.IDLE, reason);
     return true;
   }
@@ -1448,7 +1528,6 @@
     // defines the legal travel rectangle for that anchor across all poses.
     const collider = remote.collider || petCollider;
     return {
-      coordinateVersion: 2,
       ...relativePositionInDisplay(
         { x: anchorX, y: anchorY },
         displayForRemote(remote),
@@ -1523,19 +1602,59 @@
         }
       });
     } else {
+      traceRemoteGrab(`initiator-send-${phase}`, {
+        targetPetId: gesture.targetPetId,
+        space: { u: gesture.space.u, v: gesture.space.v },
+        startSpace: gesture.startSpace
+          ? { u: gesture.startSpace.u, v: gesture.startSpace.v }
+          : null,
+        pointerDelta: gesture.startPointer
+          ? {
+              x: previousPointer.x - gesture.startPointer.x,
+              y: previousPointer.y - gesture.startPointer.y
+            }
+          : null
+      });
       window.desktopPet.sendInteraction(gesture.targetPetId, 'grab', {
         grabId: gesture.grabId,
         phase,
-        ...(phase === 'stop' ? {} : { space: gesture.space })
+        space: gesture.space
       });
     }
     gesture.lastSentAt = performance.now();
   }
 
+  function cancelPendingRemoteGrabChange() {
+    if (remoteGrabChangeTimer) clearTimeout(remoteGrabChangeTimer);
+    remoteGrabChangeTimer = null;
+    if (remoteGrabGesture) remoteGrabGesture.changePending = false;
+  }
+
+  function flushRemoteGrabChange() {
+    remoteGrabChangeTimer = null;
+    if (!remoteGrabGesture?.changePending) return false;
+    remoteGrabGesture.changePending = false;
+    sendRemoteGrabPhase('change');
+    return true;
+  }
+
+  function queueRemoteGrabChange() {
+    const gesture = remoteGrabGesture;
+    if (!gesture) return false;
+    gesture.changePending = true;
+    const remaining = REMOTE_GRAB_SEND_INTERVAL_MS -
+      (performance.now() - gesture.lastSentAt);
+    if (remaining <= 0) return flushRemoteGrabChange();
+    if (!remoteGrabChangeTimer) {
+      remoteGrabChangeTimer = setTimeout(flushRemoteGrabChange, remaining);
+    }
+    return true;
+  }
+
   function finishRemoteGrabGesture() {
     if (!remoteGrabGesture) return false;
     const remote = remotePets.get(remoteGrabGesture.targetPetId);
-    sendRemoteGrabPhase('change');
+    cancelPendingRemoteGrabChange();
     sendRemoteGrabPhase('stop');
     releasedRemoteGrabPreview = remoteGrabGesture.mode === 'scene'
       ? {
@@ -1581,6 +1700,11 @@
           y: remote.y + sceneAnchor.offsetY
         }
       : null;
+    const desktopCollider = desktopGrab ? (remote.collider || petCollider) : null;
+    const desktopDisplay = desktopGrab ? displayForRemote(remote) : null;
+    const desktopStartSpace = desktopGrab
+      ? remoteGrabAnchorSpace(remote, remote.x, remote.y)
+      : null;
     previousPointer.x = event.clientX;
     previousPointer.y = event.clientY;
     dragOffset.x = pointer.x - (sceneAnchorPoint?.x ?? remote.x);
@@ -1590,11 +1714,31 @@
       targetPetId: remote.petId,
       grabId: window.crypto.randomUUID(),
       lastSentAt: 0,
+      changePending: false,
       mode: sceneGrab ? 'scene' : 'desktop',
       ...(sceneGrab
         ? { point: sceneAnchorPoint, anchor: sceneAnchor }
-        : { space: remoteGrabAnchorSpace(remote, remote.x, remote.y) })
+        : {
+            space: { ...desktopStartSpace },
+            startSpace: { ...desktopStartSpace },
+            startPointer: { x: event.clientX, y: event.clientY },
+            display: desktopDisplay,
+            collider: desktopCollider
+          })
     };
+    if (desktopGrab) {
+      traceRemoteGrab('initiator-begin', {
+        targetPetId: remote.petId,
+        pointer: { x: event.clientX, y: event.clientY },
+        remotePoint: { x: remote.x, y: remote.y },
+        startSpace: { u: desktopStartSpace.u, v: desktopStartSpace.v },
+        travel: window.PetScreenSpace.travelBounds(
+          desktopDisplay,
+          desktopCollider,
+          PET_SIZE / 2
+        )
+      });
+    }
     releasedRemoteGrabPreview = null;
     sendRemoteGrabPhase('start');
     remoteGrabTimer = setTimeout(
@@ -1602,6 +1746,30 @@
       REMOTE_GRAB_MAX_DURATION_MS
     );
     syncPetCursor();
+    return true;
+  }
+
+  function updateRemoteGrabPoint(canvasX, canvasY) {
+    if (!remoteGrabGesture) return false;
+    if (remoteGrabGesture.mode === 'scene') {
+      return updateSceneRemoteGrabPoint(canvasX, canvasY);
+    }
+    const remote = remotePets.get(remoteGrabGesture.targetPetId);
+    if (!remote) return false;
+    const relative = window.PetScreenSpace.relativeAfterPointerDelta(
+      remoteGrabGesture.startSpace,
+      {
+        x: canvasX - remoteGrabGesture.startPointer.x,
+        y: canvasY - remoteGrabGesture.startPointer.y
+      },
+      remoteGrabGesture.display,
+      remoteGrabGesture.collider,
+      PET_SIZE / 2
+    );
+    remoteGrabGesture.space = {
+      ...relative
+    };
+    previewRemoteGrab();
     return true;
   }
 
@@ -1679,26 +1847,14 @@
         finishRemoteGrabGesture();
         return;
       }
-      if (remoteGrabGesture.mode === 'scene') {
-        updateSceneRemoteGrabPoint(event.clientX, event.clientY);
-      } else {
-        remoteGrabGesture.space = remoteGrabAnchorSpace(
-          remote,
-          event.clientX - dragOffset.x,
-          event.clientY - dragOffset.y
-        );
-      }
-      previewRemoteGrab();
-      if (performance.now() - remoteGrabGesture.lastSentAt >=
-          REMOTE_GRAB_SEND_INTERVAL_MS) {
-        sendRemoteGrabPhase('change');
-      }
+      updateRemoteGrabPoint(event.clientX, event.clientY);
+      queueRemoteGrabChange();
     }
   }
 
   function endPointer(event) {
     if (pointerMode === 'remote-pet') {
-      updateSceneRemoteGrabPoint(event.clientX, event.clientY);
+      updateRemoteGrabPoint(event.clientX, event.clientY);
       finishRemoteGrabGesture();
     } else if (pointerMode === 'aim') {
       const anchor = launchAnchor();
@@ -2056,7 +2212,8 @@
     }
   }
 
-  function updateRemotePresentations(dt) {
+  function updateRemotePresentations(dt, now) {
+    updateDevelopmentRunnerBot(now);
     remotePetSystem.update(dt);
     previewRemoteGrab();
 
@@ -2076,6 +2233,15 @@
   }
 
   function updateDefaultDesktopTick(dt) {
+    if (pendingRemoteGrabSpace) {
+      pet.prevX = pet.x;
+      pet.prevY = pet.y;
+      movePointToDisplay(pet, pendingRemoteGrabSpace, selectedDisplay());
+      pet.vx = 0;
+      pet.vy = 0;
+      syncActivePetCollider();
+      return;
+    }
     if (!remoteGrab && hoverInteractionPaused()) {
       pet.prevX = pet.x;
       pet.prevY = pet.y;
@@ -2413,10 +2579,8 @@
 
   function prepareSceneDraw() {
     syncWorldCamera();
-    if (updateSceneRemoteGrabPoint(previousPointer.x, previousPointer.y) &&
-        performance.now() - remoteGrabGesture.lastSentAt >=
-          REMOTE_GRAB_SEND_INTERVAL_MS) {
-      sendRemoteGrabPhase('change');
+    if (updateSceneRemoteGrabPoint(previousPointer.x, previousPointer.y)) {
+      queueRemoteGrabChange();
     }
     if (slingshotActive && fsm.state === State.SLING_READY) {
       const anchor = launchAnchor();
@@ -2440,6 +2604,13 @@
     window.__petDebug.launchPoint = { x: launchAnchorPoint.x, y: launchAnchorPoint.y };
     window.__petDebug.pet = { x: pet.x, y: pet.y };
     window.__petDebug.remotePetCount = remotePets.size;
+    window.__petDebug.remotePets = [...remotePets.values()].map((remote) => ({
+      petId: remote.petId,
+      x: remote.x,
+      y: remote.y,
+      presentationMode: remote.presentationMode,
+      space: remote.space ? { u: remote.space.u, v: remote.space.v } : null
+    }));
     window.__petDebug.petCollisionEngine = true;
     window.__petDebug.collisionEngineSelfTestPassed = collisionEngineSelfTestPassed;
     window.__petDebug.petCollisionCount = canvasPhysics.collisionCount;

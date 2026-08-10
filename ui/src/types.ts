@@ -7,6 +7,8 @@ export interface NetworkPeer {
   address: string;
   port: number;
   url: string;
+  protocolVersion: number;
+  compatible: boolean;
   connected: boolean;
 }
 
@@ -16,6 +18,7 @@ export interface NetworkStatus {
     userId: string;
     petId: string;
     displayName: string;
+    protocolVersion: number;
   };
   server: {
     running: boolean;

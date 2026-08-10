@@ -105,18 +105,25 @@
     };
   }
 
+  function relativeAfterPointerDelta(relative, delta, display, collider, fallbackRadius = 0) {
+    const travel = travelBounds(display, collider, fallbackRadius);
+    return {
+      u: clamp01(Number(relative?.u) + (Number(delta?.x) || 0) / travel.width),
+      v: clamp01(Number(relative?.v) + (Number(delta?.y) || 0) / travel.height)
+    };
+  }
+
   function mapNetworkSpace(space, display, collider, fallbackRadius = 0) {
     const travel = travelBounds(display, collider, fallbackRadius);
-    const modern = Number(space.coordinateVersion) >= 2;
     const u = clamp01(space.u);
     const v = clamp01(space.v);
-    const rawX = modern ? travel.minX + u * travel.width : display.x + u * display.width;
-    const rawY = modern ? travel.minY + v * travel.height : display.y + v * display.height;
+    const rawX = travel.minX + u * travel.width;
+    const rawY = travel.minY + v * travel.height;
     return {
       x: Math.max(travel.minX, Math.min(travel.minX + travel.width, rawX)),
       y: Math.max(travel.minY, Math.min(travel.minY + travel.height, rawY)),
-      vx: (Number(space.velocityU) || 0) * (modern ? travel.width : display.width),
-      vy: (Number(space.velocityV) || 0) * (modern ? travel.height : display.height)
+      vx: (Number(space.velocityU) || 0) * travel.width,
+      vy: (Number(space.velocityV) || 0) * travel.height
     };
   }
 
@@ -126,6 +133,7 @@
     mergeColliders,
     movementBounds,
     pointToRelative,
+    relativeAfterPointerDelta,
     relativeToPoint,
     systemBarMovementBounds,
     travelBounds

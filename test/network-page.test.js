@@ -45,3 +45,9 @@ test('petnet direct input routes addresses without a room path to LAN', () => {
   assert.match(networkPage, /const lanResult = await window\.pethopAdmin\.connectLanUrl\(address\)/);
   assert.match(networkPage, /window\.location\.hash = '\/lan'/);
 });
+
+test('LAN page reports incompatible discovered and manual connections', () => {
+  assert.match(networkPage, /局域网'\}连接失败/);
+  assert.match(networkPage, /通信协议不兼容（本机 v\$\{status\.identity\.protocolVersion\}，对方 v\$\{peer\.protocolVersion\}）/);
+  assert.match(networkPage, /manualLanConnection\.error && !manualLanConnection\.reconnecting/);
+});

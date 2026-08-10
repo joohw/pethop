@@ -145,6 +145,30 @@ function showPrimaryInstance() {
   }
 }
 
+async function runZeroDeltaRemoteGrabDebugTest() {
+  if (app.isPackaged || !overlay || overlay.isDestroyed()) return false;
+  try {
+    const target = await overlay.webContents.executeJavaScript(`
+      (window.__petDebug.remotePets || []).find((pet) => pet.presentationMode === 'desktop') || null
+    `);
+    if (!target || !Number.isFinite(target.x) || !Number.isFinite(target.y)) {
+      console.error('REMOTE_GRAB_ZERO_DELTA_SKIPPED no-desktop-remote');
+      return false;
+    }
+    const x = Math.round(target.x);
+    const y = Math.round(target.y);
+    overlay.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: 0, movementY: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    overlay.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+    overlay.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+    console.log(`REMOTE_GRAB_ZERO_DELTA_SENT ${x} ${y}`);
+    return true;
+  } catch (error) {
+    console.error(`REMOTE_GRAB_ZERO_DELTA_FAILED ${error.message}`);
+    return false;
+  }
+}
+
 function notifyRoomInviteAvailable() {
   if (!pendingRoomInvite || !managementWindow || managementWindow.isDestroyed() ||
       managementWindow.webContents.isLoadingMainFrame()) return;
@@ -164,6 +188,10 @@ if (hasSingleInstanceLock) {
     queueRoomInvite(parseRoomDeepLink(value));
   });
   app.on('second-instance', (_event, commandLine) => {
+    if (commandLine.includes('--debug-zero-delta-grab')) {
+      void runZeroDeltaRemoteGrabDebugTest();
+      return;
+    }
     if (!queueRoomInvite(findRoomDeepLink(commandLine))) showPrimaryInstance();
   });
 }

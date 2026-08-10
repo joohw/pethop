@@ -13,7 +13,7 @@
 - 默认桌面场景由宠物所有者权威模拟状态机、拖拽和弹射；Runner 与滑雪共享会话由房间选出的主客户端权威模拟所有参与者。
 - 局域网中继按每只宠物独立缓存内联素材和最后状态；宠联网控制面把 v4 ZIP bundle 或兼容 v3 atlas 按 SHA-256 上传到 R2，房间节点只缓存 `assetId`、哈希、MIME 与 profile。图片字节不进入公网 WebSocket，高频姿态也不携带素材引用。
 - `PetRelayServer` 不加载或运行任何小游戏实现。它按 `gameId` 维护会话、参与者、主客户端 authority epoch、最新 checkpoint 和有限事件尾部；主客户端退出时由中继迁移 lease，并要求新主先发布 checkpoint。新增或修改小游戏无需部署房间服务器。
-- 互动采用可靠事件，目前仅允许 `punch`、`heart` 和 `grab`；`grab` 使用 `start/change/stop` 阶段，目标位置保持 `coordinateVersion: 2` 的显示器局部 `u/v`，并由目标宠物所有者权威模拟和强制执行 2 秒上限。
+- 互动采用可靠事件，目前仅允许 `punch`、`heart` 和 `grab`；`grab` 使用 `start/change/stop` 阶段，目标位置保持显示器可移动矩形内的局部 `u/v`，并由目标宠物所有者权威模拟和强制执行 2 秒上限。
 - 弹弓是 `default` 桌面场景中由用户显式启动的临时功能，不注册独立游戏场景，也不是拥有独立坐标的网络对象。它在飞行阶段关闭重力，使用固定恢复系数和全屏边界反弹；速度衰减到停止阈值后归零，再以 `sling-moving` 状态走回弹射起点并恢复普通桌面行为。
 - 宠物初始状态为 `idle`；加载或切换角色素材不会隐式进入弹射状态。
 - `punched-left`、`punched-right`、`heart`、抓取期间的 `drag-hold` 是正式同步状态，不是接收方自行显示的临时提示。
@@ -125,7 +125,6 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 
 ```json
 {
-  "coordinateVersion": 2,
   "displayRole": "primary",
   "displayWidth": 1920,
   "displayHeight": 1080,
@@ -141,9 +140,9 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 映射原则：
 
 1. 远程宠物首次出现时，以接收方鼠标所在显示器作为它的本地活动屏幕。
-2. `coordinateVersion: 2` 的 `u/v` 表示宠物在“屏幕尺寸减去角色可见宽高”后的实际可移动矩形内的位置；横向计算包含角色宽度，纵向计算包含角色高度，因此 `0/1` 在不同宽高比屏幕上仍对应视觉边缘。
+2. `u/v` 唯一表示宠物在“屏幕尺寸减去角色可见宽高”后的实际可移动矩形内的位置；横向计算包含角色宽度，纵向计算包含角色高度，因此 `0/1` 在不同宽高比屏幕上仍对应视觉边缘。
 3. 对方无论有几块屏幕，都只把当前宠物的 `u/v` 投影到这块活动屏幕，并使用远端角色自身的透明像素轮廓计算边距。
-4. 宠物可见轮廓被约束在活动屏幕边界内，不允许远程宠物跨越本地显示器；旧版未携带 `coordinateVersion` 的中心点坐标会按旧规则映射后再收紧到可见范围。
+4. 宠物可见轮廓被约束在活动屏幕边界内，不允许远程宠物跨越本地显示器；没有整屏中心坐标的兼容分支。
 5. 活动屏幕被移除时自动改选当前可用屏幕，并保持 `u/v`。
 6. 碰撞只在接收方本地重新计算；不要同步窗口标题、窗口坐标或桌面内容。
 7. Electron 提供的显示器和窗口坐标均为 DIP；Windows 缩放和 macOS Retina 像素密度不应再手动乘除 `scaleFactor`。
@@ -202,7 +201,6 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
   "state": "fly-fall-right",
   "stateAgeMs": 230,
   "space": {
-    "coordinateVersion": 2,
     "displayRole": "primary",
     "displayWidth": 1920,
     "displayHeight": 1080,

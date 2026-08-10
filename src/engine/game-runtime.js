@@ -34,7 +34,6 @@
 
   class SceneCoordinateSystem {
     constructor({
-      version = 1,
       encodePosition = (transform) => ({
         x: finiteNumber(transform?.x),
         y: finiteNumber(transform?.y),
@@ -48,13 +47,9 @@
         vy: finiteNumber(transform?.vy)
       })
     } = {}) {
-      if (!Number.isInteger(version) || version < 1) {
-        throw new TypeError('A scene coordinate system requires a positive version');
-      }
       if (typeof encodePosition !== 'function' || typeof decodePosition !== 'function') {
         throw new TypeError('A scene coordinate system requires encode/decode functions');
       }
-      this.version = version;
       this.encodePosition = encodePosition;
       this.decodePosition = decodePosition;
     }
@@ -62,7 +57,6 @@
     encode(transform = {}) {
       const position = this.encodePosition(transform) || {};
       return {
-        coordinateVersion: this.version,
         x: finiteNumber(position.x),
         y: finiteNumber(position.y),
         vx: finiteNumber(position.vx),
@@ -78,7 +72,6 @@
     }
 
     decode(transform = {}) {
-      if (Number(transform.coordinateVersion) !== this.version) return null;
       const position = this.decodePosition(transform);
       if (!position) return null;
       return {
@@ -344,6 +337,7 @@
         checkpointElapsed: 0,
         participants: new Set([this.localPetId]),
         authorityActors: new Map(),
+        presentationActors: new Map(),
         pendingLocalInputs: [],
         latestAuthorityActors: new Map(),
         pets,
@@ -445,9 +439,12 @@
       if (!this.active) return;
       this.active.game.update?.(dt);
       if (!this.active) return;
-      if (!this.isAuthority()) return;
-      for (const actor of this.active.authorityActors.values()) {
+      const simulatedActors = this.isAuthority()
+        ? this.active.authorityActors
+        : this.active.presentationActors;
+      for (const actor of simulatedActors.values()) {
         actor.game.update?.(dt);
+        if (!this.isAuthority()) continue;
         const tick = Number(actor.game.sceneTick) || 0;
         const acknowledged = actor.pendingInputs
           .filter((pending) => pending.targetTick <= tick);
@@ -459,6 +456,8 @@
           actor.pendingInputs = actor.pendingInputs.filter((pending) => pending.targetTick > tick);
         }
       }
+      this.presentSimulatedActors();
+      if (!this.isAuthority()) return;
       const elapsed = Math.max(0, Number(dt) || 0);
       this.active.authorityFrameElapsed += elapsed;
       this.active.checkpointElapsed += elapsed;
@@ -520,11 +519,45 @@
       return actors;
     }
 
+    presentationActorRecords() {
+      if (!this.active) return [];
+      const actors = [];
+      for (const [petId, actor] of this.active.presentationActors) {
+        const record = this.actorPose(
+          actor.game,
+          petId,
+          actor.ownerId,
+          actor.displayName
+        );
+        if (record) actors.push(record);
+      }
+      return actors;
+    }
+
     releasePublishedSceneGrabs() {
       this.active?.game?.releaseSceneGrabAfterPublish?.();
       for (const actor of this.active?.authorityActors.values() || []) {
         actor.game.releaseSceneGrabAfterPublish?.();
       }
+    }
+
+    presentSimulatedActors() {
+      if (!this.active || this.active.gameId === 'default') return false;
+      const records = this.isAuthority()
+        ? this.authorityActorRecords()
+        : this.presentationActorRecords();
+      if (records.length === 0) return false;
+      const sceneTick = Math.max(
+        0,
+        ...records.map((actor) => Number(actor.state?.sceneTick) || 0)
+      );
+      this.onAuthorityFrame?.({
+        gameId: this.active.gameId,
+        sessionId: this.active.sessionId,
+        sceneTick,
+        actors: records
+      });
+      return true;
     }
 
     publishAuthorityFrame() {
@@ -755,6 +788,42 @@
       return actor;
     }
 
+    ensurePresentationActor(petId, ownerId = null, actorState = null,
+      displayName = null) {
+      if (!this.active || this.isAuthority() || !petId || petId === this.localPetId) {
+        return null;
+      }
+      const existing = this.active.presentationActors.get(petId);
+      if (existing) {
+        if (ownerId) existing.ownerId = ownerId;
+        if (displayName) existing.displayName = displayName;
+        if (actorState && existing.game.applyActorState?.(actorState) === false) return null;
+        return existing;
+      }
+      const pets = new ScenePetRegistry();
+      pets.ensure(petId, { ownerId, local: false });
+      const actorIndex = Number.isInteger(actorState?.actorIndex)
+        ? actorState.actorIndex
+        : 0;
+      const game = this.registry.create(this.active.gameId, {
+        sessionId: this.active.sessionId,
+        seed: this.active.seed,
+        actorIndex,
+        pets,
+        authorityReplica: true,
+        presentationReplica: true,
+        resolveRespawnWorldX: () => this.respawnWorldXFor(petId),
+        requestExit: () => false
+      });
+      game.start?.();
+      const world = this.active.game.exportSceneState?.();
+      if (world && game.applySceneState?.(world) === false) return null;
+      if (actorState && game.applyActorState?.(actorState) === false) return null;
+      const actor = { ownerId, actorIndex, game, displayName };
+      this.active.presentationActors.set(petId, actor);
+      return actor;
+    }
+
     applyAuthorityActors(actors, sceneTick) {
       if (!Array.isArray(actors)) return false;
       for (const actor of actors) {
@@ -785,14 +854,16 @@
           }
         } else if (this.isAuthority()) {
           this.ensureAuthorityActor(actor.petId, actor.ownerId, actor.state);
+        } else if (!this.ensurePresentationActor(
+          actor.petId,
+          actor.ownerId,
+          actor.state,
+          actor.displayName
+        )) {
+          return false;
         }
       }
-      this.onAuthorityFrame?.({
-        gameId: this.active.gameId,
-        sessionId: this.active.sessionId,
-        sceneTick,
-        actors
-      });
+      this.presentSimulatedActors();
       return true;
     }
 
@@ -834,6 +905,7 @@
         event.payload.authorityPetId
       ]);
       this.active.authorityActors.clear();
+      this.active.presentationActors.clear();
       if (this.isAuthority()) {
         for (const petId of this.active.participants) {
           if (petId === this.localPetId) continue;
@@ -944,6 +1016,7 @@
             event.payload.authorityPetId
           ]);
           this.active.authorityActors.clear();
+          this.active.presentationActors.clear();
         }
         this.active.authorityPetId = event.payload.authorityPetId;
         this.active.authorityEpoch = epoch;
@@ -966,6 +1039,7 @@
       if (event.kind === 'session.end') {
         this.active.participants.delete(event.actorPetId);
         this.active.authorityActors.delete(event.actorPetId);
+        this.active.presentationActors.delete(event.actorPetId);
         return true;
       }
       if (event.kind === 'session.join') {

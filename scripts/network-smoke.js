@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const AdmZip = require('adm-zip');
 const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
 
-assert.equal(PROTOCOL_VERSION, 19);
+assert.equal(PROTOCOL_VERSION, 20);
 
 function identity(name) {
   return {
@@ -42,7 +42,6 @@ function pose(sequence, x) {
     scenePose: 'ski-jump-rise',
     basePose: 'jump',
     transform: {
-      coordinateVersion: 1,
       x,
       y: 640,
       vx: 420,
@@ -263,19 +262,33 @@ async function main() {
     assert.equal(alpha.sendInteraction(beta.identity.petId, 'grab', {
       grabId,
       phase: 'start',
-      space: { coordinateVersion: 2, u: 0.88, v: 0.91 }
+      space: { u: 0.88, v: 0.91 }
     }), true);
     const grabEvent = await grabSeenByBeta;
     assert.equal(grabEvent.action, 'grab');
     assert.equal(grabEvent.space.u, 0.88);
+    const grabStopSeenByBeta = waitFor((done) => {
+      beta.on('pet-interaction', (event) => {
+        if (event.targetPetId === beta.identity.petId &&
+            event.action === 'grab' && event.phase === 'stop') done(event);
+      });
+    });
+    assert.equal(alpha.sendInteraction(beta.identity.petId, 'grab', {
+      grabId,
+      phase: 'stop',
+      space: { u: 0.93, v: 0.94 }
+    }), true);
+    const grabStopEvent = await grabStopSeenByBeta;
+    assert.equal(grabStopEvent.space.u, 0.93);
+    assert.equal(grabStopEvent.space.v, 0.94);
     assert.equal(alpha.sendInteraction(beta.identity.petId, 'grab', {
       grabId,
       phase: 'stop'
-    }), true);
+    }), false);
     assert.equal(alpha.sendInteraction(beta.identity.petId, 'grab', {
       grabId: randomUUID(),
       phase: 'change',
-      space: { coordinateVersion: 2, u: 1.2, v: 0.5 }
+      space: { u: 1.2, v: 0.5 }
     }), false);
 
     const gameEventSeenByBeta = waitFor((done) => {

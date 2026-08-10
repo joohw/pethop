@@ -8,6 +8,7 @@ const { RunnerGame } = require('../src/runner-game');
 
 const targetUrl = process.argv[2] || 'ws://127.0.0.1:17654';
 const runnerMode = process.argv.includes('--runner');
+const stationaryMode = process.argv.includes('--stationary');
 const userId = `mock-${crypto.randomUUID()}`;
 const petId = `pet-${userId}`;
 const petDirectory = path.join(__dirname, '..', 'assets', 'pets', 'default');
@@ -67,7 +68,7 @@ function send(message) {
 
 function sendSnapshot() {
   const elapsed = (Date.now() - startedAt) / 1000;
-  const phase = (Math.sin(elapsed * 0.55) + 1) / 2;
+  const phase = stationaryMode ? 0.5 : (Math.sin(elapsed * 0.55) + 1) / 2;
   const movingRight = Math.cos(elapsed * 0.55) >= 0;
   if (reaction && Date.now() >= reaction.until) {
     if (reaction.action === 'grab') settledGrabSpace = reaction.space;
@@ -81,7 +82,7 @@ function sendSnapshot() {
       ? reaction.state
       : reaction?.action === 'grab'
         ? 'drag-hold'
-      : movingRight ? 'walk-right' : 'walk-left';
+      : stationaryMode ? 'idle' : movingRight ? 'walk-right' : 'walk-left';
   const grabSpace = reaction?.action === 'grab' ? reaction.space : settledGrabSpace;
   send({
     type: 'pet.snapshot',
@@ -99,7 +100,7 @@ function sendSnapshot() {
         displayRole: 'primary',
         u: grabSpace?.u ?? 0.58 + phase * 0.3,
         v: grabSpace?.v ?? 0.62,
-        velocityU: grabSpace ? 0 : Math.cos(elapsed * 0.55) * 0.0825,
+        velocityU: grabSpace || stationaryMode ? 0 : Math.cos(elapsed * 0.55) * 0.0825,
         velocityV: 0
       },
       topology: {
@@ -239,6 +240,9 @@ socket.on('message', (raw) => {
       if (message.event.action === 'heart') {
         reaction = { action: 'heart', until: Date.now() + 1200 };
       } else if (message.event.action === 'grab') {
+        process.stdout.write(
+          `MOCK_GRAB_${message.event.phase.toUpperCase()} ${JSON.stringify(message.event.space)}\n`
+        );
         if (message.event.phase === 'start' && reaction?.action !== 'grab') {
           reaction = {
             action: 'grab',
@@ -250,7 +254,7 @@ socket.on('message', (raw) => {
             reaction.grabId === message.event.grabId) {
           if (message.event.phase === 'change') reaction.space = message.event.space;
           else if (message.event.phase === 'stop') {
-            settledGrabSpace = reaction.space;
+            settledGrabSpace = message.event.space;
             reaction = null;
           }
         }

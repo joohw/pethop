@@ -232,7 +232,7 @@
         SceneCoordinateSystem,
         blinkOpacity
       } = loadGameRuntime();
-      this.coordinates = new SceneCoordinateSystem({ version: 2 });
+      this.coordinates = new SceneCoordinateSystem();
       this.sceneAvatar = new SceneAvatarBinding({
         entity: this.player,
         scenePose: () => this.playerState,

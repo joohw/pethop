@@ -134,7 +134,6 @@ test('runtime calls an optional scene collision hook without knowing its physics
 
 test('scene runtime delegates network transforms to the active coordinate system', () => {
   const coordinates = new SceneCoordinateSystem({
-    version: 3,
     encodePosition: (transform) => ({
       x: transform.x - 1000,
       y: transform.y - 200,
@@ -171,7 +170,6 @@ test('scene runtime delegates network transforms to the active coordinate system
   runtime.start('coordinate-test', { announce: false });
 
   const networkPose = runtime.publicNetworkPose();
-  assert.equal(networkPose.transform.coordinateVersion, 3);
   assert.equal(networkPose.transform.x, 450);
   assert.equal(networkPose.transform.y, 120);
   assert.deepEqual(runtime.decodeRemoteTransform(networkPose), {
@@ -189,7 +187,6 @@ test('runner and ski publish scene poses in world coordinates', () => {
   runner.start();
   const runnerPose = runner.sceneAvatar.snapshot();
   const runnerNetwork = runner.coordinates.encode(runnerPose.transform);
-  assert.equal(runnerNetwork.coordinateVersion, 2);
   assert.equal(runnerNetwork.x, runnerPose.transform.x);
   assert.equal(runnerNetwork.y, runnerPose.transform.y);
   assert.equal(runner.coordinates.decode(runnerNetwork).x, runnerPose.transform.x);
@@ -456,14 +453,15 @@ test('scene authority publishes checkpoints and state frames', () => {
   assert.equal(events.at(-1).payload.sceneTick, 13);
   assert.equal(publishedGrabReleases, 3);
   assert.equal(runtime.active.latestSceneTick, 13);
-  assert.equal(localFrames.length, 3);
+  assert.equal(localFrames.length, 4);
+  const localFrameCountBeforeEcho = localFrames.length;
   const echoedFrame = events.find((event) => event.kind === 'authority.frame');
   assert.equal(runtime.receive({
     ...echoedFrame,
     actorPetId: 'local',
     actorOwnerId: 'local-owner'
   }), false);
-  assert.equal(localFrames.length, 3);
+  assert.equal(localFrames.length, localFrameCountBeforeEcho);
 });
 
 test('runtime converges an already-started game to the advertised session', () => {
@@ -690,6 +688,90 @@ test('runner staggers multiplayer actors into deterministic horizontal lanes', (
   assert.equal(restored.actorIndex, 1);
   restored.resetPlayer();
   assert.equal(restored.player.x, firstGuest.player.x);
+});
+
+test('non-authority clients simulate remote runner actors between authority frames', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const localFrames = [];
+  const registry = new GameRegistry();
+  registry.register('runner', (options) => new RunnerGame({ ...options, viewport }));
+  const runtime = new GameModeRuntime({
+    registry,
+    localPetId: 'guest-pet',
+    onAuthorityFrame: (frame) => localFrames.push(frame)
+  });
+  runtime.start('runner', {
+    sessionId: 'shared-runner',
+    seed: 17,
+    authorityPetId: 'host-pet',
+    announce: false
+  });
+  runtime.active.game.configureSimulation({ obstacleCollisions: false });
+
+  const authority = new RunnerGame({
+    seed: 17,
+    sessionId: 'shared-runner',
+    actorIndex: 1,
+    viewport
+  });
+  authority.start();
+  authority.configureSimulation({ obstacleCollisions: false });
+  localInput(authority, 'jump');
+  for (let index = 0; index < 24; index += 1) authority.step(1 / 120);
+  const authorityState = authority.exportActorState();
+  const authorityPose = authority.sceneAvatar.snapshot();
+  const actor = {
+    petId: 'host-pet',
+    ownerId: 'host-owner',
+    state: authorityState,
+    pose: {
+      scenePose: authorityPose.scenePose,
+      basePose: authorityPose.basePose,
+      transform: authority.coordinates.encode(authorityPose.transform)
+    }
+  };
+
+  assert.equal(runtime.applyAuthorityActors([actor], authority.sceneTick), true);
+  const replica = runtime.active.presentationActors.get('host-pet');
+  assert.ok(replica);
+  assert.equal(replica.game.player.y, authority.player.y);
+  assert.equal(replica.game.player.vy, authority.player.vy);
+
+  const expected = new RunnerGame({
+    seed: 17,
+    sessionId: 'shared-runner',
+    actorIndex: 1,
+    viewport
+  });
+  expected.start();
+  expected.applySceneState(runtime.active.game.exportSceneState());
+  expected.applyActorState(authorityState);
+  runtime.update(1 / 60);
+  expected.update(1 / 60);
+
+  assert.equal(replica.game.player.x, expected.player.x);
+  assert.equal(replica.game.player.y, expected.player.y);
+  assert.equal(replica.game.player.vy, expected.player.vy);
+  assert.equal(localFrames.at(-1).actors[0].pose.transform.y,
+    expected.coordinates.encode(expected.sceneAvatar.snapshot().transform).y);
+
+  assert.equal(runtime.receive({
+    gameId: 'runner',
+    sessionId: 'shared-runner',
+    actorPetId: 'host-pet',
+    actorOwnerId: 'host-owner',
+    kind: 'input',
+    seq: 1,
+    payload: {
+      control: 'move-left',
+      phase: 'start',
+      clientSeq: 1,
+      targetTick: replica.game.sceneTick + 1,
+      authorityPetId: 'host-pet',
+      authorityEpoch: 1
+    }
+  }), true);
+  assert.equal(replica.game.moveLeftHeld, false);
 });
 
 test('scene authority routes targeted grab input to the target actor', () => {

@@ -29,6 +29,7 @@
   let togglingDiscovery = $state(false);
   let pendingAction = $state('');
   let pendingPeer = $state('');
+  let lastConnectionError = '';
 
   const peers = $derived(status?.discovery.peers || []);
   const localIps = $derived(
@@ -70,9 +71,19 @@
     if (currentManualLanConnection) lanAddress = currentManualLanConnection.url;
     if (currentPetnetConnection) petnetAddress = currentPetnetConnection.url;
     else currentRoom = null;
-    if (currentPetnetConnection?.error && !currentPetnetConnection.reconnecting) {
-      showToast(`宠联网连接失败：${currentPetnetConnection.error}`, 'error');
+    const currentConnection = mode === 'petnet'
+      ? currentPetnetConnection
+      : currentManualLanConnection;
+    const connectionError = currentConnection?.error && !currentConnection.reconnecting
+      ? currentConnection.error
+      : '';
+    if (connectionError && connectionError !== lastConnectionError) {
+      showToast(
+        `${mode === 'petnet' ? '宠联网' : '局域网'}连接失败：${connectionError}`,
+        'error'
+      );
     }
+    lastConnectionError = connectionError;
   }
 
   function openRoomInvite(invite: RoomInvite | null) {
@@ -336,7 +347,11 @@
             <div>
               <span>局域网服务器</span>
               <strong>{manualLanConnection.url}</strong>
-              <small>{manualLanConnection.state === 'OPEN' ? '已连接' : '正在连接'}</small>
+              <small>
+                {manualLanConnection.error && !manualLanConnection.reconnecting
+                  ? manualLanConnection.error
+                  : manualLanConnection.state === 'OPEN' ? '已连接' : '正在连接'}
+              </small>
             </div>
             <button
               class="button danger"
@@ -386,12 +401,17 @@
               <article class="device-row">
                 <div>
                   <strong>{peer.displayName}</strong>
-                  <span>{peer.address}:{peer.port}</span>
+                  <span>
+                    {peer.address}:{peer.port}
+                    {peer.compatible
+                      ? ''
+                      : ` · 通信协议不兼容（本机 v${status.identity.protocolVersion}，对方 v${peer.protocolVersion}）`}
+                  </span>
                 </div>
                 <button
                   class:danger={peer.connected}
                   class="button compact"
-                  disabled={pendingPeer === peer.userId}
+                  disabled={pendingPeer === peer.userId || !peer.compatible}
                   onclick={() => void togglePeer(peer.userId, peer.connected)}
                 >
                   {#if peer.connected}
@@ -401,7 +421,7 @@
                   {/if}
                   {pendingPeer === peer.userId
                     ? '处理中…'
-                    : peer.connected ? '退出' : '连接'}
+                    : !peer.compatible ? '协议不兼容' : peer.connected ? '退出' : '连接'}
                 </button>
               </article>
             {/each}
