@@ -12,7 +12,7 @@ const {
   normalizePetStates
 } = require('./pet-state-profile');
 
-const PROTOCOL_VERSION = 14;
+const PROTOCOL_VERSION = 19;
 const NETWORK_PORT = 17654;
 const DISCOVERY_PORT = 17655;
 const DISCOVERY_GROUP = '239.255.176.54';
@@ -34,7 +34,7 @@ const WEBSOCKET_COMPRESSION = Object.freeze({
   serverNoContextTakeover: true
 });
 const MAX_ASSET_DATA_URL_LENGTH = Math.ceil(MAX_NETWORK_ASSET_BYTES / 3) * 4 + 64;
-const ALLOWED_INTERACTIONS = new Set(['punch', 'heart']);
+const ALLOWED_INTERACTIONS = new Set(['punch', 'heart', 'grab']);
 const ALLOWED_GAME_EVENTS = new Set([
   'session.start',
   'session.join',
@@ -268,11 +268,22 @@ function validAssetReference(assetHash) {
 }
 
 function validInteraction(event) {
-  return event && typeof event.eventId === 'string' &&
-    ALLOWED_INTERACTIONS.has(event.action) &&
-    typeof event.targetPetId === 'string' &&
-    typeof event.actorPetId === 'string' &&
-    typeof event.actorOwnerId === 'string';
+  if (!event || typeof event.eventId !== 'string' ||
+    !ALLOWED_INTERACTIONS.has(event.action) ||
+    typeof event.targetPetId !== 'string' ||
+    typeof event.actorPetId !== 'string' ||
+    typeof event.actorOwnerId !== 'string') return false;
+  if (event.action !== 'grab') return true;
+  if (typeof event.grabId !== 'string' || event.grabId.length < 1 ||
+      event.grabId.length > 100 ||
+      !['start', 'change', 'stop'].includes(event.phase)) return false;
+  if (event.phase === 'stop') return event.space === undefined;
+  return event.space &&
+    Number(event.space.coordinateVersion) === 2 &&
+    Number.isFinite(Number(event.space.u)) &&
+    Number(event.space.u) >= 0 && Number(event.space.u) <= 1 &&
+    Number.isFinite(Number(event.space.v)) &&
+    Number(event.space.v) >= 0 && Number(event.space.v) <= 1;
 }
 
 function validGameEvent(event) {
@@ -336,7 +347,11 @@ function validGameEventPayload(kind, payload) {
       Number.isInteger(Number(payload.clientSeq)) && Number(payload.clientSeq) > 0 &&
       Number.isInteger(Number(payload.targetTick)) && Number(payload.targetTick) >= 0 &&
       typeof payload.control === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(payload.control) &&
-      ['trigger', 'start', 'stop', 'change'].includes(payload.phase);
+      ['trigger', 'start', 'stop', 'change'].includes(payload.phase) &&
+      (payload.targetPetId === undefined || (
+        typeof payload.targetPetId === 'string' &&
+        payload.targetPetId.length > 0 && payload.targetPetId.length <= 100
+      ));
   }
   if (kind === 'authority.change') {
     return validAuthorityEnvelope(payload) &&
@@ -1987,16 +2002,24 @@ class PetNetworkManager extends EventEmitter {
     };
   }
 
-  sendInteraction(targetPetId, action) {
-    if (!ALLOWED_INTERACTIONS.has(action) || typeof targetPetId !== 'string') return;
+  sendInteraction(targetPetId, action, payload = {}) {
+    if (!ALLOWED_INTERACTIONS.has(action) || typeof targetPetId !== 'string') return false;
     const event = {
       eventId: crypto.randomUUID(),
       action,
       targetPetId,
       actorPetId: this.identity.petId,
       actorOwnerId: this.identity.userId,
-      sentAt: Date.now()
+      sentAt: Date.now(),
+      ...(action === 'grab'
+        ? {
+            grabId: payload?.grabId,
+            phase: payload?.phase,
+            ...(payload?.phase === 'stop' ? {} : { space: payload?.space })
+          }
+        : {})
     };
+    if (!this.validInteraction(event)) return false;
     this.seenInteractions.add(event.eventId);
     const route = this.remoteRoutes.get(targetPetId);
     if (route?.kind === 'outbound' && isOpen(route.socket)) {
@@ -2009,6 +2032,7 @@ class PetNetworkManager extends EventEmitter {
       this.emit('pet-interaction', event);
     }
     this.trimSeenInteractions();
+    return true;
   }
 
   sendGameEvent(gameEvent) {

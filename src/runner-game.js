@@ -20,7 +20,10 @@
     HIT: 'runner-hit'
   });
   const SPAWN_INVINCIBLE_SECONDS = 3;
-  const HIT_RECOVERY_SECONDS = 1.15;
+  const RESPAWN_CAMERA_HOLD_SECONDS = 1;
+  const RESPAWN_CAMERA_MOVE_SECONDS = 1;
+  const HIT_RECOVERY_SECONDS =
+    RESPAWN_CAMERA_HOLD_SECONDS + RESPAWN_CAMERA_MOVE_SECONDS;
   const STANDING_PLAYER = Object.freeze({ width: 62, height: 68 });
   const DUCKING_PLAYER = Object.freeze({ width: 78, height: 44 });
   const RUNNER_GRAVITY = 2200;
@@ -32,10 +35,18 @@
   const JUMP_BUFFER_TIME = 0.1;
   const LANDING_SQUASH_SECONDS = 0.12;
   const ACTOR_LANE_SPACING = 14;
+  const RUNNER_CAMERA_SPEED = 300;
+  const RUNNER_RIGHT_BOOST = 260;
+  const RUNNER_LEFT_SPEED = 80;
+  const RESPAWN_BEHIND_DISTANCE = 140;
+  const RUNNER_VIEW_EDGE_MARGIN = 32;
   const RUNNER_WORLD_GROUND_Y = 646;
   const RUNNER_CAMERA_BOTTOM_MARGIN = 74;
-  const RUNNER_SPAWN_AHEAD = 1310;
   const RUNNER_CULL_BEHIND = 180;
+  const RUNNER_WORLD_GENERATOR_VERSION = 1;
+  const RUNNER_CHUNK_WIDTH = 720;
+  const RUNNER_CHUNK_EDGE_MARGIN = 120;
+  const RUNNER_FIRST_OBSTACLE_CHUNK = 1;
 
   function loadGamePhysics() {
     if (typeof globalThis !== 'undefined' && globalThis.PetGamePhysics) {
@@ -69,6 +80,72 @@
     return random;
   }
 
+  function mixSeed(seed, chunkIndex) {
+    let value = (seed >>> 0) ^ Math.imul(chunkIndex >>> 0, 0x9E3779B1);
+    value = Math.imul(value ^ value >>> 16, 0x7FEB352D);
+    value = Math.imul(value ^ value >>> 15, 0x846CA68B);
+    return (value ^ value >>> 16) >>> 0;
+  }
+
+  function runnerObstacleDimensions(type, variant = 0) {
+    if (type === 'ptero') return { width: 64, height: variant === 2 ? 34 : 38 };
+    if (type === 'rock') return { width: variant === 1 ? 50 : 42, height: variant === 2 ? 38 : 34 };
+    return {
+      width: variant === 2 ? 58 : variant === 1 ? 44 : 34,
+      height: variant === 0 ? 68 : 58
+    };
+  }
+
+  function runnerChunkObstacles(seed, chunkIndex) {
+    if (!Number.isInteger(chunkIndex) || chunkIndex < RUNNER_FIRST_OBSTACLE_CHUNK) {
+      return [];
+    }
+    const random = seededRandom(mixSeed(seed, chunkIndex));
+    const roll = random();
+    const type = chunkIndex >= 4 && roll > 0.64
+      ? 'ptero'
+      : roll > 0.32
+        ? 'cactus'
+        : 'rock';
+    const variant = Math.floor(random() * 3);
+    const dimensions = runnerObstacleDimensions(type, variant);
+    const availableWidth = RUNNER_CHUNK_WIDTH -
+      RUNNER_CHUNK_EDGE_MARGIN * 2 - dimensions.width;
+    const x = chunkIndex * RUNNER_CHUNK_WIDTH + RUNNER_CHUNK_EDGE_MARGIN +
+      Math.round(random() * availableWidth);
+    const yOffset = type === 'ptero' ? [50, 60, 92][variant] : 0;
+    return [{
+      id: chunkIndex,
+      type,
+      variant,
+      x,
+      y: RUNNER_WORLD_GROUND_Y - dimensions.height - yOffset,
+      width: dimensions.width,
+      height: dimensions.height,
+      yOffset
+    }];
+  }
+
+  function runnerObstaclesForRange(seed, minX, maxX) {
+    const left = Number(minX);
+    const right = Number(maxX);
+    if (!Number.isFinite(left) || !Number.isFinite(right) || right < left) return [];
+    const firstChunk = Math.max(
+      RUNNER_FIRST_OBSTACLE_CHUNK,
+      Math.floor((left - 64) / RUNNER_CHUNK_WIDTH)
+    );
+    const lastChunk = Math.floor(right / RUNNER_CHUNK_WIDTH);
+    const obstacles = [];
+    for (let chunkIndex = firstChunk; chunkIndex <= lastChunk; chunkIndex += 1) {
+      for (const obstacle of runnerChunkObstacles(seed, chunkIndex)) {
+        if (obstacle.x + obstacle.width >= left && obstacle.x <= right) {
+          obstacles.push(obstacle);
+        }
+      }
+    }
+    return obstacles;
+  }
+
   function basePoseForPlayerState(state) {
     const poses = {
       [PlayerState.RUN]: 'run',
@@ -94,7 +171,8 @@
       sprite,
       resolvePose = () => sprite,
       onFinish = () => {},
-      actorIndex = 0
+      actorIndex = 0,
+      resolveRespawnWorldX = () => null
     }) {
       this.seed = seed >>> 0;
       this.sessionId = sessionId;
@@ -102,8 +180,8 @@
       this.sprite = sprite;
       this.resolvePose = resolvePose;
       this.onFinish = onFinish;
+      this.resolveRespawnWorldX = resolveRespawnWorldX;
       this.actorIndex = Math.max(0, Math.floor(Number(actorIndex) || 0));
-      this.random = seededRandom(this.seed);
       this.fixedStep = 1 / 120;
       this.accumulator = 0;
       this.sceneTick = 0;
@@ -111,9 +189,9 @@
       this.playerState = PlayerState.RUN;
       this.elapsed = 0;
       this.score = 0;
-      this.speed = 300;
-      this.spawnDistance = 560;
-      this.obstacleSerial = 0;
+      this.speed = RUNNER_CAMERA_SPEED;
+      this.cameraOffset = 0;
+      this.respawnCameraStartX = null;
       this.obstacles = [];
       this.hitTimer = 0;
       this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
@@ -125,11 +203,18 @@
       this.jumpBufferTimer = 0;
       this.coyoteTimer = COYOTE_TIME;
       this.landingSquashTimer = 0;
+      this.moveLeftHeld = false;
+      this.moveRightHeld = false;
+      this.obstacleCollisionsEnabled = true;
       this.scheduledAuthorityInputs = [];
+      this.sceneGrab = null;
+      this.releasedSceneGrab = null;
       this.player = {
         x: 140,
         y: 0,
+        vx: 0,
         vy: 0,
+        direction: 1,
         width: STANDING_PLAYER.width,
         height: STANDING_PLAYER.height,
         grounded: true,
@@ -153,9 +238,10 @@
         scenePose: () => this.playerState,
         basePose: (state) => basePoseForPlayerState(state),
         velocity: (player) => ({
-          vx: this.state === GameState.PLAYING ? this.speed : 0,
+          vx: this.state === GameState.PLAYING ? player.vx : 0,
           vy: player.vy
         }),
+        direction: (player) => player.direction,
         rotation: () => 0,
         opacity: () => blinkOpacity(this.invincibleTimer),
         collider: (player) => ({
@@ -169,22 +255,37 @@
 
     rules() {
       return {
-        version: 4,
+        version: 10,
         fixedHz: 120,
+        worldGeneratorVersion: RUNNER_WORLD_GENERATOR_VERSION,
+        chunkWidth: RUNNER_CHUNK_WIDTH,
         gravity: RUNNER_GRAVITY,
         jumpSpeed: RUNNER_JUMP_SPEED,
         coyoteTime: COYOTE_TIME,
         jumpBufferTime: JUMP_BUFFER_TIME,
         jumpCutSpeed: RUNNER_JUMP_CUT_SPEED,
-        controls: ['jump', 'duck'],
+        controls: ['jump', 'duck', 'move-left', 'move-right'],
+        cameraSpeed: RUNNER_CAMERA_SPEED,
+        rightBoost: RUNNER_RIGHT_BOOST,
+        leftSpeed: RUNNER_LEFT_SPEED,
+        respawnBehindDistance: RESPAWN_BEHIND_DISTANCE,
+        respawnCameraHoldSeconds: RESPAWN_CAMERA_HOLD_SECONDS,
+        respawnCameraMoveSeconds: RESPAWN_CAMERA_MOVE_SECONDS,
         obstacleTypes: ['cactus', 'rock', 'ptero']
       };
     }
 
     start() {
       this.state = GameState.READY;
+      this.cameraOffset = 0;
+      this.respawnCameraStartX = null;
+      this.moveLeftHeld = false;
+      this.moveRightHeld = false;
       this.scheduledAuthorityInputs = [];
+      this.sceneGrab = null;
+      this.releasedSceneGrab = null;
       this.resetPlayer();
+      this.refreshObstacles();
     }
 
     stop() {}
@@ -196,17 +297,54 @@
     publicCamera() {
       const area = this.viewport();
       return {
-        x: this.player.x - this.playerAnchorX(),
+        x: this.cameraWorldX(),
         y: this.groundY() - Math.max(1, area.height) + RUNNER_CAMERA_BOTTOM_MARGIN,
-        vx: this.state === GameState.PLAYING ? this.speed : 0,
+        vx: this.state === GameState.PLAYING ? RUNNER_CAMERA_SPEED : 0,
         vy: 0
       };
+    }
+
+    cameraWorldX() {
+      return this.elapsed * RUNNER_CAMERA_SPEED + this.cameraOffset;
+    }
+
+    respawnWorldX() {
+      const survivorX = Number(this.resolveRespawnWorldX?.());
+      if (!Number.isFinite(survivorX)) return null;
+      return Math.max(this.playerAnchorX(), survivorX - RESPAWN_BEHIND_DISTANCE);
+    }
+
+    updateRespawnCamera() {
+      const respawnX = this.respawnWorldX();
+      if (!Number.isFinite(respawnX)) return null;
+      if (!Number.isFinite(this.respawnCameraStartX)) {
+        this.respawnCameraStartX = this.cameraWorldX();
+      }
+      const transitionElapsed = HIT_RECOVERY_SECONDS - this.hitTimer;
+      const progress = Math.max(0, Math.min(1,
+        (transitionElapsed - RESPAWN_CAMERA_HOLD_SECONDS) /
+          RESPAWN_CAMERA_MOVE_SECONDS
+      ));
+      const eased = progress * progress * (3 - 2 * progress);
+      const targetCameraX = respawnX - this.playerAnchorX();
+      const cameraX = this.respawnCameraStartX +
+        (targetCameraX - this.respawnCameraStartX) * eased;
+      this.cameraOffset = cameraX - this.elapsed * RUNNER_CAMERA_SPEED;
+      return respawnX;
     }
 
     viewBounds() {
       const area = this.viewport();
       const camera = this.publicCamera();
       return { x: camera.x, y: camera.y, width: area.width, height: area.height };
+    }
+
+    refreshObstacles() {
+      const bounds = this.viewBounds();
+      const minX = bounds.x - RUNNER_CULL_BEHIND;
+      const maxX = bounds.x + bounds.width + RUNNER_CHUNK_WIDTH;
+      this.obstacles = runnerObstaclesForRange(this.seed, minX, maxX);
+      return this.obstacles;
     }
 
     resetPlayer({ preserveWorldX = false } = {}) {
@@ -216,7 +354,9 @@
       this.player.width = STANDING_PLAYER.width;
       this.player.height = STANDING_PLAYER.height;
       this.player.y = this.groundY() - this.player.height;
+      this.player.vx = this.state === GameState.PLAYING ? this.horizontalVelocity() : 0;
       this.player.vy = 0;
+      this.syncDirectionFromVelocity();
       this.player.grounded = true;
       this.player.ducking = false;
       this.playerState = PlayerState.RUN;
@@ -232,6 +372,19 @@
 
     handleInput(input, context) {
       if (context.source === 'remote') return false;
+      const grabAccepted = this.handleSceneGrabInput(input);
+      if (grabAccepted !== null) return grabAccepted;
+      if (input.control === 'move-left' || input.control === 'move-right') {
+        if (input.phase !== 'start' && input.phase !== 'stop') return false;
+        if (this.state === GameState.GAME_OVER) return false;
+        if (this.state === GameState.READY) this.state = GameState.PLAYING;
+        const held = input.phase === 'start';
+        if (input.control === 'move-left') this.moveLeftHeld = held;
+        else this.moveRightHeld = held;
+        this.player.vx = this.horizontalVelocity();
+        this.syncDirectionFromVelocity();
+        return true;
+      }
       if (input.control === 'duck') {
         if (input.phase !== 'start' && input.phase !== 'stop') return false;
         if (this.state === GameState.GAME_OVER) return false;
@@ -263,6 +416,63 @@
       return true;
     }
 
+    handleSceneGrabInput(input) {
+      if (input.control !== 'pet-grab') return null;
+      const grabId = input.data?.grabId;
+      if (typeof grabId !== 'string' || !grabId || grabId.length > 100) return false;
+      const x = Number(input.data?.x);
+      const y = Number(input.data?.y);
+      const anchorU = Number(input.data?.anchorU);
+      const anchorV = Number(input.data?.anchorV);
+      if (!Number.isFinite(x) || !Number.isFinite(y) ||
+          Math.abs(x) > 1000000000 || Math.abs(y) > 1000000000 ||
+          !Number.isFinite(anchorU) || anchorU < 0 || anchorU > 1 ||
+          !Number.isFinite(anchorV) || anchorV < 0 || anchorV > 1) return false;
+      if (input.phase === 'stop') {
+        if (!this.sceneGrab || this.sceneGrab.grabId !== grabId) return false;
+        this.sceneGrab.x = x;
+        this.sceneGrab.y = y;
+        this.sceneGrab.anchorU = anchorU;
+        this.sceneGrab.anchorV = anchorV;
+        this.applySceneGrabPosition();
+        this.releasedSceneGrab = { ...this.sceneGrab };
+        this.sceneGrab = null;
+        this.player.vx = 0;
+        this.player.vy = 0;
+        this.player.grounded = false;
+        this.syncPhysicsFromPlayer();
+        return true;
+      }
+      if (input.phase !== 'start' && input.phase !== 'change') return false;
+      if (input.phase === 'change' &&
+          (!this.sceneGrab || this.sceneGrab.grabId !== grabId)) return false;
+      if (input.phase === 'start' && this.sceneGrab &&
+          this.sceneGrab.grabId !== grabId) return false;
+      this.releasedSceneGrab = null;
+      this.state = GameState.PLAYING;
+      this.sceneGrab = { grabId, x, y, anchorU, anchorV, elapsed: 0 };
+      this.applySceneGrabPosition();
+      return true;
+    }
+
+    applySceneGrabPosition(grab = this.sceneGrab) {
+      if (!grab) return;
+      this.player.x = grab.x - grab.anchorU * this.player.width;
+      this.player.y = grab.y - grab.anchorV * this.player.height;
+      this.player.vx = 0;
+      this.player.vy = 0;
+      this.player.grounded = false;
+      this.player.ducking = false;
+      this.hitTimer = 0;
+      this.respawnCameraStartX = null;
+      this.physics.setSize(this.player.width, this.player.height);
+      this.syncPhysicsFromPlayer();
+    }
+
+    releaseSceneGrabAfterPublish() {
+      this.releasedSceneGrab = null;
+    }
+
     queueAuthorityInput(input, targetTick, context = {}) {
       if (!Number.isInteger(targetTick) || targetTick < 0) return false;
       this.scheduledAuthorityInputs.push({ input, targetTick, context });
@@ -285,6 +495,8 @@
       this.jumpBufferTimer = 0;
       this.coyoteTimer = 0;
       this.landingSquashTimer = 0;
+      this.moveLeftHeld = false;
+      this.moveRightHeld = false;
       this.player.grounded = false;
       this.player.vy = -RUNNER_JUMP_SPEED;
       this.physics.setGravity(RUNNER_GRAVITY);
@@ -300,13 +512,12 @@
     }
 
     restart() {
-      this.random = seededRandom(this.seed);
       this.state = GameState.READY;
       this.elapsed = 0;
       this.score = 0;
-      this.speed = 300;
-      this.spawnDistance = 560;
-      this.obstacleSerial = 0;
+      this.speed = RUNNER_CAMERA_SPEED;
+      this.cameraOffset = 0;
+      this.respawnCameraStartX = null;
       this.obstacles = [];
       this.hitTimer = 0;
       this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
@@ -319,7 +530,45 @@
       this.coyoteTimer = COYOTE_TIME;
       this.landingSquashTimer = 0;
       this.scheduledAuthorityInputs = [];
+      this.sceneGrab = null;
+      this.releasedSceneGrab = null;
       this.resetPlayer();
+      this.refreshObstacles();
+    }
+
+    horizontalVelocity() {
+      if (this.moveLeftHeld && !this.moveRightHeld) return RUNNER_LEFT_SPEED;
+      if (this.moveRightHeld && !this.moveLeftHeld) {
+        return RUNNER_CAMERA_SPEED + RUNNER_RIGHT_BOOST;
+      }
+      return RUNNER_CAMERA_SPEED;
+    }
+
+    syncDirectionFromVelocity() {
+      if (this.player.vx > 0) this.player.direction = 1;
+      else if (this.player.vx < 0) this.player.direction = -1;
+      return this.player.direction;
+    }
+
+    constrainPlayerToView() {
+      const area = this.viewport();
+      const left = this.cameraWorldX() + RUNNER_VIEW_EDGE_MARGIN;
+      const right = this.cameraWorldX() + Math.max(
+        RUNNER_VIEW_EDGE_MARGIN,
+        area.width - this.player.width - RUNNER_VIEW_EDGE_MARGIN
+      );
+      this.player.x = Math.max(left, Math.min(right, this.player.x));
+    }
+
+    configureSimulation({ worldX, obstacleCollisions = true } = {}) {
+      if (Number.isFinite(Number(worldX))) this.player.x = Number(worldX);
+      this.obstacleCollisionsEnabled = obstacleCollisions !== false;
+      this.state = GameState.PLAYING;
+      this.invincibleTimer = 0;
+      this.player.vx = this.horizontalVelocity();
+      this.syncDirectionFromVelocity();
+      this.syncPhysicsFromPlayer();
+      this.refreshObstacles();
     }
 
     setDucking(value) {
@@ -365,9 +614,24 @@
       this.sceneTick += 1;
       this.drainAuthorityInputs();
       if (this.state !== GameState.PLAYING) return;
+      if (this.releasedSceneGrab) {
+        this.applySceneGrabPosition(this.releasedSceneGrab);
+        return;
+      }
+      if (this.sceneGrab) {
+        this.sceneGrab.elapsed += dt;
+        if (this.sceneGrab.elapsed >= 2) {
+          this.sceneGrab = null;
+        } else {
+          this.applySceneGrabPosition();
+          return;
+        }
+      }
       this.elapsed += dt;
       this.score = Math.floor(this.elapsed * 10);
-      this.speed = Math.min(720, 300 + this.elapsed * 8);
+      this.speed = RUNNER_CAMERA_SPEED;
+      this.player.vx = this.horizontalVelocity();
+      this.syncDirectionFromVelocity();
       this.updateFeedback(dt);
       if (this.jumpBufferTimer > 0) {
         this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
@@ -379,15 +643,24 @@
         this.invincibleTimer = Math.max(0, this.invincibleTimer - dt);
       }
 
+      let respawnedThisStep = false;
       if (this.hitTimer > 0) {
         this.hitTimer = Math.max(0, this.hitTimer - dt);
         this.physics.setGravity(1500);
         this.physics.step(dt);
         this.syncPlayerFromPhysics();
+        const respawnX = this.updateRespawnCamera();
         if (this.hitTimer === 0) {
           this.physics.setGravity(RUNNER_GRAVITY);
+          if (Number.isFinite(respawnX)) {
+            this.player.x = respawnX;
+            this.cameraOffset = respawnX - this.playerAnchorX() -
+              this.elapsed * RUNNER_CAMERA_SPEED;
+          }
+          this.respawnCameraStartX = null;
           this.resetPlayer({ preserveWorldX: true });
           this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
+          respawnedThisStep = true;
         }
       } else if (!this.player.grounded) {
         this.physics.setGravity(this.runnerAirGravity());
@@ -423,16 +696,13 @@
         this.coyoteTimer = COYOTE_TIME;
       }
 
-      this.player.x += this.speed * dt;
+      if (!respawnedThisStep) this.player.x += this.player.vx * dt;
+      this.constrainPlayerToView();
       this.syncPhysicsFromPlayer();
-      const worldProgress = this.player.x - actorLaneOffset(this.actorIndex);
-      this.obstacles = this.obstacles.filter((obstacle) =>
-        obstacle.x + obstacle.width > worldProgress - RUNNER_CULL_BEHIND
-      );
-      this.spawnDistance -= this.speed * dt;
-      if (this.spawnDistance <= 0) this.spawnObstacle();
+      this.refreshObstacles();
 
-      if (this.hitTimer > 0 || this.invincibleTimer > 0) return;
+      if (!this.obstacleCollisionsEnabled ||
+          this.hitTimer > 0 || this.invincibleTimer > 0) return;
       for (const obstacle of this.obstacles) {
         if (loadGamePhysics().rectanglesOverlap(this.player, obstacle, { inset: 7 })) {
           this.beginHit();
@@ -450,6 +720,9 @@
     beginHit() {
       if (this.hitTimer > 0 || this.invincibleTimer > 0) return;
       this.hitTimer = HIT_RECOVERY_SECONDS;
+      this.respawnCameraStartX = Number.isFinite(this.respawnWorldX())
+        ? this.cameraWorldX()
+        : null;
       this.hitCount += 1;
       this.playerState = PlayerState.HIT;
       this.player.vy = -180;
@@ -469,40 +742,8 @@
       });
     }
 
-    spawnObstacle() {
-      const roll = this.random();
-      const canSpawnAir = this.elapsed > 5.5 && this.speed > 340;
-      const type = canSpawnAir && roll > 0.64
-        ? 'ptero'
-        : roll > 0.32
-          ? 'cactus'
-          : 'rock';
-      const variant = Math.floor(this.random() * 3);
-      const dimensions = this.obstacleDimensions(type, variant);
-      const yOffset = type === 'ptero'
-        ? [50, 60, 92][variant]
-        : 0;
-      this.obstacles.push({
-        id: ++this.obstacleSerial,
-        type,
-        variant,
-        x: this.player.x - actorLaneOffset(this.actorIndex) + RUNNER_SPAWN_AHEAD,
-        y: this.groundY() - dimensions.height - yOffset,
-        width: dimensions.width,
-        height: dimensions.height,
-        yOffset
-      });
-      const reactionTime = 0.95 + this.random() * 0.65;
-      this.spawnDistance = Math.max(310, this.speed * reactionTime);
-    }
-
     obstacleDimensions(type, variant = 0) {
-      if (type === 'ptero') return { width: 64, height: variant === 2 ? 34 : 38 };
-      if (type === 'rock') return { width: variant === 1 ? 50 : 42, height: variant === 2 ? 38 : 34 };
-      return {
-        width: variant === 2 ? 58 : variant === 1 ? 44 : 34,
-        height: variant === 0 ? 68 : 58
-      };
+      return runnerObstacleDimensions(type, variant);
     }
 
     updateFeedback(dt) {
@@ -575,7 +816,7 @@
 
       ctx.fillStyle = 'rgba(255, 248, 224, 0.72)';
       for (let index = 0; index < 5; index += 1) {
-        const base = area.x + ((index * 260 - this.elapsed * this.speed * 0.08) % (area.width + 320));
+        const base = area.x + ((index * 260 - area.x * 0.08) % (area.width + 320));
         const x = base < area.x - 180 ? base + area.width + 320 : base;
         const y = area.y + 58 + (index % 3) * 32;
         ctx.beginPath();
@@ -588,7 +829,7 @@
 
     drawParallaxHills(ctx, area, ground, factor, color, height) {
       const width = 260;
-      const offset = (this.elapsed * this.speed * factor) % width;
+      const offset = ((area.x * factor) % width + width) % width;
       ctx.fillStyle = color;
       ctx.globalAlpha = factor < 0.2 ? 0.28 : 0.34;
       ctx.beginPath();
@@ -708,6 +949,7 @@
     draw(ctx) {
       const area = this.viewBounds();
       const ground = this.groundY();
+      this.refreshObstacles();
       ctx.save();
       if (this.screenShake > 0) {
         const shake = Math.sin(this.elapsed * 90) * this.screenShake * 10;
@@ -775,12 +1017,12 @@
       ctx.fillText(`跳跃模式 · ${this.score}`, area.x + 32, area.y + 47);
       ctx.font = '13px "Microsoft YaHei UI", sans-serif';
       const message = this.state === GameState.READY
-        ? '点击宠物或按空格开始'
+        ? '空格跳跃 · A 减速 / D 加速'
         : this.hitTimer > 0
           ? '撞到障碍 · 正在复活…'
           : this.invincibleTimer > 0
             ? `复活无敌 ${this.invincibleTimer.toFixed(1)} 秒`
-          : '空格跳跃 · 下方向键下蹲 · Esc 退出';
+          : '空格跳跃 · A 减速 / D 加速 · S 下蹲 · Esc 退出';
       ctx.fillText(message, area.x + 32, area.y + 70);
       ctx.restore();
     }
@@ -827,37 +1069,29 @@
 
     exportSceneState() {
       return {
-        version: 2,
+        version: 3,
+        seed: this.seed,
+        worldGeneratorVersion: RUNNER_WORLD_GENERATOR_VERSION,
         sceneTick: this.sceneTick,
         gameState: this.state,
         elapsed: this.elapsed,
         score: this.score,
-        speed: this.speed,
-        spawnDistance: this.spawnDistance,
-        obstacleSerial: this.obstacleSerial,
-        randomState: this.random.getState(),
-        obstacles: this.obstacles.map((obstacle) => ({
-          id: obstacle.id,
-          type: obstacle.type || 'cactus',
-          variant: Number(obstacle.variant) || 0,
-          x: obstacle.x,
-          width: obstacle.width,
-          height: obstacle.height,
-          yOffset: Number(obstacle.yOffset) || 0
-        }))
+        speed: this.speed
       };
     }
 
     exportActorState() {
       return {
-        version: 2,
+        version: 4,
         actorIndex: this.actorIndex,
         sceneTick: this.sceneTick,
         playerState: this.playerState,
         player: {
           x: this.player.x,
           y: this.player.y,
+          vx: this.player.vx,
           vy: this.player.vy,
+          direction: this.player.direction,
           width: this.player.width,
           height: this.player.height,
           grounded: this.player.grounded,
@@ -869,29 +1103,43 @@
         jumpHeld: this.jumpHeld,
         jumpBufferTimer: this.jumpBufferTimer,
         coyoteTimer: this.coyoteTimer,
-        landingSquashTimer: this.landingSquashTimer
+        landingSquashTimer: this.landingSquashTimer,
+        moveLeftHeld: this.moveLeftHeld,
+        moveRightHeld: this.moveRightHeld,
+        cameraOffset: this.cameraOffset,
+        respawnCameraStartX: this.respawnCameraStartX,
+        sceneGrab: this.sceneGrab ? { ...this.sceneGrab } : null
       };
     }
 
     applyActorState(state) {
-      if (!state || state.version !== 2 ||
+      if (!state || state.version !== 4 ||
           !Number.isInteger(state.sceneTick) || state.sceneTick < 0 ||
           !Object.values(PlayerState).includes(state.playerState) ||
           !state.player ||
           !Number.isFinite(state.player.x) || !Number.isFinite(state.player.y) ||
+          !Number.isFinite(state.player.vx) ||
           !Number.isFinite(state.player.vy) ||
+          (state.player.direction !== -1 && state.player.direction !== 1) ||
           !Number.isFinite(state.player.width) || state.player.width <= 0 ||
           !Number.isFinite(state.player.height) || state.player.height <= 0 ||
+          !Number.isFinite(state.cameraOffset) ||
+          (state.respawnCameraStartX !== null &&
+            !Number.isFinite(state.respawnCameraStartX)) ||
           (state.actorIndex !== undefined && (
             !Number.isInteger(state.actorIndex) || state.actorIndex < 0 || state.actorIndex > 15
           ))) return false;
       this.scheduledAuthorityInputs = [];
+      this.releasedSceneGrab = null;
       this.actorIndex = state.actorIndex === undefined ? this.actorIndex : state.actorIndex;
       this.sceneTick = state.sceneTick;
       this.playerState = state.playerState;
       this.player.x = state.player.x;
       this.player.y = state.player.y;
+      this.player.vx = state.player.vx;
       this.player.vy = state.player.vy;
+      this.player.direction = state.player.direction;
+      this.syncDirectionFromVelocity();
       this.player.width = state.player.width;
       this.player.height = state.player.height;
       this.player.grounded = Boolean(state.player.grounded);
@@ -903,60 +1151,43 @@
       this.jumpBufferTimer = Math.max(0, Number(state.jumpBufferTimer) || 0);
       this.coyoteTimer = Math.max(0, Number(state.coyoteTimer) || 0);
       this.landingSquashTimer = Math.max(0, Number(state.landingSquashTimer) || 0);
+      this.moveLeftHeld = Boolean(state.moveLeftHeld);
+      this.moveRightHeld = Boolean(state.moveRightHeld);
+      this.cameraOffset = state.cameraOffset;
+      this.respawnCameraStartX = state.respawnCameraStartX;
+      this.sceneGrab = state.sceneGrab &&
+          typeof state.sceneGrab.grabId === 'string' &&
+          Number.isFinite(state.sceneGrab.x) && Number.isFinite(state.sceneGrab.y) &&
+          Number.isFinite(state.sceneGrab.anchorU) &&
+          state.sceneGrab.anchorU >= 0 && state.sceneGrab.anchorU <= 1 &&
+          Number.isFinite(state.sceneGrab.anchorV) &&
+          state.sceneGrab.anchorV >= 0 && state.sceneGrab.anchorV <= 1
+        ? {
+            grabId: state.sceneGrab.grabId,
+            x: state.sceneGrab.x,
+            y: state.sceneGrab.y,
+            anchorU: state.sceneGrab.anchorU,
+            anchorV: state.sceneGrab.anchorV,
+            elapsed: Math.max(0, Number(state.sceneGrab.elapsed) || 0)
+          }
+        : null;
       this.physics.setSize(this.player.width, this.player.height);
       this.syncPhysicsFromPlayer();
+      this.refreshObstacles();
       return true;
     }
 
     applySceneState(snapshot) {
-      if (!snapshot || snapshot.version !== 2 ||
+      if (!snapshot || snapshot.version !== 3 ||
+          snapshot.seed !== this.seed ||
+          snapshot.worldGeneratorVersion !== RUNNER_WORLD_GENERATOR_VERSION ||
           !Number.isInteger(snapshot.sceneTick) ||
           snapshot.sceneTick < 0 ||
           !Object.values(GameState).includes(snapshot.gameState) ||
           !Number.isFinite(snapshot.elapsed) ||
           snapshot.elapsed < 0 ||
           !Number.isFinite(snapshot.speed) ||
-          snapshot.speed < 0 ||
-          !Number.isFinite(snapshot.spawnDistance) ||
-          !Number.isInteger(snapshot.obstacleSerial) ||
-          snapshot.obstacleSerial < 0 ||
-          !Number.isInteger(snapshot.randomState) ||
-          !Array.isArray(snapshot.obstacles) ||
-          snapshot.obstacles.length > 64) return false;
-      const obstacles = [];
-      for (const obstacle of snapshot.obstacles) {
-        if (!obstacle ||
-            !Number.isInteger(obstacle.id) ||
-            !Number.isFinite(obstacle.x) ||
-            Math.abs(obstacle.x) > 1000000000 ||
-            !Number.isFinite(obstacle.width) ||
-            obstacle.width <= 0 ||
-            obstacle.width > 200 ||
-            !Number.isFinite(obstacle.height) ||
-            obstacle.height <= 0 ||
-            obstacle.height > 240 ||
-            (obstacle.type !== undefined &&
-              !['cactus', 'rock', 'ptero'].includes(obstacle.type)) ||
-            (obstacle.variant !== undefined &&
-              (!Number.isInteger(Number(obstacle.variant)) ||
-                Number(obstacle.variant) < 0 ||
-                Number(obstacle.variant) > 8)) ||
-            (obstacle.yOffset !== undefined &&
-              (!Number.isFinite(Number(obstacle.yOffset)) ||
-                Number(obstacle.yOffset) < 0 ||
-                Number(obstacle.yOffset) > 220))) return false;
-        const yOffset = Number(obstacle.yOffset) || 0;
-        obstacles.push({
-          id: obstacle.id,
-          type: obstacle.type || 'cactus',
-          variant: Number(obstacle.variant) || 0,
-          x: obstacle.x,
-          y: this.groundY() - obstacle.height - yOffset,
-          width: obstacle.width,
-          height: obstacle.height,
-          yOffset
-        });
-      }
+          snapshot.speed < 0) return false;
       const wasFresh = this.sceneTick === 0 && this.state === GameState.READY;
       this.sceneTick = snapshot.sceneTick;
       this.state = snapshot.gameState;
@@ -965,15 +1196,14 @@
         ? Number(snapshot.score)
         : Math.floor(this.elapsed * 10);
       this.speed = snapshot.speed;
-      this.spawnDistance = snapshot.spawnDistance;
-      this.obstacleSerial = snapshot.obstacleSerial;
-      this.obstacles = obstacles;
-      this.random.setState(snapshot.randomState);
       this.accumulator = 0;
       if (wasFresh) {
+        this.cameraOffset = 0;
+        this.respawnCameraStartX = null;
         this.resetPlayer();
         this.invincibleTimer = SPAWN_INVINCIBLE_SECONDS;
       }
+      this.refreshObstacles();
       return true;
     }
 
@@ -988,6 +1218,8 @@
         hitTimer: this.hitTimer,
         invincibleTimer: this.invincibleTimer,
         hitCount: this.hitCount,
+        cameraX: this.cameraWorldX(),
+        cameraOffset: this.cameraOffset,
         player: { ...this.player }
       };
     }
@@ -1006,8 +1238,14 @@
     RunnerGame,
     actorLaneOffset,
     playerVisualRotation,
+    runnerChunkObstacles,
+    runnerObstaclesForRange,
+    RUNNER_WORLD_GENERATOR_VERSION,
+    RUNNER_CHUNK_WIDTH,
     seededRandom,
     SPAWN_INVINCIBLE_SECONDS,
+    RESPAWN_CAMERA_HOLD_SECONDS,
+    RESPAWN_CAMERA_MOVE_SECONDS,
     HIT_RECOVERY_SECONDS
   };
 });

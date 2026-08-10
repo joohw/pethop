@@ -23,6 +23,8 @@ COLORS = {
     "anchor": (255, 211, 58, 255),
     "text": (242, 245, 250, 255),
     "muted": (164, 174, 194, 255),
+    "index_background": (255, 173, 83, 255),
+    "index_text": (26, 20, 15, 255),
 }
 
 
@@ -138,12 +140,26 @@ def draw_anchor(draw, x, y):
     draw.ellipse((x - 2, y - 2, x + 2, y + 2), fill=COLORS["anchor"])
 
 
-def draw_frame(sheet, position, image, frame, label, anchor, options):
+def draw_frame(sheet, position, image, frame, label, frame_index, anchor, options):
     draw = ImageDraw.Draw(sheet)
     cell_x, cell_y = position
     image_x, image_y = cell_x + 14, cell_y + 24
     draw.rectangle((cell_x, cell_y, cell_x + 219, cell_y + 239), fill=COLORS["cell"])
     draw.text((cell_x + 8, cell_y + 6), label, fill=COLORS["text"])
+    index_label = f"#{frame_index:02d}"
+    index_bounds = draw.textbbox((0, 0), index_label)
+    index_width = index_bounds[2] - index_bounds[0] + 10
+    index_left = cell_x + 211 - index_width
+    draw.rounded_rectangle(
+        (index_left, cell_y + 4, cell_x + 211, cell_y + 20),
+        radius=4,
+        fill=COLORS["index_background"],
+    )
+    draw.text(
+        (index_left + 5, cell_y + 6),
+        index_label,
+        fill=COLORS["index_text"],
+    )
     sheet.alpha_composite(image, (image_x, image_y))
     draw.rectangle((image_x, image_y, image_x + 191, image_y + 207),
                    outline=COLORS["grid"], width=1)
@@ -220,7 +236,8 @@ def render(manifest_path, output_path, options):
                 (14 + column * 228, row_y),
                 image,
                 frame,
-                f"{animation_label} #{frame_index}",
+                animation_label,
+                frame_index,
                 anchor,
                 options,
             )

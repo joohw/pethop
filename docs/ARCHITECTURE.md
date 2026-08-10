@@ -13,10 +13,10 @@
 - 默认桌面场景由宠物所有者权威模拟状态机、拖拽和弹射；Runner 与滑雪共享会话由房间选出的主客户端权威模拟所有参与者。
 - 局域网中继按每只宠物独立缓存内联素材和最后状态；宠联网控制面把 v4 ZIP bundle 或兼容 v3 atlas 按 SHA-256 上传到 R2，房间节点只缓存 `assetId`、哈希、MIME 与 profile。图片字节不进入公网 WebSocket，高频姿态也不携带素材引用。
 - `PetRelayServer` 不加载或运行任何小游戏实现。它按 `gameId` 维护会话、参与者、主客户端 authority epoch、最新 checkpoint 和有限事件尾部；主客户端退出时由中继迁移 lease，并要求新主先发布 checkpoint。新增或修改小游戏无需部署房间服务器。
-- 互动采用离散事件，目前仅允许 `punch` 和 `heart`。
+- 互动采用可靠事件，目前仅允许 `punch`、`heart` 和 `grab`；`grab` 使用 `start/change/stop` 阶段，目标位置保持 `coordinateVersion: 2` 的显示器局部 `u/v`，并由目标宠物所有者权威模拟和强制执行 2 秒上限。
 - 弹弓是 `default` 桌面场景中由用户显式启动的临时功能，不注册独立游戏场景，也不是拥有独立坐标的网络对象。它在飞行阶段关闭重力，使用固定恢复系数和全屏边界反弹；速度衰减到停止阈值后归零，再以 `sling-moving` 状态走回弹射起点并恢复普通桌面行为。
 - 宠物初始状态为 `idle`；加载或切换角色素材不会隐式进入弹射状态。
-- `punched-left`、`punched-right`、`heart` 是正式同步状态，不是接收方自行显示的临时提示。
+- `punched-left`、`punched-right`、`heart`、抓取期间的 `drag-hold` 是正式同步状态，不是接收方自行显示的临时提示。
 - 本机宠物将远程宠物副本作为圆形刚体，使用相对速度、弹性冲量、切向摩擦、穿透修正和接触去抖求解；远程宠物位置不会被本机直接改写。
 - 桌面应用窗口不参与物理，也不再启动窗口扫描进程；场景边界只来自选中的物理显示器。
 - 远程宠物首次出现时绑定到接收方选中的显示器，后续坐标只在该屏幕内按 `u/v` 映射；本地宠物也归属于用户选中的显示器。
@@ -48,7 +48,7 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 - `engine/render.js` 拥有唯一的帧循环。它先推进跨场景表现系统，再更新当前 `GameModeRuntime` 场景，然后通过 Canvas camera 绘制场景，最后执行对应的合成、发布和引擎 overlay。
 - `engine/canvas.js` 定义角色局部坐标、世界坐标、Canvas 坐标和 `CanvasCamera` 观察起点之间的投影，并负责将 camera 变换应用到一次世界绘制。
 - `engine/scene-graph.js` 提供 Canvas 场景树的基础节点、父子变换、层级透明度、`zIndex`、回调节点和锚点 Sprite 节点。本地与远程桌宠由“角色节点 → 道具节点 / Sprite 节点”组合；`grid` 是 Sprite 的局部画布，`anchor` 是该画布的局部原点，平移、旋转、缩放和翻转沿父子变换链累积。物理与网络位置仍表示角色实体中心，由 renderer 适配为 Sprite 锚点位置，不改变协议坐标语义。
-- 场景可通过 `GameModeRuntime.publicCamera()` 提供 camera 世界原点。Runner 与滑雪都让角色和障碍保留世界坐标，由 camera 跟随角色；默认桌面场景则把 camera 原点设为所选显示器活动区域原点。
+- 场景可通过 `GameModeRuntime.publicCamera()` 提供 camera 世界原点。Runner 与滑雪都让角色和障碍保留世界坐标，由 camera 跟随角色；Runner 的静态障碍由 `seed + world chunk` 纯函数生成，各客户端可在不同 camera 位置独立重建同一世界。默认桌面场景则把 camera 原点设为所选显示器活动区域原点。
 - `engine/physics.js` 在 camera 对应的世界区域内以固定 120 Hz 推进重力、速度积分、边界反弹和本地权威的椭圆碰撞；它不持有 DOM、Electron 显示器或网络对象。
 - `desktop` 分支只发布普通桌面快照；`scene` 分支绘制同会话远程角色、场景内本地名称，并发布 `pet.pose`。新增场景复用 `scene` 分支，只有出现真正不同的合成策略时才注册新分支。
 - `engine/sprite.js` 负责 v4 独立帧加载、v3 atlas 帧切分、动画回退、播放索引，以及 sprite 原生的 `transform / collider / grid / anchor` 几何。开发调试层优先读取场景树 Sprite 节点的世界矩阵，把碰撞体、逻辑网格四角和锚点统一转换到世界坐标。Sprite engine 不感知网络传输。
@@ -158,7 +158,7 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 ```json
 {
   "type": "hello",
-  "protocolVersion": 14,
+  "protocolVersion": 18,
   "userId": "user_xxx",
   "petId": "pet_xxx",
   "displayName": "示例用户",
@@ -193,7 +193,7 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 ```json
 {
   "type": "pet.snapshot",
-  "protocolVersion": 14,
+  "protocolVersion": 18,
   "roomId": "room_xxx",
   "petId": "pet_xxx",
   "ownerId": "user_xxx",

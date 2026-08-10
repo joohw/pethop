@@ -1,8 +1,8 @@
-# PetHop 局域网发现与 WebSocket 宠物事件协议 v14
+# PetHop 局域网发现与 WebSocket 宠物事件协议 v18
 
 本文记录 `src/network-manager.js` 当前实际接受和发送的协议。设备可通过 UDP 自动发现或由用户输入局域网地址，再使用 WebSocket 文本帧交换 JSON；WebSocket 协商压缩并把单连接 `maxPayload` 设为 14 MiB，以容纳 10 MiB 目录式宠物包 bundle 的 Base64 握手。解码后的素材仍单独执行 10 MiB/2 MiB 限制。
 
-独立的 `server/main-server/` 控制面负责登录、R2 素材上传、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v14 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位。协议 v14 把 Runner 的角色、障碍物和公开姿态迁移到共享世界坐标，并由各客户端 camera 独立投影；v13 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`，不会进入兼容分支。
+独立的 `server/main-server/` 控制面负责登录、R2 素材上传、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v19 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位。协议 v16 把 Runner 静态障碍迁移为 `seed + world chunk` 的确定性世界；协议 v17 把 Runner 左右移动的世界速度、方向和按键保持状态纳入 actor state；协议 v18 加入角色自己的 Camera 换轨偏移与阵亡过渡起点；协议 v19 将世界场景抓取统一为素材 anchor 的世界坐标与 grid UV。v18 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`，不会进入兼容分支。
 
 ## 范围和信任模型
 
@@ -22,7 +22,7 @@
 {
   "type": "pethop.discovery",
   "discoveryVersion": 1,
-  "protocolVersion": 14,
+  "protocolVersion": 19,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -75,7 +75,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 | `pet.pose` | 双向 | 同步场景控制的公开角色姿态，不要求接收端进入该场景 |
 | `room.frame` | 监听方 → 客户端 | 批量下发一个刷新窗口内所有成员的最新快照和姿态 |
 | `pet.remove` | 监听方 → 客户端 | 通知某只入站宠物断开 |
-| `pet.interaction` | 双向 | 发送 `punch` 或 `heart` 离散互动 |
+| `pet.interaction` | 双向 | 发送 `punch`、`heart` 或 `grab` 离散互动 |
 | `game.event` | 双向 | 传递独立游戏会话的生命周期、输入和状态事件 |
 
 未知类型被忽略。不能解析的 JSON 也被静默忽略。
@@ -85,7 +85,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 ```json
 {
   "type": "hello",
-  "protocolVersion": 14,
+  "protocolVersion": 19,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -135,7 +135,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 
 强制检查：
 
-- `protocolVersion === 13`
+- `protocolVersion === 19`
 - `userId` 和 `petId` 是字符串
 
 协议 9 接受 pethop v5 动作 profile，并继续接受 v4 目录帧与 v3 atlas。协议 8 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。
@@ -172,7 +172,7 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 {
   "type": "pet.snapshot",
   "pet": {
-  "protocolVersion": 14,
+    "protocolVersion": 19,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "displayName": "Alice-Mac",
@@ -302,10 +302,17 @@ vy = velocityV × travel.height
   "type": "pet.interaction",
   "event": {
     "eventId": "UUID",
-    "action": "heart",
+    "action": "grab",
     "targetPetId": "pet-target",
     "actorPetId": "pet-actor",
     "actorOwnerId": "owner-actor",
+    "grabId": "UUID-per-drag",
+    "phase": "change",
+    "space": {
+      "coordinateVersion": 2,
+      "u": 0.92,
+      "v": 0.9
+    },
     "sentAt": 1785200000000
   }
 }
@@ -314,7 +321,8 @@ vy = velocityV × travel.height
 有效条件：
 
 - `eventId`、`targetPetId`、`actorPetId`、`actorOwnerId` 是字符串。
-- `action` 是 `punch` 或 `heart`。
+- `action` 是 `punch`、`heart` 或 `grab`。
+- `grab` 还要求最长 100 字符的 `grabId` 和 `start/change/stop` 阶段；`start/change` 必须携带 `coordinateVersion: 2` 且 `u/v` 均在 `[0, 1]` 的 `space`，`stop` 不携带 `space`。
 - 入站发送者还必须满足 `actorOwnerId === hello.userId` 且 `actorPetId === hello.petId`。
 
 `sentAt` 当前不参与校验或排序。每个管理器保存最近的互动 ID 以去重；超过 500 个时删除最早项，收缩到约 350 个。
@@ -323,6 +331,7 @@ vy = velocityV × travel.height
 
 - `heart`：进入正式 `heart` 状态并生成爱心粒子。
 - `punch`：根据攻击者相对位置选择 `punched-left/right`，设置击飞速度。
+- `grab`：用户直接按住远程宠物时发送 `start`，移动期间最多每 50 ms 发送 `change`，松开或满 2 秒发送 `stop`。目标所有者仅在默认桌面展示中进入正式 `drag-hold` 状态，按本机显示器活动矩形映射 `u/v`，并独立强制执行 2 秒上限；释放后停在最终位置。
 
 这些正式状态再由后续 `pet.snapshot` 向其他节点同步。
 
@@ -334,7 +343,7 @@ vy = velocityV × travel.height
 {
   "type": "pet.pose",
   "pose": {
-    "protocolVersion": 14,
+    "protocolVersion": 19,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "seq": 1843,
@@ -467,18 +476,35 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
       "petId": "pet-actor",
       "ownerId": "owner-actor",
       "ackClientSeq": 7,
-      "state": { "version": 2, "sceneTick": 480 },
+      "state": {
+        "version": 4,
+        "actorIndex": 1,
+        "sceneTick": 480,
+        "playerState": "runner-run",
+        "player": { "x": 2281, "y": 578, "vx": 560, "vy": 0, "direction": 1, "width": 62, "height": 68, "grounded": true, "ducking": false },
+        "hitTimer": 0,
+        "invincibleTimer": 0,
+        "hitCount": 0,
+        "jumpHeld": false,
+        "jumpBufferTimer": 0,
+        "coyoteTimer": 0.08,
+        "landingSquashTimer": 0,
+        "moveLeftHeld": false,
+        "moveRightHeld": true,
+        "cameraOffset": 0,
+        "respawnCameraStartX": null
+      },
       "pose": {
         "scenePose": "runner-air",
         "basePose": "jump",
-        "transform": { "coordinateVersion": 2, "x": 2312, "y": 510, "vx": 340, "vy": -360, "rotation": 0, "direction": 1, "width": 62, "height": 68, "scaleX": 1, "scaleY": 1, "opacity": 1 }
+        "transform": { "coordinateVersion": 2, "x": 2312, "y": 510, "vx": 560, "vy": -360, "rotation": 0, "direction": 1, "width": 62, "height": 68, "scaleX": 1, "scaleY": 1, "opacity": 1 }
       }
     }]
   }
 }
 ```
 
-`checkpoint` 使用相同的 authority 信封与 actors 数组，并额外携带 `checkpointVersion: 1` 和完整 `world`。Runner v14 的 `world.version` 与 actor `state.version` 均为 2，障碍物保存固定世界 `x`，角色状态保存真实世界 `x/y`；显示器边界、viewport 与 camera 均不进入 checkpoint。主客户端每秒发布；新连接和 `session.join` 按“`session.start` → checkpoint → checkpoint 后事件”恢复。`scene.event` 携带 `sceneTick + eventType + data`，用于命中、死亡、场景破坏等离散事实。普通客户端不会持续上传位置：它先在本机预测输入，再发送带 `clientSeq + targetTick` 的 `input`；主客户端在 120 Hz actor 副本中执行输入并通过 `ackClientSeq` 确认。接收端对本机角色做权威校正并重放未确认输入，对其他角色的权威 transform 使用约 100 ms 展示插值。
+`checkpoint` 使用相同的 authority 信封与 actors 数组，并额外携带 `checkpointVersion: 1` 和完整 `world`。Runner v18 的 `world.version` 为 3、actor `state.version` 为 4。`world` 携带会话 `seed`、`worldGeneratorVersion: 1`、共享 tick、速度和计分状态，不再携带静态障碍、随机游标或共享相机；每个客户端按 720 DIP 世界 chunk，用 `seed + chunkIndex` 独立重建任意位置的相同障碍。角色状态保存真实世界 `x/y/vx/vy`、朝向、左右按键保持状态，以及本角色 Camera 的 `cameraOffset + respawnCameraStartX`。Runner 的 `direction` 由绝对世界 `vx` 的符号派生，零速度才保留封包中的最近朝向；按住左键但 `vx` 仍为正时保持右向。Camera 偏移让正常 Camera 在复活换轨后继续按 300 DIP/s 前进，过渡起点在“原地停留 1 秒 + 平滑换轨 1 秒”的阵亡过程内为非空；它们不改变 `pet.pose` 世界坐标，也不把显示器边界或 viewport 写入协议。主客户端每秒发布；新连接和 `session.join` 按“`session.start` → checkpoint → checkpoint 后事件”恢复。`scene.event` 携带 `sceneTick + eventType + data`，用于命中、死亡、场景破坏等离散事实；未来若障碍可破坏，只同步其确定性 ID 对应的动态覆盖状态。普通客户端不会持续上传位置：它先在本机预测输入，再发送带 `clientSeq + targetTick` 的 `input`；主客户端在 120 Hz actor 副本中执行输入并通过 `ackClientSeq` 确认。接收端对本机角色做权威校正并重放未确认输入；世界场景中的其他角色直接使用最新权威 transform，不做展示插值或外推，保证抓取锚点与权威落点一致。桌面远程宠物仍可使用延迟插值平滑普通漫游。
 
 同一共享会话内，`pet.pose` 只是场景存在和通用动作信号；一旦收到 authority actor，远程角色位置由 `authority.frame/checkpoint` 接管，后续 owner `pet.pose` 不再覆盖它。默认桌面场景仍保持宠物所有者权威。
 
@@ -490,8 +516,11 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 - `phase`：`trigger`、`start`、`stop` 或 `change`。
 - 可选 `value`：连续输入值。
 - 可选 `data`：不超过 4 KB 的场景专属对象。
+- 可选 `targetPetId`：把输入路由到同一会话中的目标 actor；省略时目标仍是发送者自己。
 
 普通客户端立即把输入交给本机 `handleInput(input, { source: "local" })` 做预测。当前主客户端收到事件后按 `actorPetId` 找到对应权威模拟副本，通过 `queueAuthorityInput(input, targetTick, context)` 排入固定 tick；传输层不解释 `jump` 等具体控制。
+
+世界场景抓取使用 `control: "pet-grab"`：`start/change/stop` 的 `data` 都携带 `grabId + x + y + anchorU + anchorV`。`x/y` 是 camera 反投影后的素材锚点世界坐标，`anchorU/anchorV` 是锚点在逻辑 grid 内的归一化位置；`stop` 中的坐标是最终落点，权威 actor 必须用自身角色尺寸把该锚点还原为物理位置，再结束抓取。权威模拟在发布至少一份包含该精确落点且 `sceneGrab: null` 的 authority frame 或 checkpoint 前不得继续推进该 actor；接收端在确认期间也继续使用同一世界锚点，不得重新投影为 Canvas 坐标。输入同时携带目标 `targetPetId`，由场景运行时在主客户端路由到目标 actor。桌面 `pet.interaction/grab` 的显示器相对 `u/v` 不进入世界场景。
 
 ## 内部 IPC 事件
 

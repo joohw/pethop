@@ -323,6 +323,7 @@
         seed,
         actorIndex: 0,
         pets,
+        resolveRespawnWorldX: () => this.respawnWorldXFor(this.localPetId),
         requestExit: (reason = 'scene-complete') => {
           if (this.active?.sessionId !== sessionId) return false;
           this.exit(reason);
@@ -410,6 +411,30 @@
       return accepted;
     }
 
+    targetInput(targetPetId, input) {
+      if (!this.active || typeof targetPetId !== 'string' || !targetPetId ||
+          targetPetId === this.localPetId || !this.active.participants.has(targetPetId)) {
+        return false;
+      }
+      const normalized = normalizeSceneInput({ ...input, targetPetId });
+      const clientSeq = ++this.active.localInputSeq;
+      const targetTick = Math.max(0, Number(this.active.game.sceneTick) || 0) + 2;
+      const payload = {
+        ...normalized,
+        clientSeq,
+        targetTick,
+        authorityPetId: this.active.authorityPetId,
+        authorityEpoch: this.active.authorityEpoch
+      };
+      if (this.isAuthority() && !this.queueAuthorityInput({
+        actorPetId: this.localPetId,
+        actorOwnerId: this.localPetId,
+        payload
+      }, { allowLocalSource: true })) return false;
+      this.emit('input', payload);
+      return true;
+    }
+
     dispatchInput(input, context) {
       if (!this.active) return false;
       if (typeof this.active.game.handleInput !== 'function') return false;
@@ -458,13 +483,14 @@
       };
     }
 
-    actorPose(game, petId, ownerId = null) {
+    actorPose(game, petId, ownerId = null, displayName = null) {
       const pose = game.sceneAvatar?.snapshot?.() || game.publicPose?.();
       const state = game.exportActorState?.();
       if (!pose?.transform || !state || !game.coordinates?.encode) return null;
       return {
         petId,
         ownerId,
+        ...(displayName ? { displayName } : {}),
         state,
         pose: {
           scenePose: pose.scenePose,
@@ -474,13 +500,19 @@
       };
     }
 
-    authorityActorRecords() {
+    authorityActorRecords({ includeLocalOnly = true } = {}) {
       if (!this.active) return [];
       const local = this.actorPose(this.active.game, this.localPetId);
       if (local) local.ackClientSeq = this.active.localInputSeq;
       const actors = local ? [local] : [];
       for (const [petId, actor] of this.active.authorityActors) {
-        const record = this.actorPose(actor.game, petId, actor.ownerId);
+        if (!includeLocalOnly && actor.localOnly) continue;
+        const record = this.actorPose(
+          actor.game,
+          petId,
+          actor.ownerId,
+          actor.displayName
+        );
         if (!record) continue;
         record.ackClientSeq = actor.lastClientSeq;
         actors.push(record);
@@ -488,11 +520,20 @@
       return actors;
     }
 
+    releasePublishedSceneGrabs() {
+      this.active?.game?.releaseSceneGrabAfterPublish?.();
+      for (const actor of this.active?.authorityActors.values() || []) {
+        actor.game.releaseSceneGrabAfterPublish?.();
+      }
+    }
+
     publishAuthorityFrame() {
       if (!this.isAuthority()) return false;
       const sceneTick = Number(this.active.game.sceneTick);
       if (!Number.isInteger(sceneTick) || sceneTick < 0) return false;
-      const actors = this.authorityActorRecords();
+      this.active.latestSceneTick = Math.max(this.active.latestSceneTick, sceneTick);
+      const actors = this.authorityActorRecords({ includeLocalOnly: false });
+      const localActors = this.authorityActorRecords();
       this.emit('authority.frame', {
         ...this.authorityEnvelope(),
         sceneTick,
@@ -502,8 +543,9 @@
         gameId: this.active.gameId,
         sessionId: this.active.sessionId,
         sceneTick,
-        actors
+        actors: localActors
       });
+      this.releasePublishedSceneGrabs();
       return true;
     }
 
@@ -513,7 +555,9 @@
       const world = this.active.game.exportSceneState();
       const sceneTick = Number(world?.sceneTick);
       if (!world || !Number.isInteger(sceneTick) || sceneTick < 0) return false;
-      const actors = this.authorityActorRecords();
+      this.active.latestSceneTick = Math.max(this.active.latestSceneTick, sceneTick);
+      const actors = this.authorityActorRecords({ includeLocalOnly: false });
+      const localActors = this.authorityActorRecords();
       this.emit('checkpoint', {
         ...this.authorityEnvelope(),
         checkpointVersion: 1,
@@ -525,8 +569,9 @@
         gameId: this.active.gameId,
         sessionId: this.active.sessionId,
         sceneTick,
-        actors
+        actors: localActors
       });
+      this.releasePublishedSceneGrabs();
       return true;
     }
 
@@ -621,7 +666,38 @@
       return 15;
     }
 
-    ensureAuthorityActor(petId, ownerId = null, actorState = null) {
+    respawnWorldXFor(petId) {
+      if (!this.active) return null;
+      const records = new Map();
+      const addGame = (actorPetId, game) => {
+        const state = game?.exportActorState?.();
+        if (state) records.set(actorPetId, state);
+      };
+      addGame(this.localPetId, this.active.game);
+      for (const [actorPetId, actor] of this.active.authorityActors) {
+        addGame(actorPetId, actor.game);
+      }
+      for (const [actorPetId, actor] of this.active.latestAuthorityActors) {
+        if (!records.has(actorPetId) && actor?.state) records.set(actorPetId, actor.state);
+      }
+      const requesterX = Number(records.get(petId)?.player?.x);
+      const candidates = [...records]
+        .filter(([actorPetId, state]) =>
+          actorPetId !== petId &&
+          Number.isFinite(Number(state?.player?.x)) &&
+          !(Number(state?.hitTimer) > 0)
+        )
+        .map(([, state]) => Number(state.player.x));
+      if (candidates.length === 0) return null;
+      if (!Number.isFinite(requesterX)) return Math.min(...candidates);
+      return candidates.reduce((closest, candidate) =>
+        Math.abs(candidate - requesterX) < Math.abs(closest - requesterX)
+          ? candidate
+          : closest
+      );
+    }
+
+    ensureAuthorityActor(petId, ownerId = null, actorState = null, options = {}) {
       if (!this.isAuthority() || !petId || petId === this.localPetId) return null;
       const existing = this.active.authorityActors.get(petId);
       if (existing) {
@@ -631,13 +707,16 @@
       }
       const pets = new ScenePetRegistry();
       pets.ensure(petId, { ownerId, local: true });
-      const actorIndex = this.nextAuthorityActorIndex(actorState?.actorIndex);
+      const actorIndex = this.nextAuthorityActorIndex(
+        actorState?.actorIndex ?? options.actorIndex
+      );
       const game = this.registry.create(this.active.gameId, {
         sessionId: this.active.sessionId,
         seed: this.active.seed,
         actorIndex,
         pets,
         authorityReplica: true,
+        resolveRespawnWorldX: () => this.respawnWorldXFor(petId),
         requestExit: () => false
       });
       game.start?.();
@@ -650,10 +729,29 @@
         ownerId,
         actorIndex,
         game,
+        localOnly: options.localOnly === true,
+        displayName: options.displayName || null,
         lastClientSeq: 0,
         pendingInputs: []
       };
       this.active.authorityActors.set(petId, actor);
+      return actor;
+    }
+
+    ensureLocalSimulationActor(petId, options = {}) {
+      if (!this.isAuthority() || typeof petId !== 'string' || !petId) return null;
+      const actor = this.ensureAuthorityActor(
+        petId,
+        options.ownerId || petId,
+        null,
+        {
+          actorIndex: options.actorIndex,
+          localOnly: true,
+          displayName: options.displayName
+        }
+      );
+      if (!actor?.localOnly) return null;
+      options.setup?.(actor.game);
       return actor;
     }
 
@@ -775,9 +873,9 @@
       return true;
     }
 
-    queueAuthorityInput(event) {
+    queueAuthorityInput(event, { allowLocalSource = false } = {}) {
       if (!this.isAuthority() ||
-          event.actorPetId === this.localPetId ||
+          (!allowLocalSource && event.actorPetId === this.localPetId) ||
           event.payload.authorityPetId !== this.localPetId ||
           Number(event.payload.authorityEpoch) !== this.active.authorityEpoch) return false;
       let input;
@@ -786,22 +884,32 @@
       } catch {
         return false;
       }
-      const actor = this.ensureAuthorityActor(event.actorPetId, event.actorOwnerId);
+      const targetPetId = input.targetPetId || event.actorPetId;
+      if (!this.active.participants.has(targetPetId)) return false;
+      const targetIsLocal = targetPetId === this.localPetId;
+      const actor = targetIsLocal
+        ? { game: this.active.game }
+        : this.ensureAuthorityActor(targetPetId, targetPetId === event.actorPetId
+          ? event.actorOwnerId
+          : targetPetId);
       if (!actor) return false;
       const targetTick = Math.max(
         Number(actor.game.sceneTick) + 1,
         Number(event.payload.targetTick)
       );
       const queued = actor.game.queueAuthorityInput?.(input, targetTick, {
-        petId: event.actorPetId,
-        ownerId: event.actorOwnerId,
+        petId: targetPetId,
+        sourcePetId: event.actorPetId,
+        ownerId: targetPetId === event.actorPetId ? event.actorOwnerId : targetPetId,
         clientSeq: Number(event.payload.clientSeq)
       });
       if (queued === false) return false;
-      actor.pendingInputs.push({
-        clientSeq: Number(event.payload.clientSeq),
-        targetTick
-      });
+      if (!targetIsLocal && targetPetId === event.actorPetId) {
+        actor.pendingInputs.push({
+          clientSeq: Number(event.payload.clientSeq),
+          targetTick
+        });
+      }
       return true;
     }
 
@@ -888,6 +996,10 @@
       throw new Error(`Invalid scene control: ${control}`);
     }
     if (!INPUT_PHASES.has(phase)) throw new Error(`Invalid input phase: ${phase}`);
+    if (value.targetPetId !== undefined && (
+      typeof value.targetPetId !== 'string' ||
+      !value.targetPetId || value.targetPetId.length > 100
+    )) throw new Error('Invalid scene input targetPetId');
     if (value.data !== undefined && (
       !value.data ||
       typeof value.data !== 'object' ||
@@ -898,6 +1010,7 @@
     return {
       control,
       phase,
+      ...(value.targetPetId !== undefined ? { targetPetId: String(value.targetPetId) } : {}),
       ...(value.value !== undefined ? { value: value.value } : {}),
       ...(value.data !== undefined ? { data: value.data } : {})
     };

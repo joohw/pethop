@@ -207,6 +207,8 @@
       this.screenShake = 0;
       this.speedPulse = 0;
       this.scheduledAuthorityInputs = [];
+      this.sceneGrab = null;
+      this.releasedSceneGrab = null;
       this.player = {
         x: 175,
         y: 0,
@@ -270,6 +272,8 @@
     start() {
       this.state = GameState.PLAYING;
       this.scheduledAuthorityInputs = [];
+      this.sceneGrab = null;
+      this.releasedSceneGrab = null;
       this.resetPlayer();
     }
 
@@ -335,6 +339,8 @@
 
     handleInput(input, context) {
       if (context.source === 'remote') return false;
+      const grabAccepted = this.handleSceneGrabInput(input);
+      if (grabAccepted !== null) return grabAccepted;
       if (input.control === 'rotate-backward' || input.control === 'rotate-forward') {
         const direction = input.control === 'rotate-backward' ? -1 : 1;
         if (input.phase === 'start' || input.phase === 'trigger') {
@@ -363,6 +369,59 @@
       }
       this.beginJump();
       return true;
+    }
+
+    handleSceneGrabInput(input) {
+      if (input.control !== 'pet-grab') return null;
+      const grabId = input.data?.grabId;
+      if (typeof grabId !== 'string' || !grabId || grabId.length > 100) return false;
+      const x = Number(input.data?.x);
+      const y = Number(input.data?.y);
+      const anchorU = Number(input.data?.anchorU);
+      const anchorV = Number(input.data?.anchorV);
+      if (!Number.isFinite(x) || !Number.isFinite(y) ||
+          Math.abs(x) > 1000000000 || Math.abs(y) > 1000000000 ||
+          !Number.isFinite(anchorU) || anchorU < 0 || anchorU > 1 ||
+          !Number.isFinite(anchorV) || anchorV < 0 || anchorV > 1) return false;
+      if (input.phase === 'stop') {
+        if (!this.sceneGrab || this.sceneGrab.grabId !== grabId) return false;
+        this.sceneGrab.x = x;
+        this.sceneGrab.y = y;
+        this.sceneGrab.anchorU = anchorU;
+        this.sceneGrab.anchorV = anchorV;
+        this.applySceneGrabPosition();
+        this.releasedSceneGrab = { ...this.sceneGrab };
+        this.sceneGrab = null;
+        this.player.vy = 0;
+        this.player.grounded = false;
+        this.syncPhysicsFromPlayer();
+        return true;
+      }
+      if (input.phase !== 'start' && input.phase !== 'change') return false;
+      if (input.phase === 'change' &&
+          (!this.sceneGrab || this.sceneGrab.grabId !== grabId)) return false;
+      if (input.phase === 'start' && this.sceneGrab &&
+          this.sceneGrab.grabId !== grabId) return false;
+      this.releasedSceneGrab = null;
+      this.sceneGrab = { grabId, x, y, anchorU, anchorV, elapsed: 0 };
+      this.applySceneGrabPosition();
+      return true;
+    }
+
+    applySceneGrabPosition(grab = this.sceneGrab) {
+      if (!grab) return;
+      this.player.x = grab.x - grab.anchorU * this.player.width;
+      this.player.y = grab.y - grab.anchorV * this.player.height;
+      this.player.vy = 0;
+      this.player.grounded = false;
+      this.deathTimer = 0;
+      this.tumbleTimer = 0;
+      this.physics.setSize(this.player.width, this.player.height);
+      this.syncPhysicsFromPlayer();
+    }
+
+    releaseSceneGrabAfterPublish() {
+      this.releasedSceneGrab = null;
     }
 
     queueAuthorityInput(input, targetTick, context = {}) {
@@ -431,6 +490,8 @@
       this.trickRotation = 0;
       this.lastAirRotation = 0;
       this.scheduledAuthorityInputs = [];
+      this.sceneGrab = null;
+      this.releasedSceneGrab = null;
       this.completedFlips = 0;
       this.combo = 0;
       this.trickScore = 0;
@@ -457,6 +518,19 @@
       if (this.state !== GameState.PLAYING) return;
       this.sceneTick += 1;
       this.drainAuthorityInputs();
+      if (this.releasedSceneGrab) {
+        this.applySceneGrabPosition(this.releasedSceneGrab);
+        return;
+      }
+      if (this.sceneGrab) {
+        this.sceneGrab.elapsed += dt;
+        if (this.sceneGrab.elapsed >= 2) {
+          this.sceneGrab = null;
+        } else {
+          this.applySceneGrabPosition();
+          return;
+        }
+      }
       const area = this.viewport();
       this.elapsed += dt;
       this.player.x += this.speed * dt;
@@ -1349,7 +1423,8 @@
         combo: this.combo,
         trickScore: this.trickScore,
         landingCompressionTimer: this.landingCompressionTimer,
-        landingCompression: this.landingCompression
+        landingCompression: this.landingCompression,
+        sceneGrab: this.sceneGrab ? { ...this.sceneGrab } : null
       };
     }
 
@@ -1363,6 +1438,7 @@
           !Number.isFinite(state.player.width) || state.player.width <= 0 ||
           !Number.isFinite(state.player.height) || state.player.height <= 0) return false;
       this.scheduledAuthorityInputs = [];
+      this.releasedSceneGrab = null;
       this.sceneTick = state.sceneTick;
       this.playerState = state.playerState;
       Object.assign(this.player, {
@@ -1384,6 +1460,22 @@
       }
       this.trickInputUsed = Boolean(state.trickInputUsed);
       this.jumpBufferHeld = Boolean(state.jumpBufferHeld);
+      this.sceneGrab = state.sceneGrab &&
+          typeof state.sceneGrab.grabId === 'string' &&
+          Number.isFinite(state.sceneGrab.x) && Number.isFinite(state.sceneGrab.y) &&
+          Number.isFinite(state.sceneGrab.anchorU) &&
+          state.sceneGrab.anchorU >= 0 && state.sceneGrab.anchorU <= 1 &&
+          Number.isFinite(state.sceneGrab.anchorV) &&
+          state.sceneGrab.anchorV >= 0 && state.sceneGrab.anchorV <= 1
+        ? {
+            grabId: state.sceneGrab.grabId,
+            x: state.sceneGrab.x,
+            y: state.sceneGrab.y,
+            anchorU: state.sceneGrab.anchorU,
+            anchorV: state.sceneGrab.anchorV,
+            elapsed: Math.max(0, Number(state.sceneGrab.elapsed) || 0)
+          }
+        : null;
       this.physics.setSize(this.player.width, this.player.height);
       this.syncPhysicsFromPlayer();
       return true;

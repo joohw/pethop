@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   GameModeRuntime,
   GameRegistry,
@@ -17,6 +19,12 @@ const {
   RunnerGame,
   actorLaneOffset,
   playerVisualRotation,
+  runnerChunkObstacles,
+  runnerObstaclesForRange,
+  RUNNER_CHUNK_WIDTH,
+  RESPAWN_CAMERA_HOLD_SECONDS,
+  RESPAWN_CAMERA_MOVE_SECONDS,
+  HIT_RECOVERY_SECONDS,
   seededRandom
 } = require('../src/runner-game');
 const {
@@ -25,6 +33,17 @@ const {
   drawSkiBoard,
   terrainNoise
 } = require('../src/ski-adventure-game');
+
+test('network mock visitor reuses the production RunnerGame actor', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, '..', 'scripts', 'mock-client.js'),
+    'utf8'
+  );
+  assert.match(source, /const \{ RunnerGame \} = require\('\.\.\/src\/runner-game'\)/);
+  assert.match(source, /runnerGame = createRunnerGame\(\)/);
+  assert.match(source, /runnerGame\.releaseSceneGrabAfterPublish\(\)/);
+  assert.doesNotMatch(source, /runnerPoint|runnerGrab/);
+});
 
 function localInput(game, control, phase = 'trigger') {
   return game.handleInput(
@@ -390,7 +409,9 @@ test('runtime restores newer authority checkpoints and rejects stale ticks', () 
 
 test('scene authority publishes checkpoints and state frames', () => {
   const events = [];
+  const localFrames = [];
   let sceneTick = 12;
+  let publishedGrabReleases = 0;
   const registry = new GameRegistry();
   registry.register('runner', () => ({
     sceneTick,
@@ -404,6 +425,9 @@ test('scene authority publishes checkpoints and state frames', () => {
       return { version: 1, sceneTick: this.sceneTick };
     },
     exportSceneState: () => ({ version: 1, sceneTick }),
+    releaseSceneGrabAfterPublish() {
+      publishedGrabReleases += 1;
+    },
     update() {
       sceneTick += 1;
       this.sceneTick = sceneTick;
@@ -413,6 +437,7 @@ test('scene authority publishes checkpoints and state frames', () => {
     registry,
     makeSessionId: () => 'host-session',
     publish: (event) => events.push(event),
+    onAuthorityFrame: (frame) => localFrames.push(frame),
     authorityFrameIntervalSeconds: 0.2,
     checkpointIntervalSeconds: 0.2
   });
@@ -421,12 +446,24 @@ test('scene authority publishes checkpoints and state frames', () => {
   assert.deepEqual(events.map((event) => event.kind), ['session.start', 'checkpoint']);
   assert.equal(events.at(-1).payload.authorityPetId, 'local');
   assert.equal(events.at(-1).payload.sceneTick, 12);
+  assert.equal(publishedGrabReleases, 1);
+  assert.equal(runtime.active.latestSceneTick, 12);
   runtime.update(0.2);
   assert.deepEqual(events.slice(-2).map((event) => event.kind), [
     'authority.frame',
     'checkpoint'
   ]);
   assert.equal(events.at(-1).payload.sceneTick, 13);
+  assert.equal(publishedGrabReleases, 3);
+  assert.equal(runtime.active.latestSceneTick, 13);
+  assert.equal(localFrames.length, 3);
+  const echoedFrame = events.find((event) => event.kind === 'authority.frame');
+  assert.equal(runtime.receive({
+    ...echoedFrame,
+    actorPetId: 'local',
+    actorOwnerId: 'local-owner'
+  }), false);
+  assert.equal(localFrames.length, 3);
 });
 
 test('runtime converges an already-started game to the advertised session', () => {
@@ -510,6 +547,11 @@ test('scene inputs accept only structured controls', () => {
   assert.throws(() => normalizeSceneInput('move-left-start'), /structured object/);
   assert.throws(() => normalizeSceneInput({ control: 'jump' }), /Invalid input phase/);
   assert.throws(() => normalizeSceneInput({ control: '../bad' }), /Invalid scene control/);
+  assert.throws(() => normalizeSceneInput({
+    control: 'pet-grab',
+    phase: 'start',
+    targetPetId: ''
+  }), /targetPetId/);
 });
 
 test('scene pet registry tracks held controls by petId', () => {
@@ -577,6 +619,7 @@ test('scene authority queues remote input on the actor replica', () => {
     seed: 1,
     announce: false
   });
+  runtime.active.participants.add('remote-pet');
   assert.equal(runtime.receive({
     gameId: 'test-game',
     sessionId: 'shared',
@@ -598,6 +641,7 @@ test('scene authority queues remote input on the actor replica', () => {
     targetTick: 4,
     context: {
       petId: 'remote-pet',
+      sourcePetId: 'remote-pet',
       ownerId: 'remote-owner',
       clientSeq: 1
     }
@@ -648,6 +692,263 @@ test('runner staggers multiplayer actors into deterministic horizontal lanes', (
   assert.equal(restored.player.x, firstGuest.player.x);
 });
 
+test('scene authority routes targeted grab input to the target actor', () => {
+  const received = [];
+  const events = [];
+  const registry = new GameRegistry();
+  registry.register('test-game', () => ({
+    sceneTick: 7,
+    coordinates: new SceneCoordinateSystem(),
+    exportSceneState: () => ({ version: 1, sceneTick: 7 }),
+    applySceneState: () => true,
+    applyActorState: () => true,
+    queueAuthorityInput(input, targetTick, context) {
+      received.push({ input, targetTick, context });
+      return true;
+    }
+  }));
+  const runtime = new GameModeRuntime({
+    registry,
+    localPetId: 'host-pet',
+    publish: (event) => events.push(event)
+  });
+  runtime.start('test-game', { sessionId: 'shared', seed: 1, announce: false });
+  runtime.active.participants.add('target-pet');
+
+  assert.equal(runtime.targetInput('target-pet', {
+    control: 'pet-grab',
+    phase: 'change',
+    data: {
+      grabId: 'grab-1',
+      x: 812.5,
+      y: 420.25,
+      anchorU: 0.5,
+      anchorV: 198 / 208
+    }
+  }), true);
+  assert.equal(received.length, 1);
+  assert.equal(received[0].input.targetPetId, 'target-pet');
+  assert.deepEqual(received[0].context, {
+    petId: 'target-pet',
+    sourcePetId: 'host-pet',
+    ownerId: 'target-pet',
+    clientSeq: 1
+  });
+  assert.equal(events.at(-1).payload.targetPetId, 'target-pet');
+});
+
+test('runner and ski scene grabs use the exact world anchor and keep the release point', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  for (const game of [new RunnerGame({ viewport }), new SkiAdventureGame({ viewport })]) {
+    game.start();
+    const originalPose = scenePose(game);
+    const original = originalPose.transform;
+    const start = {
+      control: 'pet-grab',
+      phase: 'start',
+      data: {
+        grabId: 'grab-world',
+        x: 940.5,
+        y: 310.25,
+        anchorU: 0.25,
+        anchorV: 0.75
+      }
+    };
+    assert.equal(game.handleInput(start, { source: 'authority', petId: 'target' }), true);
+    assert.equal(scenePose(game).transform.x, 940.5 + game.player.width * 0.25);
+    assert.equal(scenePose(game).transform.y, 310.25 - game.player.height * 0.25);
+    assert.equal(game.handleInput({
+      control: 'pet-grab',
+      phase: 'stop',
+      data: {
+        grabId: 'grab-world',
+        x: 941.75,
+        y: 312.5,
+        anchorU: 0.25,
+        anchorV: 0.75
+      }
+    }, { source: 'authority', petId: 'target' }), true);
+    assert.equal(scenePose(game).transform.x, 941.75 + game.player.width * 0.25);
+    assert.equal(scenePose(game).transform.y, 312.5 - game.player.height * 0.25);
+    assert.equal(scenePose(game).scenePose, originalPose.scenePose);
+    assert.equal(scenePose(game).basePose, originalPose.basePose);
+    assert.notEqual(scenePose(game).transform.x, original.x);
+    const released = { ...scenePose(game).transform };
+    for (let index = 0; index < 6; index += 1) game.step(1 / 120);
+    assert.equal(scenePose(game).transform.x, released.x);
+    assert.equal(scenePose(game).transform.y, released.y);
+    game.releaseSceneGrabAfterPublish();
+    game.step(1 / 120);
+    assert.notEqual(scenePose(game).transform.x, released.x);
+  }
+});
+
+test('runner A and D controls slow and boost forward world speed', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const baseline = new RunnerGame({ seed: 11, sessionId: 'baseline', viewport });
+  const movingLeft = new RunnerGame({ seed: 11, sessionId: 'left', viewport });
+  const movingRight = new RunnerGame({ seed: 11, sessionId: 'right', viewport });
+  for (const game of [baseline, movingLeft, movingRight]) {
+    game.start();
+    game.configureSimulation({ worldX: 500, obstacleCollisions: false });
+  }
+  assert.equal(localInput(movingLeft, 'move-left', 'start'), true);
+  assert.equal(localInput(movingRight, 'move-right', 'start'), true);
+  for (let index = 0; index < 120; index += 1) {
+    baseline.step(1 / 120);
+    movingLeft.step(1 / 120);
+    movingRight.step(1 / 120);
+  }
+
+  assert.ok(movingLeft.player.x < baseline.player.x - 200);
+  assert.ok(movingRight.player.x > baseline.player.x + 250);
+  assert.equal(movingLeft.player.direction, 1);
+  assert.equal(movingRight.player.direction, 1);
+  const state = movingLeft.exportActorState();
+  assert.equal(state.version, 4);
+  assert.equal(state.moveLeftHeld, true);
+  assert.equal(state.player.vx, 80);
+  assert.equal(state.player.direction, 1);
+  assert.equal(state.cameraOffset, 0);
+});
+
+test('runner derives facing from absolute world velocity instead of the held key', () => {
+  const game = new RunnerGame({
+    seed: 11,
+    sessionId: 'absolute-velocity-facing',
+    viewport: () => ({ x: 0, y: 0, width: 1280, height: 720 })
+  });
+  game.start();
+  game.configureSimulation({ worldX: 500, obstacleCollisions: false });
+
+  assert.equal(localInput(game, 'move-left', 'start'), true);
+  assert.equal(game.player.vx, 80);
+  assert.equal(game.player.direction, 1);
+
+  const authorityState = game.exportActorState();
+  authorityState.player.vx = -20;
+  authorityState.player.direction = 1;
+  assert.equal(game.applyActorState(authorityState), true);
+  assert.equal(game.player.direction, -1);
+
+  authorityState.player.vx = 0;
+  authorityState.player.direction = -1;
+  assert.equal(game.applyActorState(authorityState), true);
+  assert.equal(game.player.direction, -1);
+});
+
+test('runner respawns just behind a surviving player world position', () => {
+  const game = new RunnerGame({
+    seed: 12,
+    sessionId: 'respawn-near-survivor',
+    viewport: () => ({ x: 0, y: 0, width: 1280, height: 720 }),
+    resolveRespawnWorldX: () => 1000
+  });
+  game.start();
+  game.configureSimulation({ worldX: 500, obstacleCollisions: false });
+  game.beginHit();
+  const cameraSamples = [game.publicCamera().x];
+  const holdSteps = Math.round(RESPAWN_CAMERA_HOLD_SECONDS * 120);
+  const moveSteps = Math.round(RESPAWN_CAMERA_MOVE_SECONDS * 120);
+  for (let index = 0; index < holdSteps; index += 1) {
+    game.step(1 / 120);
+    cameraSamples.push(game.publicCamera().x);
+  }
+
+  assert.ok(cameraSamples.every((value) => Math.abs(value) < 1e-8));
+  for (let index = 0; index < Math.floor(moveSteps / 2); index += 1) {
+    game.step(1 / 120);
+    cameraSamples.push(game.publicCamera().x);
+  }
+  assert.ok(game.publicCamera().x > 300 && game.publicCamera().x < 400);
+  while (game.hitTimer > 0) {
+    game.step(1 / 120);
+    cameraSamples.push(game.publicCamera().x);
+  }
+
+  assert.equal(game.hitTimer, 0);
+  assert.equal(game.player.x, 860);
+  assert.equal(game.publicCamera().x, 700);
+  assert.equal(game.player.x - game.publicCamera().x, game.playerAnchorX());
+  assert.ok(cameraSamples.every((value, index) =>
+    index === 0 || value >= cameraSamples[index - 1]
+  ));
+  assert.ok(game.invincibleTimer > 2.9);
+});
+
+test('runner actor state preserves an in-progress respawn camera transition', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const host = new RunnerGame({
+    seed: 15,
+    sessionId: 'respawn-camera-state',
+    viewport,
+    resolveRespawnWorldX: () => 1200
+  });
+  const guest = new RunnerGame({
+    seed: 15,
+    sessionId: 'respawn-camera-state',
+    viewport,
+    resolveRespawnWorldX: () => 1200
+  });
+  host.start();
+  guest.start();
+  host.configureSimulation({ worldX: 500, obstacleCollisions: false });
+  host.beginHit();
+  for (let index = 0; index < 168; index += 1) host.step(1 / 120);
+
+  const state = host.exportActorState();
+  assert.equal(state.version, 4);
+  assert.ok(Number.isFinite(state.cameraOffset));
+  assert.ok(Number.isFinite(state.respawnCameraStartX));
+  assert.equal(guest.applySceneState(host.exportSceneState()), true);
+  assert.equal(guest.applyActorState(state), true);
+  assert.equal(guest.cameraOffset, host.cameraOffset);
+  assert.equal(guest.respawnCameraStartX, host.respawnCameraStartX);
+  assert.equal(guest.publicCamera().x, host.publicCamera().x);
+});
+
+test('local-only runner actor is visible locally, excluded from packets, and catchable', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const published = [];
+  const localFrames = [];
+  const registry = new GameRegistry();
+  registry.register('runner', (options) => new RunnerGame({ ...options, viewport }));
+  const runtime = new GameModeRuntime({
+    registry,
+    localPetId: 'host-pet',
+    publish: (event) => published.push(event),
+    onAuthorityFrame: (frame) => localFrames.push(frame)
+  });
+  runtime.start('runner', { sessionId: 'chase-test', seed: 13, announce: false });
+  runtime.active.game.configureSimulation({ worldX: 500, obstacleCollisions: false });
+  const leader = runtime.ensureLocalSimulationActor('local-test-actor', {
+    displayName: '本地测试角色',
+    setup: (game) => game.configureSimulation({
+      worldX: 1100,
+      obstacleCollisions: false
+    })
+  });
+
+  assert.ok(leader);
+  assert.equal(runtime.respawnWorldXFor('host-pet'), 1100);
+  leader.game.hitTimer = 1;
+  assert.equal(runtime.respawnWorldXFor('host-pet'), null);
+  leader.game.hitTimer = 0;
+  assert.equal(runtime.input({ control: 'move-right', phase: 'start' }), true);
+  for (let index = 0; index < 600; index += 1) runtime.update(1 / 120);
+  assert.ok(runtime.active.game.player.x > leader.game.player.x);
+
+  runtime.publishAuthorityFrame();
+  const networkFrame = published.filter((event) => event.kind === 'authority.frame').at(-1);
+  assert.deepEqual(networkFrame.payload.actors.map((actor) => actor.petId), ['host-pet']);
+  const localFrame = localFrames.at(-1);
+  assert.deepEqual(localFrame.actors.map((actor) => actor.petId), [
+    'host-pet',
+    'local-test-actor'
+  ]);
+  assert.equal(localFrame.actors[1].displayName, '本地测试角色');
+});
+
 test('runner actor state stays in one world across different viewport sizes', () => {
   const host = new RunnerGame({
     seed: 9,
@@ -693,6 +994,7 @@ test('runtime rejects duplicate or stale remote events per actor', () => {
     seed: 1,
     announce: false
   });
+  runtime.active.participants.add('remote-pet');
   const event = {
     gameId: 'test-game',
     sessionId: 'shared',
@@ -770,14 +1072,71 @@ test('runner is deterministic for a shared seed and fixed input', () => {
   });
 });
 
+test('runner obstacles are a pure function of seed and world chunks', () => {
+  const seed = 71642;
+  const chunkIndex = 37;
+  const first = runnerChunkObstacles(seed, chunkIndex);
+  const repeated = runnerChunkObstacles(seed, chunkIndex);
+  const otherSeed = runnerChunkObstacles(seed + 1, chunkIndex);
+
+  assert.deepEqual(repeated, first);
+  assert.notDeepEqual(otherSeed, first);
+  assert.equal(first.length, 1);
+  assert.ok(first[0].x >= chunkIndex * RUNNER_CHUNK_WIDTH);
+  assert.ok(first[0].x < (chunkIndex + 1) * RUNNER_CHUNK_WIDTH);
+
+  const rangeStart = chunkIndex * RUNNER_CHUNK_WIDTH;
+  const rangeEnd = (chunkIndex + 6) * RUNNER_CHUNK_WIDTH;
+  const canonical = runnerObstaclesForRange(seed, rangeStart, rangeEnd);
+  const overlappingView = runnerObstaclesForRange(
+    seed,
+    rangeStart + RUNNER_CHUNK_WIDTH,
+    rangeEnd - RUNNER_CHUNK_WIDTH
+  );
+  assert.deepEqual(
+    canonical.filter((obstacle) =>
+      obstacle.x + obstacle.width >= rangeStart + RUNNER_CHUNK_WIDTH &&
+      obstacle.x <= rangeEnd - RUNNER_CHUNK_WIDTH
+    ),
+    overlappingView
+  );
+});
+
+test('runner camera advances at a fixed speed independently of player movement', () => {
+  const seed = 9;
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const near = new RunnerGame({ seed, sessionId: 'near', viewport });
+  const far = new RunnerGame({ seed, sessionId: 'far', viewport });
+  near.start();
+  far.start();
+  near.configureSimulation({ worldX: 140, obstacleCollisions: false });
+  far.configureSimulation({ worldX: 900, obstacleCollisions: false });
+  localInput(near, 'move-right', 'start');
+  localInput(far, 'move-left', 'start');
+  for (let index = 0; index < 120; index += 1) {
+    near.step(1 / 120);
+    far.step(1 / 120);
+  }
+
+  assert.ok(Math.abs(near.publicCamera().x - 300) < 1e-8);
+  assert.ok(Math.abs(far.publicCamera().x - 300) < 1e-8);
+  assert.notEqual(near.player.x, far.player.x);
+  const visibleStart = far.viewBounds().x;
+  const visibleEnd = visibleStart + far.viewBounds().width;
+  assert.deepEqual(
+    far.obstacles.filter((obstacle) =>
+      obstacle.x + obstacle.width >= visibleStart && obstacle.x <= visibleEnd
+    ),
+    runnerObstaclesForRange(seed, visibleStart, visibleEnd)
+  );
+});
+
 test('runner keyboard release cuts jump height compared with trigger jump', () => {
   const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
   const shortHop = new RunnerGame({ seed: 42, sessionId: 'short-hop', viewport });
   const fullHop = new RunnerGame({ seed: 42, sessionId: 'full-hop', viewport });
   shortHop.start();
   fullHop.start();
-  shortHop.spawnDistance = 100000;
-  fullHop.spawnDistance = 100000;
 
   assert.equal(localInput(shortHop, 'jump', 'start'), true);
   assert.equal(localInput(fullHop, 'jump', 'trigger'), true);
@@ -824,7 +1183,6 @@ test('runner buffers jump inputs just before landing', () => {
   const game = new RunnerGame({ seed: 42, sessionId: 'runner-buffer', viewport });
   game.start();
   game.state = 'playing';
-  game.spawnDistance = 100000;
   const groundTop = game.groundY() - game.player.height;
   game.player.grounded = false;
   game.player.y = groundTop - 1;
@@ -851,17 +1209,16 @@ test('runner supports ducking under airborne obstacles', () => {
   game.start();
   game.state = 'playing';
   game.invincibleTimer = 0;
-  game.spawnDistance = 100000;
-  game.obstacles = [{
-    id: 1,
-    type: 'ptero',
-    variant: 0,
-    x: game.player.x,
-    y: game.groundY() - 80,
-    width: 64,
-    height: 30,
-    yOffset: 50
-  }];
+  const airborne = runnerObstaclesForRange(
+    game.seed,
+    RUNNER_CHUNK_WIDTH * 4,
+    RUNNER_CHUNK_WIDTH * 80
+  ).find((obstacle) => obstacle.type === 'ptero' && obstacle.yOffset === 50);
+  assert.ok(airborne);
+  game.elapsed = Math.max(0, (airborne.x - game.playerAnchorX()) / 300);
+  game.player.x = airborne.x;
+  game.player.y = game.groundY() - game.player.height;
+  game.syncPhysicsFromPlayer();
 
   assert.equal(localInput(game, 'duck', 'start'), true);
   assert.equal(game.playerState, 'runner-duck');
@@ -911,10 +1268,13 @@ test('runner restores shared progress for a late joining client', () => {
   assert.equal(guest.sceneTick, host.sceneTick);
   assert.equal(guest.elapsed, host.elapsed);
   assert.equal(guest.speed, host.speed);
-  assert.equal(guest.obstacleSerial, host.obstacleSerial);
+  assert.equal(checkpoint.version, 3);
+  assert.equal(checkpoint.seed, host.seed);
+  assert.equal(checkpoint.obstacles, undefined);
+  assert.equal(checkpoint.randomState, undefined);
   assert.deepEqual(
-    guest.exportSceneState().obstacles.map((obstacle) => obstacle.x),
-    checkpoint.obstacles.map((obstacle) => obstacle.x)
+    runnerObstaclesForRange(guest.seed, 50000, 56000),
+    runnerObstaclesForRange(host.seed, 50000, 56000)
   );
   assert.equal(guest.state, 'playing');
   assert.ok(guest.invincibleTimer >= 3);
@@ -929,24 +1289,26 @@ test('runner ignores collisions for three seconds then animates a hit and respaw
   });
   game.start();
   game.state = 'playing';
-  game.spawnDistance = 100000;
-  const collidingObstacle = () => ({
-    id: 1,
-    x: game.player.x,
-    y: game.player.y,
-    width: game.player.width,
-    height: game.player.height
-  });
+  const collidingObstacle = runnerObstaclesForRange(
+    game.seed,
+    RUNNER_CHUNK_WIDTH,
+    RUNNER_CHUNK_WIDTH * 20
+  ).find((obstacle) => obstacle.type !== 'ptero');
+  assert.ok(collidingObstacle);
+  const placeAtObstacle = () => {
+    game.player.x = collidingObstacle.x;
+    game.player.y = game.groundY() - game.player.height;
+    game.player.vy = 0;
+    game.player.grounded = true;
+    game.syncPhysicsFromPlayer();
+  };
 
-  game.obstacles = [collidingObstacle()];
+  placeAtObstacle();
   game.step(1 / 120);
   assert.equal(game.hitCount, 0);
 
-  game.obstacles = [];
-  for (let index = 0; index < 360; index += 1) game.step(1 / 120);
-  assert.equal(game.invincibleTimer, 0);
-
-  game.obstacles = [collidingObstacle()];
+  game.invincibleTimer = 0;
+  placeAtObstacle();
   game.step(1 / 120);
   assert.equal(game.state, 'playing');
   assert.equal(game.playerState, 'runner-hit');
@@ -955,7 +1317,8 @@ test('runner ignores collisions for three seconds then animates a hit and respaw
   assert.equal(scenePose(game).basePose, 'hit');
   assert.equal(scenePose(game).transform.rotation, 0);
 
-  for (let index = 0; index < 140; index += 1) game.step(1 / 120);
+  const recoverySteps = Math.ceil(HIT_RECOVERY_SECONDS * 120) + 1;
+  for (let index = 0; index < recoverySteps; index += 1) game.step(1 / 120);
   assert.equal(game.hitTimer, 0);
   assert.equal(game.playerState, 'runner-run');
   assert.ok(game.invincibleTimer > 2.8);

@@ -33,6 +33,127 @@
     ...debugSpriteColors
   };
 
+  const OFFSCREEN_AVATAR_RADIUS = 22;
+  const OFFSCREEN_EDGE_INSET = 48;
+  const OFFSCREEN_INDICATOR_GAP = 58;
+
+  function finiteNumber(value, fallback = 0) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : fallback;
+  }
+
+  function formatWorldDistance(value) {
+    const distance = Math.max(0, finiteNumber(value));
+    if (distance < 1000) return String(Math.round(distance));
+    const thousands = distance / 1000;
+    if (thousands < 10) return `${thousands.toFixed(1).replace(/\.0$/, '')}k`;
+    return `${Math.round(thousands)}k`;
+  }
+
+  function remoteRenderBounds(remote) {
+    const width = Math.max(0, finiteNumber(remote?.renderWidth));
+    const height = Math.max(0, finiteNumber(remote?.renderHeight));
+    const scaleX = Math.abs(finiteNumber(remote?.sceneTransform?.scaleX, 1));
+    const scaleY = Math.abs(finiteNumber(remote?.sceneTransform?.scaleY, 1));
+    const rotation = finiteNumber(remote?.publicRotation,
+      finiteNumber(remote?.sceneTransform?.rotation));
+    const scaledWidth = width * scaleX;
+    const scaledHeight = height * scaleY;
+    const cos = Math.abs(Math.cos(rotation));
+    const sin = Math.abs(Math.sin(rotation));
+    const boundsWidth = scaledWidth * cos + scaledHeight * sin;
+    const boundsHeight = scaledWidth * sin + scaledHeight * cos;
+    return {
+      x: finiteNumber(remote?.x) - boundsWidth / 2,
+      y: finiteNumber(remote?.y) - boundsHeight / 2,
+      width: boundsWidth,
+      height: boundsHeight
+    };
+  }
+
+  function rectsIntersect(left, right) {
+    return left.x < right.x + right.width &&
+      left.x + left.width > right.x &&
+      left.y < right.y + right.height &&
+      left.y + left.height > right.y;
+  }
+
+  function offscreenIndicatorFor(remote, viewport, localTransform, options = {}) {
+    const view = {
+      x: finiteNumber(viewport?.x),
+      y: finiteNumber(viewport?.y),
+      width: Math.max(0, finiteNumber(viewport?.width)),
+      height: Math.max(0, finiteNumber(viewport?.height))
+    };
+    if (!view.width || !view.height || rectsIntersect(remoteRenderBounds(remote), view)) {
+      return null;
+    }
+
+    const centerX = view.x + view.width / 2;
+    const centerY = view.y + view.height / 2;
+    const dx = finiteNumber(remote?.x) - centerX;
+    const dy = finiteNumber(remote?.y) - centerY;
+    if (!dx && !dy) return null;
+
+    const inset = Math.max(0, finiteNumber(options.inset, OFFSCREEN_EDGE_INSET));
+    const halfWidth = Math.max(0, view.width / 2 - inset);
+    const halfHeight = Math.max(0, view.height / 2 - inset);
+    const horizontalScale = dx === 0 ? Infinity : halfWidth / Math.abs(dx);
+    const verticalScale = dy === 0 ? Infinity : halfHeight / Math.abs(dy);
+    const rayScale = Math.min(horizontalScale, verticalScale);
+    const hitsVerticalEdge = horizontalScale <= verticalScale;
+    const side = hitsVerticalEdge
+      ? (dx < 0 ? 'left' : 'right')
+      : (dy < 0 ? 'top' : 'bottom');
+    const originX = finiteNumber(localTransform?.x, centerX);
+    const originY = finiteNumber(localTransform?.y, centerY);
+    return {
+      remote,
+      side,
+      x: centerX + dx * rayScale,
+      y: centerY + dy * rayScale,
+      distance: Math.hypot(finiteNumber(remote?.x) - originX, finiteNumber(remote?.y) - originY)
+    };
+  }
+
+  function layoutOffscreenIndicators(indicators, viewport, gap = OFFSCREEN_INDICATOR_GAP) {
+    const result = indicators.map((indicator) => ({ ...indicator }));
+    for (const side of ['left', 'right', 'top', 'bottom']) {
+      const vertical = side === 'left' || side === 'right';
+      const group = result
+        .filter((indicator) => indicator.side === side)
+        .sort((a, b) => (vertical ? a.y - b.y : a.x - b.x));
+      if (group.length < 2) continue;
+      const start = (vertical ? viewport.y : viewport.x) + OFFSCREEN_EDGE_INSET;
+      const length = vertical ? viewport.height : viewport.width;
+      const end = (vertical ? viewport.y : viewport.x) + length - OFFSCREEN_EDGE_INSET;
+      const effectiveGap = Math.min(gap, Math.max(0, (end - start) / (group.length - 1)));
+      const positions = group.map((indicator) => Math.max(
+        start,
+        Math.min(end, vertical ? indicator.y : indicator.x)
+      ));
+      for (let index = 1; index < positions.length; index += 1) {
+        positions[index] = Math.max(positions[index], positions[index - 1] + effectiveGap);
+      }
+      const overflow = Math.max(0, positions.at(-1) - end);
+      if (overflow) {
+        for (let index = 0; index < positions.length; index += 1) positions[index] -= overflow;
+      }
+      for (let index = positions.length - 2; index >= 0; index -= 1) {
+        positions[index] = Math.min(positions[index], positions[index + 1] - effectiveGap);
+      }
+      const underflow = Math.max(0, start - positions[0]);
+      if (underflow) {
+        for (let index = 0; index < positions.length; index += 1) positions[index] += underflow;
+      }
+      group.forEach((indicator, index) => {
+        if (vertical) indicator.y = positions[index];
+        else indicator.x = positions[index];
+      });
+    }
+    return result;
+  }
+
   class PetCanvasRenderer {
     constructor({
       context,
@@ -320,21 +441,36 @@
       };
     }
 
+    remoteSpriteDebugDescriptors(remotePets) {
+      return [...remotePets.values()]
+        .map((remote) => remote.debugSpriteDescriptor)
+        .filter(Boolean);
+    }
+
+    remoteFrame(remote, now) {
+      const animationName = remote.animationName ||
+        remote.basePose || this.basePoseForState(remote.state);
+      const animationElapsed = remote.animationElapsedOffset +
+        (now - remote.animationStartedAt) / 1000;
+      return this.frameFromAnimation(
+        remote.animations,
+        animationName,
+        animationElapsed,
+        remote.direction,
+        remote.image
+      );
+    }
+
     drawRemotePets(remotePets, now) {
       const ctx = this.context;
       const t = now / 1000;
+      const activeScene = this.getActiveScene();
       for (const remote of remotePets.values()) {
-        const animationName = remote.animationName ||
-          remote.basePose || this.basePoseForState(remote.state);
-        const animationElapsed = remote.animationElapsedOffset +
-          (performance.now() - remote.animationStartedAt) / 1000;
-        const image = this.frameFromAnimation(
-          remote.animations,
-          animationName,
-          animationElapsed,
-          remote.direction,
-          remote.image
-        );
+        remote.debugSpriteDescriptor = null;
+        if (activeScene?.gameId !== 'default' &&
+            (remote.presentationMode !== 'scene' ||
+             !this.isSameSceneSession(activeScene, remote))) continue;
+        const image = this.remoteFrame(remote, now);
         if (!(image?.naturalWidth || image?.width)) continue;
         const walking = remote.state === this.states.WALK_LEFT ||
           remote.state === this.states.WALK_RIGHT;
@@ -347,9 +483,14 @@
           stateHit,
           remote.hit > 0 ? Math.sin(remote.hit * Math.PI) : 0
         );
-        const bob = loved
-          ? -5 - Math.abs(Math.sin(t * 5)) * 3
-          : walking ? -Math.abs(Math.sin(t * 10)) * 3 : Math.sin(t * 2.3) * 1.2;
+        const scenePresentation = remote.presentationMode === 'scene';
+        const bob = scenePresentation
+          ? 0
+          : loved
+            ? -5 - Math.abs(Math.sin(t * 5)) * 3
+            : walking
+              ? -Math.abs(Math.sin(t * 10)) * 3
+              : Math.sin(t * 2.3) * 1.2;
         const rotation = punched
           ? (remote.state === this.states.PUNCHED_LEFT ? -1 : 1) *
             (0.28 + Math.sin(t * 36) * 0.09)
@@ -359,7 +500,6 @@
         const renderedRotation = remote.publicRotation === null
           ? rotation
           : remote.publicRotation;
-        const scenePresentation = remote.presentationMode === 'scene';
         const renderWidth = scenePresentation ? remote.renderWidth : this.petWidth;
         const renderHeight = scenePresentation ? remote.renderHeight : this.petHeight;
         const sceneScaleX = scenePresentation
@@ -391,6 +531,23 @@
             : null
         });
         scene.root.render(ctx);
+        const collider = remote.activeCollider || remote.collider;
+        remote.debugSpriteDescriptor = {
+          spriteNode: scene.sprite,
+          grid: remote.spriteGrid || this.spriteGrid,
+          transform: {
+            x: remote.x,
+            y: remote.y + bob,
+            width: renderWidth,
+            height: renderHeight,
+            rotation: renderedRotation + hitScale * 0.12,
+            scaleX: renderWidth / this.petWidth *
+              sceneScaleX * (1 + hitScale * 0.14),
+            scaleY: renderHeight / this.petHeight *
+              sceneScaleY * (1 - hitScale * 0.16)
+          },
+          ...(collider ? { collider } : {})
+        };
 
         const spriteBounds = scene.sprite.worldBounds();
         const nameX = spriteBounds.x + spriteBounds.width / 2;
@@ -431,6 +588,84 @@
       }
     }
 
+    drawRemotePlayerIndicators(remotePets, {
+      now = performance.now(),
+      viewport,
+      localTransform,
+      activeScene = this.getActiveScene()
+    } = {}) {
+      if (!activeScene || activeScene.gameId === 'default') return [];
+      const candidates = [];
+      for (const remote of remotePets.values()) {
+        if (remote.presentationMode !== 'scene' ||
+            !this.isSameSceneSession(activeScene, remote) ||
+            remote.opacity <= 0) continue;
+        const indicator = offscreenIndicatorFor(remote, viewport, localTransform);
+        if (indicator) candidates.push(indicator);
+      }
+      const indicators = layoutOffscreenIndicators(candidates, viewport);
+      for (const indicator of indicators) {
+        const remote = indicator.remote;
+        const image = this.remoteFrame(remote, now);
+        const ctx = this.context;
+        const radius = OFFSCREEN_AVATAR_RADIUS;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(indicator.x, indicator.y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(24, 34, 52, 0.94)';
+        ctx.fill();
+        ctx.clip();
+        if (image?.naturalWidth || image?.width) {
+          const imageWidth = image.naturalWidth || image.width;
+          const imageHeight = image.naturalHeight || image.height;
+          const maxSize = radius * 1.75;
+          const scale = Math.min(maxSize / imageWidth, maxSize / imageHeight);
+          const drawWidth = imageWidth * scale;
+          const drawHeight = imageHeight * scale;
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(
+            image,
+            indicator.x - drawWidth / 2,
+            indicator.y - drawHeight / 2,
+            drawWidth,
+            drawHeight
+          );
+        } else {
+          ctx.fillStyle = '#fff4d2';
+          ctx.font = '700 18px "Segoe UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(remote.displayName || '?').trim().slice(0, 1), indicator.x, indicator.y);
+        }
+        ctx.restore();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(indicator.x, indicator.y, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = '#ffb54a';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.restore();
+
+        const distanceLabel = `距离 ${formatWorldDistance(indicator.distance)}`;
+        ctx.save();
+        ctx.font = '600 12px "Segoe UI", sans-serif';
+        const labelWidth = Math.ceil(ctx.measureText(distanceLabel).width) + 16;
+        ctx.restore();
+        let labelX = indicator.x;
+        let labelY = indicator.y;
+        if (indicator.side === 'left') labelX += radius + 7 + labelWidth / 2;
+        else if (indicator.side === 'right') labelX -= radius + 7 + labelWidth / 2;
+        else if (indicator.side === 'top') labelY += radius + 14;
+        else labelY -= radius + 14;
+        this.drawBadge(distanceLabel, labelX, labelY, {
+          background: 'rgba(24, 34, 52, 0.9)',
+          foreground: '#fff4d2'
+        });
+      }
+      return indicators;
+    }
+
     drawHeartParticles(particles) {
       const ctx = this.context;
       ctx.save();
@@ -447,5 +682,11 @@
     }
   }
 
-  return { PetCanvasRenderer };
+  return {
+    PetCanvasRenderer,
+    formatWorldDistance,
+    layoutOffscreenIndicators,
+    offscreenIndicatorFor,
+    remoteRenderBounds
+  };
 });

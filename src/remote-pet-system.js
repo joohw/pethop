@@ -517,7 +517,9 @@
       const smoothing = Math.min(1, dt * 13);
       const renderAt = this.now() - INTERPOLATION_DELAY_MS;
       for (const remote of this.pets.values()) {
-        const motion = sampleMotion(remote.motionSamples, renderAt);
+        const motion = remote.presentationMode === 'scene'
+          ? remote.motionSamples[remote.motionSamples.length - 1] || null
+          : sampleMotion(remote.motionSamples, renderAt);
         if (motion) {
           remote.space = motion.space || remote.space;
           remote.sceneTransform = motion.transform || remote.sceneTransform;
@@ -546,10 +548,22 @@
       }
     }
 
-    hitTest(x, y, padding = 13) {
+    visiblePets(activeScene = this.getActiveScene()) {
+      const visible = new Map();
+      for (const [petId, remote] of this.pets) {
+        const belongsToActiveScene = activeScene?.gameId === 'default'
+          ? remote.presentationMode === 'desktop'
+          : remote.presentationMode === 'scene' &&
+            this.isSameSceneSession(activeScene, remote);
+        if (belongsToActiveScene) visible.set(petId, remote);
+      }
+      return visible;
+    }
+
+    hitTest(x, y, padding = 13, visiblePets = this.visiblePets()) {
       let best = null;
       let bestDistance = Infinity;
-      for (const remote of this.pets.values()) {
+      for (const remote of visiblePets.values()) {
         const collider = remote.activeCollider || remote.collider || this.defaultCollider;
         const renderWidth = remote.presentationMode === 'scene'
           ? remote.renderWidth

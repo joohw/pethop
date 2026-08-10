@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const AdmZip = require('adm-zip');
 const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
 
-assert.equal(PROTOCOL_VERSION, 14);
+assert.equal(PROTOCOL_VERSION, 19);
 
 function identity(name) {
   return {
@@ -252,6 +252,31 @@ async function main() {
     });
     alpha.sendInteraction(beta.identity.petId, 'heart');
     assert.equal((await interactionSeenByBeta).action, 'heart');
+
+    const grabId = randomUUID();
+    const grabSeenByBeta = waitFor((done) => {
+      beta.on('pet-interaction', (event) => {
+        if (event.targetPetId === beta.identity.petId &&
+            event.action === 'grab' && event.phase === 'start') done(event);
+      });
+    });
+    assert.equal(alpha.sendInteraction(beta.identity.petId, 'grab', {
+      grabId,
+      phase: 'start',
+      space: { coordinateVersion: 2, u: 0.88, v: 0.91 }
+    }), true);
+    const grabEvent = await grabSeenByBeta;
+    assert.equal(grabEvent.action, 'grab');
+    assert.equal(grabEvent.space.u, 0.88);
+    assert.equal(alpha.sendInteraction(beta.identity.petId, 'grab', {
+      grabId,
+      phase: 'stop'
+    }), true);
+    assert.equal(alpha.sendInteraction(beta.identity.petId, 'grab', {
+      grabId: randomUUID(),
+      phase: 'change',
+      space: { coordinateVersion: 2, u: 1.2, v: 0.5 }
+    }), false);
 
     const gameEventSeenByBeta = waitFor((done) => {
       beta.on('game-event', (event) => {

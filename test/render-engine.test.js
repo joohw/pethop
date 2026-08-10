@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { CanvasRenderEngine } = require('../src/engine/render');
 const {
   CallbackNode,
@@ -26,7 +28,117 @@ const {
   failRemoteAssetStatus,
   sampleMotion
 } = require('../src/remote-pet-system');
-const { PetCanvasRenderer } = require('../src/pet-canvas-renderer');
+const {
+  PetCanvasRenderer,
+  formatWorldDistance,
+  layoutOffscreenIndicators,
+  offscreenIndicatorFor
+} = require('../src/pet-canvas-renderer');
+
+test('offscreen player indicators use camera bounds and world-space distance', () => {
+  const viewport = { x: 0, y: 0, width: 800, height: 600 };
+  const localTransform = { x: 400, y: 300 };
+  assert.equal(offscreenIndicatorFor({
+    x: 790,
+    y: 300,
+    renderWidth: 80,
+    renderHeight: 80
+  }, viewport, localTransform), null);
+
+  const indicator = offscreenIndicatorFor({
+    x: 1300,
+    y: 300,
+    renderWidth: 80,
+    renderHeight: 80
+  }, viewport, localTransform);
+  assert.equal(indicator.side, 'right');
+  assert.equal(indicator.x, 752);
+  assert.equal(indicator.y, 300);
+  assert.equal(indicator.distance, 900);
+  assert.equal(formatWorldDistance(indicator.distance), '900');
+  assert.equal(formatWorldDistance(1234), '1.2k');
+  assert.equal(formatWorldDistance(12600), '13k');
+});
+
+test('offscreen player indicators avoid overlapping on the same edge', () => {
+  const viewport = { x: 0, y: 0, width: 800, height: 600 };
+  const laidOut = layoutOffscreenIndicators([
+    { side: 'right', x: 752, y: 290 },
+    { side: 'right', x: 752, y: 300 },
+    { side: 'right', x: 752, y: 310 }
+  ], viewport);
+  const ys = laidOut.map((indicator) => indicator.y).sort((a, b) => a - b);
+  assert.ok(ys[1] - ys[0] >= 58);
+  assert.ok(ys[2] - ys[1] >= 58);
+  assert.ok(ys[0] >= 48);
+  assert.ok(ys[2] <= 552);
+});
+
+test('shared scenes draw circular avatars and distance only for offscreen session peers', () => {
+  const arcs = [];
+  const labels = [];
+  const images = [];
+  const noop = () => {};
+  const context = {
+    save: noop,
+    restore: noop,
+    beginPath: noop,
+    arc: (...args) => arcs.push(args),
+    fill: noop,
+    clip: noop,
+    stroke: noop,
+    roundRect: noop,
+    fillText: (label) => labels.push(label),
+    measureText: (label) => ({ width: String(label).length * 8 }),
+    drawImage: (...args) => images.push(args)
+  };
+  const activeScene = { gameId: 'runner', sessionId: 'shared-session' };
+  const renderer = new PetCanvasRenderer({
+    context,
+    petSize: 88,
+    states: {},
+    stateLabels: {},
+    airborneStates: new Set(),
+    frameFromAnimation: () => ({ width: 192, height: 208 }),
+    basePoseForState: () => 'idle',
+    getActiveScene: () => activeScene,
+    isSameSceneSession: (scene, remote) =>
+      scene.gameId === remote.sceneId && scene.sessionId === remote.sessionId
+  });
+  const remote = (overrides) => ({
+    x: 1200,
+    y: 100,
+    renderWidth: 64,
+    renderHeight: 68,
+    presentationMode: 'scene',
+    sceneId: 'runner',
+    sessionId: 'shared-session',
+    opacity: 1,
+    animations: new Map(),
+    animationElapsedOffset: 0,
+    animationStartedAt: 0,
+    direction: 1,
+    image: null,
+    displayName: 'Beta',
+    ...overrides
+  });
+  const indicators = renderer.drawRemotePlayerIndicators(new Map([
+    ['offscreen', remote()],
+    ['visible', remote({ x: 300, y: 200 })],
+    ['other-session', remote({ sessionId: 'another-session' })]
+  ]), {
+    now: 1000,
+    viewport: { x: 0, y: 0, width: 800, height: 600 },
+    localTransform: { x: 100, y: 100 },
+    activeScene
+  });
+
+  assert.equal(indicators.length, 1);
+  assert.equal(indicators[0].side, 'right');
+  assert.equal(images.length, 1);
+  assert.equal(arcs.length, 2);
+  assert.deepEqual(labels, ['距离 1.1k']);
+});
 
 test('desktop pet renderer preserves the declared logical-grid aspect ratio', () => {
   const drawCalls = [];
@@ -170,6 +282,43 @@ function createRemoteSystem({ now = () => 0 } = {}) {
     now
   });
 }
+
+test('remote presentation exposes exactly one active scene to render and input systems', () => {
+  let active = { gameId: 'default', sessionId: 'desktop-default' };
+  const system = createRemoteSystem();
+  system.getActiveScene = () => active;
+  system.isSameSceneSession = (scene, remote) =>
+    scene?.gameId !== 'default' &&
+    scene?.gameId === remote.sceneId &&
+    scene?.sessionId === remote.sessionId;
+  system.pets = new Map([
+    ['desktop', { petId: 'desktop', presentationMode: 'desktop' }],
+    ['runner-current', {
+      petId: 'runner-current',
+      presentationMode: 'scene',
+      sceneId: 'runner',
+      sessionId: 'runner-a'
+    }],
+    ['runner-other-session', {
+      petId: 'runner-other-session',
+      presentationMode: 'scene',
+      sceneId: 'runner',
+      sessionId: 'runner-b'
+    }],
+    ['ski-current', {
+      petId: 'ski-current',
+      presentationMode: 'scene',
+      sceneId: 'ski-adventure',
+      sessionId: 'ski-a'
+    }]
+  ]);
+
+  assert.deepEqual([...system.visiblePets().keys()], ['desktop']);
+  active = { gameId: 'runner', sessionId: 'runner-a' };
+  assert.deepEqual([...system.visiblePets().keys()], ['runner-current']);
+  active = { gameId: 'ski-adventure', sessionId: 'ski-a' };
+  assert.deepEqual([...system.visiblePets().keys()], ['ski-current']);
+});
 
 test('render engine runs global systems before the active scene and selects one branch', () => {
   const calls = [];
@@ -722,6 +871,76 @@ test('remote presentation switches the same cached pose from desktop to the scen
   assert.equal(system.pets.get('pet-b').statusExpiresAt, 16000);
 });
 
+test('a local simulation visitor restores its cached desktop presence after leaving Runner', () => {
+  let active = { gameId: 'default', sessionId: 'desktop-default' };
+  const system = createRemoteSystem();
+  system.getActiveScene = () => active;
+  system.targetForRemote = (remote) => active.gameId === 'runner'
+    ? {
+        x: remote.sceneTransform.x,
+        y: remote.sceneTransform.y,
+        vx: remote.sceneTransform.vx,
+        vy: remote.sceneTransform.vy
+      }
+    : {
+        x: remote.space.u * 100,
+        y: remote.space.v * 100,
+        vx: 0,
+        vy: 0
+      };
+
+  assert.equal(system.receive({
+    petId: 'remote-runner-visitor',
+    ownerId: 'remote-runner-visitor',
+    displayName: '模拟访客',
+    seq: 1,
+    state: 'idle',
+    direction: -1,
+    space: { coordinateVersion: 2, u: 0.68, v: 0.72 }
+  }), true);
+  assert.equal(system.pets.get('remote-runner-visitor').presentationMode, 'desktop');
+  assert.equal(system.pets.get('remote-runner-visitor').x, 68);
+
+  active = { gameId: 'runner', sessionId: 'runner-local' };
+  assert.equal(system.applyAuthorityFrame({
+    gameId: 'runner',
+    sessionId: 'runner-local',
+    sceneTick: 12,
+    localPetId: 'local-pet',
+    actors: [{
+      petId: 'remote-runner-visitor',
+      ownerId: 'remote-runner-visitor',
+      state: { version: 1, sceneTick: 12 },
+      pose: {
+        scenePose: 'runner-ground',
+        basePose: 'run',
+        transform: {
+          coordinateVersion: 2,
+          x: 900,
+          y: 420,
+          vx: 300,
+          vy: 0,
+          direction: 1,
+          rotation: 0,
+          opacity: 1
+        }
+      }
+    }]
+  }), true);
+  assert.equal(system.pets.get('remote-runner-visitor').presentationMode, 'scene');
+  assert.equal(system.pets.get('remote-runner-visitor').x, 900);
+
+  active = { gameId: 'default', sessionId: 'desktop-default' };
+  system.sync();
+  const restored = system.pets.get('remote-runner-visitor');
+  assert.equal(restored.presentationMode, 'desktop');
+  assert.equal(restored.sceneId, null);
+  assert.equal(restored.sessionId, null);
+  assert.equal(restored.state, 'idle');
+  assert.equal(restored.x, 68);
+  assert.equal(restored.y, 72);
+});
+
 test('remote motion samples interpolate at render time and cap extrapolation', () => {
   assert.equal(INTERPOLATION_DELAY_MS, 100);
   assert.equal(MAX_EXTRAPOLATION_MS, 100);
@@ -766,7 +985,7 @@ test('remote motion samples interpolate at render time and cap extrapolation', (
   assert.ok(Math.abs(extrapolated.transform.x - 440) < 1e-10);
 });
 
-test('remote scene interpolation remains in scene world coordinates', () => {
+test('remote scenes use the latest authoritative world transform without interpolation', () => {
   let now = 1000;
   const system = createRemoteSystem({ now: () => now });
   system.getActiveScene = () => ({ gameId: 'ski-adventure', sessionId: 'shared' });
@@ -809,10 +1028,10 @@ test('remote scene interpolation remains in scene world coordinates', () => {
   system.receivePose(pose(3, 1));
   now = 1125;
   system.update(1 / 60);
-  assert.equal(system.pets.get('pet-b').x, 25);
+  assert.equal(system.pets.get('pet-b').x, 100);
 
   system.update(1 / 60);
-  assert.equal(system.pets.get('pet-b').x, 25);
+  assert.equal(system.pets.get('pet-b').x, 100);
 });
 
 test('remote asset failure ends the pending switch and ignores stale failures', () => {
@@ -1078,6 +1297,146 @@ test('remote scene pets use the active scene render dimensions', () => {
   assert.equal(drawCalls.length, 1);
   assert.deepEqual(accessories, ['pet-b']);
   assert.deepEqual(drawCalls[0].slice(1), [-31, -(198 / 208) * 68, 62, 68]);
+});
+
+test('remote scene pets do not add desktop bob to authoritative world coordinates', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, '..', 'src', 'pet-canvas-renderer.js'),
+    'utf8'
+  );
+  assert.match(source, /const bob = scenePresentation\s*\? 0/);
+  assert.match(source, /centerY: remote\.y \+ bob/);
+});
+
+test('remote sprite debug descriptors reuse the rendered sprite transform and collider', () => {
+  const noop = () => {};
+  const renderer = new PetCanvasRenderer({
+    context: {
+      save: noop,
+      restore: noop,
+      translate: noop,
+      rotate: noop,
+      scale: noop,
+      drawImage: noop
+    },
+    petSize: 128,
+    states: {},
+    stateLabels: {},
+    airborneStates: new Set(),
+    frameFromAnimation: (_animations, _name, _elapsed, _direction, image) => image,
+    basePoseForState: () => 'idle',
+    getActiveScene: () => ({ gameId: 'runner', sessionId: 'shared' }),
+    isSameSceneSession: () => true
+  });
+  renderer.drawBadge = noop;
+  const remote = {
+    petId: 'pet-b',
+    x: 100,
+    y: 120,
+    state: 'playing',
+    direction: 1,
+    hit: 0,
+    opacity: 1,
+    publicRotation: 0,
+    presentationMode: 'scene',
+    sceneTransform: { scaleX: 2, scaleY: 0.5 },
+    animations: new Map(),
+    animationElapsedOffset: 0,
+    animationStartedAt: 0,
+    renderWidth: 64,
+    renderHeight: 96,
+    spriteGrid: { width: 192, height: 208, anchor: { x: 0.25, y: 0.75 } },
+    activeCollider: { type: 'ellipse', radiusX: 32, radiusY: 24, offsetX: 8, offsetY: -4 },
+    image: { width: 192, height: 208 }
+  };
+  const remotePets = new Map([['pet-b', remote]]);
+
+  renderer.drawRemotePets(remotePets, 1000);
+
+  const descriptors = renderer.remoteSpriteDebugDescriptors(remotePets);
+  assert.equal(descriptors.length, 1);
+  assert.equal(descriptors[0].spriteNode, remote.debugSpriteDescriptor.spriteNode);
+  assert.equal(descriptors[0].collider, remote.activeCollider);
+  assert.deepEqual(debugGeometryFromSprite(descriptors[0]).grid.anchor, { x: 84, y: 144 });
+  assert.deepEqual(descriptors[0].transform, {
+    x: 100,
+    y: 120,
+    width: 64,
+    height: 96,
+    rotation: 0,
+    scaleX: 1,
+    scaleY: 0.375
+  });
+});
+
+test('renderer includes drawn remote sprites in the development sprite overlay', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, '..', 'src', 'renderer.js'),
+    'utf8'
+  );
+  assert.match(
+    source,
+    /remoteSpriteDebugDescriptors\(\s*remotePetSystem\.visiblePets\(\)\s*\)/
+  );
+  assert.doesNotMatch(source, /remoteSpriteDebugDescriptors\(remotePets\)/);
+  assert.match(source, /\[descriptor, \.\.\.remoteSprites\]/);
+});
+
+test('game scenes draw only remote pets from the active scene session', () => {
+  const drawnPets = [];
+  const noop = () => {};
+  const activeScene = { gameId: 'runner', sessionId: 'shared' };
+  const renderer = new PetCanvasRenderer({
+    context: {
+      save: noop,
+      restore: noop,
+      translate: noop,
+      rotate: noop,
+      scale: noop,
+      drawImage: (image) => drawnPets.push(image.petId)
+    },
+    petSize: 88,
+    states: {},
+    stateLabels: {},
+    airborneStates: new Set(),
+    frameFromAnimation: (_animations, _name, _elapsed, _direction, image) => image,
+    basePoseForState: () => 'idle',
+    getActiveScene: () => activeScene,
+    isSameSceneSession: (scene, remote) =>
+      scene.gameId === remote.sceneId && scene.sessionId === remote.sessionId
+  });
+  renderer.drawBadge = noop;
+  const remote = (petId, overrides = {}) => ({
+    petId,
+    displayName: petId,
+    x: 100,
+    y: 120,
+    state: 'playing',
+    direction: 1,
+    hit: 0,
+    opacity: 1,
+    publicRotation: 0,
+    presentationMode: 'scene',
+    sceneId: 'runner',
+    sessionId: 'shared',
+    sceneTransform: {},
+    animations: new Map(),
+    animationElapsedOffset: 0,
+    animationStartedAt: 0,
+    renderWidth: 62,
+    renderHeight: 68,
+    image: { petId, width: 192, height: 208 },
+    ...overrides
+  });
+
+  renderer.drawRemotePets(new Map([
+    ['same-session', remote('same-session')],
+    ['desktop', remote('desktop', { presentationMode: 'desktop' })],
+    ['other-game', remote('other-game', { sceneId: 'ski-adventure' })],
+    ['other-session', remote('other-session', { sessionId: 'another' })]
+  ]), 1000);
+
+  assert.deepEqual(drawnPets, ['same-session']);
 });
 
 test('remote playing badge names the advertised game', () => {

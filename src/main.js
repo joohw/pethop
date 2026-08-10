@@ -1888,8 +1888,8 @@ ipcMain.on('network:pet-pose', (_event, pose) => {
   networkManager?.updateLocalPose(pose);
 });
 
-ipcMain.on('network:send-interaction', (_event, targetPetId, action) => {
-  networkManager?.sendInteraction(targetPetId, action);
+ipcMain.on('network:send-interaction', (_event, targetPetId, action, payload) => {
+  networkManager?.sendInteraction(targetPetId, action, payload);
 });
 
 ipcMain.on('network:send-game-event', (_event, gameEvent) => {
