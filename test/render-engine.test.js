@@ -919,6 +919,13 @@ test('remote presentation switches the same cached pose from desktop to the scen
   }), true);
   assert.equal(system.pets.get('pet-b').statusLabel, '正在切换宠物…');
   assert.equal(system.pets.get('pet-b').statusExpiresAt, 16000);
+  assert.equal(system.leaveSession('pet-b', 'runner', 'shared'), true);
+  assert.equal(poses.has('pet-b'), false);
+  assert.equal(system.pets.get('pet-b').presentationMode, 'desktop');
+  assert.equal(system.pets.get('pet-b').sceneId, null);
+  assert.equal(system.pets.get('pet-b').state, 'idle');
+  system.sync();
+  assert.equal(system.pets.get('pet-b').state, 'idle');
 });
 
 test('a local simulation visitor restores its cached desktop presence after leaving Runner', () => {

@@ -1018,6 +1018,10 @@
       if (!Number.isInteger(sequence) || sequence <= previous) return false;
       this.active.remoteEventSeq.set(actorKey, sequence);
       if (event.kind === 'session.end') {
+        if (event.payload?.sessionClosed === true) {
+          this.stop('remote-ended');
+          return true;
+        }
         this.active.participants.delete(event.actorPetId);
         this.active.authorityActors.delete(event.actorPetId);
         this.active.latestAuthorityActors.delete(event.actorPetId);

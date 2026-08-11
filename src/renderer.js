@@ -2869,14 +2869,12 @@
         }
         remotePetSystem.clearSession(event.gameId, event.sessionId);
       } else {
-        remotePetSystem.restoreDesktop(event.actorPetId);
+        remotePetSystem.leaveSession(event.actorPetId, event.gameId, event.sessionId);
       }
     }
     gameRuntime.receive(event);
     if (!gameRuntime.active) {
-      fsm.transition(State.IDLE, 'remote-game-exit');
-      gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
-      syncRemoteScenePresentations();
+      restoreDefaultScene('remote-game-exit');
     }
   });
   window.desktopPet.onRemoteInteractionCommand(({ targetPetId, action }) => {

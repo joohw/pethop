@@ -501,6 +501,19 @@
       });
     }
 
+    leaveSession(petId, gameId, sessionId) {
+      const pose = this.poseBuffer.get(petId);
+      const remote = this.pets.get(petId);
+      const isCurrentPose = !pose ||
+        (pose.sceneId === gameId && pose.sessionId === sessionId);
+      const isCurrentPresentation = !remote ||
+        remote.presentationMode !== 'scene' ||
+        (remote.sceneId === gameId && remote.sessionId === sessionId);
+      if (!isCurrentPose || !isCurrentPresentation) return false;
+      if (pose) this.poseBuffer.remove(petId);
+      return this.restoreDesktop(petId);
+    }
+
     sync() {
       for (const remote of [...this.pets.values()]) {
         const pose = this.poseBuffer.get(remote.petId);

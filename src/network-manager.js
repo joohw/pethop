@@ -874,6 +874,7 @@ class PetRelayServer {
       if (!this.acceptGameEventSequence(event)) return false;
       participants.delete(event.actorPetId);
       this.gameSessionMembers.get(event.gameId)?.delete(event.actorPetId);
+      this.gameSessionSequences.get(event.gameId)?.delete(event.actorPetId);
       const outgoing = participants.size === 0
         ? {
             ...event,

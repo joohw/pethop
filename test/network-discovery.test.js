@@ -437,6 +437,42 @@ test('relay tracks generic session participants without running a game loop', ()
   assert.equal(relay.gameSessionParticipants.has('runner'), false);
 });
 
+test('relay accepts a departed participant joining the same session with a fresh runtime sequence', () => {
+  const relay = new PetRelayServer();
+  relay.broadcast = () => {};
+  relay.send = () => {};
+  const hostSocket = { meta: { userId: 'host-owner', petId: 'host-pet' } };
+  const guestSocket = { meta: { userId: 'guest-owner', petId: 'guest-pet' } };
+  let eventNumber = 0;
+  const event = (kind, actorPetId, actorOwnerId, seq, payload) => ({
+    eventId: `${kind}-${actorPetId}-${seq}-${++eventNumber}`,
+    gameId: 'runner',
+    sessionId: 'shared-runner',
+    actorPetId,
+    actorOwnerId,
+    seq,
+    sentAt: seq,
+    kind,
+    payload
+  });
+
+  assert.equal(relay.acceptGameEvent(hostSocket, event(
+    'session.start', 'host-pet', 'host-owner', 1, sceneStartPayload()
+  )), true);
+  assert.equal(relay.acceptGameEvent(guestSocket, event(
+    'session.join', 'guest-pet', 'guest-owner', 1, {}
+  )), true);
+  assert.equal(relay.acceptGameEvent(guestSocket, event(
+    'session.end', 'guest-pet', 'guest-owner', 2, { reason: 'user-exit' }
+  )), true);
+  assert.equal(relay.gameSessionParticipants.get('runner').has('guest-pet'), false);
+
+  assert.equal(relay.acceptGameEvent(guestSocket, event(
+    'session.join', 'guest-pet', 'guest-owner', 1, {}
+  )), true);
+  assert.equal(relay.gameSessionParticipants.get('runner').has('guest-pet'), true);
+});
+
 function manager(userId = 'device-a') {
   return new PetNetworkManager({
     identity: {

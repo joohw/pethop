@@ -530,6 +530,30 @@ test('every participant announces its own scene exit to the server', () => {
   ]);
 });
 
+test('a closed remote session releases the active game without echoing a leave event', () => {
+  const events = [];
+  const registry = new GameRegistry();
+  registry.register('runner', () => ({ stop() {} }));
+  const runtime = new GameModeRuntime({
+    registry,
+    publish: (event) => events.push(event),
+    makeSessionId: () => 'shared-runner'
+  });
+  runtime.start('runner', { announce: false, sessionId: 'shared-runner' });
+
+  assert.equal(runtime.receive({
+    gameId: 'runner',
+    sessionId: 'shared-runner',
+    actorPetId: 'host-pet',
+    actorOwnerId: 'host-owner',
+    seq: 1,
+    kind: 'session.end',
+    payload: { sessionClosed: true, reason: 'host-left' }
+  }), true);
+  assert.equal(runtime.active, null);
+  assert.deepEqual(events, []);
+});
+
 test('scene inputs accept only structured controls', () => {
   assert.deepEqual(normalizeSceneInput({
     control: 'aim',
