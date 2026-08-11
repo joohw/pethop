@@ -54,14 +54,16 @@ test('v5 grid normalizes one shared canvas and reference anchor', () => {
 });
 
 test('pose resolution expands from package state and animation data', () => {
-  const available = new Set(['idle', 'walk-right', 'dance-loop']);
+  const available = new Set(['idle', 'walk-right', 'dance-loop', 'ski-tumble-loop']);
   const states = {
     idle: { animation: 'idle' },
     walk: { animation: 'walk' },
-    celebrate: { animation: 'dance-loop' }
+    celebrate: { animation: 'dance-loop' },
+    'ski-tumble': { animation: 'ski-tumble-loop' }
   };
   assert.equal(resolvePetPoseAnimation(states, available, 'dance-loop', 'idle'), 'dance-loop');
   assert.equal(resolvePetPoseAnimation(states, available, 'celebrate', 'idle'), 'dance-loop');
+  assert.equal(resolvePetPoseAnimation(states, available, 'ski-tumble', 'dizzy'), 'ski-tumble-loop');
   assert.equal(resolvePetPoseAnimation(states, available, 'runner-running', 'walk'), 'walk');
   assert.equal(resolvePetPoseAnimation(states, new Map(), 'runner-running', 'walk'), 'idle');
 });

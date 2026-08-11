@@ -852,13 +852,22 @@
 
   function syncRemoteActiveCollider(remote) {
     if (!remote) return;
-    const profileState = remote.basePose || basePoseForState(remote.state);
-    remote.animationName = window.PetStateProfile.animationForPetState(
+    const basePose = remote.basePose || basePoseForState(remote.state);
+    const scenePose = remote.presentationMode === 'scene'
+      ? remote.scenePose
+      : null;
+    // Resolve the exact same scene-first pose contract as the local player.
+    // The resolved name drives both the sprite and its active collision shape.
+    remote.animationName = window.PetStateProfile.resolvePetPoseAnimation(
       remote.profileStates,
-      profileState,
-      profileState || 'idle',
-      remote.direction
+      remote.animations,
+      scenePose,
+      basePose,
+      'idle'
     );
+    const colliderState = remote.profileStates?.[scenePose] ||
+      remote.profileStates?.[basePose] ||
+      remote.profileStates?.idle;
     const animationElapsed = remote.animationElapsedOffset +
       (performance.now() - remote.animationStartedAt) / 1000;
     const collisionState = window.PetAnimation.collisionStateFromAnimation(
@@ -866,7 +875,7 @@
       remote.animationName,
       animationElapsed,
       remote.direction,
-      remote.profileStates?.[profileState]?.collider || window.PetStateProfile.DEFAULT_COLLIDER
+      colliderState?.collider || window.PetStateProfile.DEFAULT_COLLIDER
     );
     remote.activeCollider = collisionState.shape
       ? window.PetStateProfile.scalePetCollider(

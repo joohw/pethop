@@ -39,6 +39,14 @@ const {
   offscreenIndicatorFor
 } = require('../src/pet-canvas-renderer');
 
+test('remote scene rendering resolves the scene pose before the generic base pose', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, '..', 'src', 'renderer.js'),
+    'utf8'
+  );
+  assert.match(source, /resolvePetPoseAnimation\(\s*remote\.profileStates,\s*remote\.animations,\s*scenePose,\s*basePose,\s*'idle'\s*\)/);
+});
+
 test('offscreen player indicators use camera bounds and world-space distance', () => {
   const viewport = { x: 0, y: 0, width: 800, height: 600 };
   const localTransform = { x: 400, y: 300 };
