@@ -78,7 +78,11 @@ function builtInPetNetworkAsset(manifestPath) {
       id,
       name: String(manifest.name || id).slice(0, 60),
       ...(formatVersion === PET_PACKAGE_FORMAT_VERSION
-        ? { grid: normalized.grid, actions: manifest.actions }
+        ? {
+            grid: normalized.grid,
+            collisionShapes: manifest.collisionShapes,
+            actions: manifest.actions
+          }
         : { states: manifest.states }),
       defaultAnimation: 'idle'
     }

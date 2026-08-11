@@ -99,9 +99,13 @@ function assertV5Pet(manifest, root) {
   assert.equal(manifest.grid.height, 208);
   assert.equal(manifest.grid.anchor.x, 0.5);
   assert.ok(Math.abs(manifest.grid.anchor.y - (198 / 208)) < 1e-6);
-  assert.deepEqual(Object.keys(manifest.actions), [
-    'idle', 'walk', 'jump', 'hit', 'dizzy', 'sleep', 'interact'
-  ]);
+  const actionNames = Object.keys(manifest.actions);
+  for (const required of ['idle', 'walk', 'jump', 'hit', 'dizzy', 'sleep', 'interact']) {
+    assert.ok(actionNames.includes(required), `${manifest.id} must provide ${required}`);
+  }
+  assert.ok(actionNames.every((name) =>
+    ['idle', 'walk', 'run', 'jump', 'hit', 'dizzy', 'sleep', 'interact'].includes(name)
+  ));
   for (const [name, action] of Object.entries(manifest.actions)) {
     assert.ok(action.directions.right, `${name} must provide right`);
     for (const [direction, animation] of Object.entries(action.directions)) {
