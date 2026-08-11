@@ -45,16 +45,19 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 渲染进程不使用 Node API，仍通过 preload 的最小 IPC 接口与主进程通信。Canvas 侧按以下层次组合：
 
 - `renderer.js` 是组合根和桌面领域适配器：注册场景、处理输入、提供当前 Canvas 视口，并把网络快照转换为远程宠物副本；它不再实现重力、边界反弹或宠物碰撞公式。
-- `engine/render.js` 拥有唯一的帧循环。它先推进跨场景表现系统，再更新当前 `GameModeRuntime` 场景，然后通过 Canvas camera 绘制场景，最后执行对应的合成、发布和引擎 overlay。
-- `engine/canvas.js` 定义角色局部坐标、世界坐标、Canvas 坐标和 `CanvasCamera` 观察起点之间的投影，并负责将 camera 变换应用到一次世界绘制。
-- `engine/scene-graph.js` 提供 Canvas 场景树的基础节点、父子变换、层级透明度、`zIndex`、回调节点和锚点 Sprite 节点。本地与远程桌宠由“角色节点 → 道具节点 / Sprite 节点”组合；`grid` 是 Sprite 的局部画布，`anchor` 是该画布的局部原点，平移、旋转、缩放和翻转沿父子变换链累积。物理与网络位置仍表示角色实体中心，由 renderer 适配为 Sprite 锚点位置，不改变协议坐标语义。
+- `engine/scene/render.js` 拥有唯一的帧循环。它先推进跨场景表现系统，再更新当前 `GameModeRuntime` 场景，然后通过 Canvas camera 绘制场景，最后执行对应的合成、发布和引擎 overlay。
+- `engine/scene/canvas.js` 定义角色局部坐标、世界坐标、Canvas 坐标和 `CanvasCamera` 观察起点之间的投影，并负责将 camera 变换应用到一次世界绘制。
+- `engine/scene/graph.js` 提供 Canvas 场景树的基础节点、父子变换、层级透明度、`zIndex`、回调节点和锚点 Sprite 节点。本地与远程桌宠由“角色节点 → 道具节点 / Sprite 节点”组合；`grid` 是 Sprite 的局部画布，`anchor` 是该画布的局部原点，平移、旋转、缩放和翻转沿父子变换链累积。物理与网络位置仍表示角色实体中心，由 renderer 适配为 Sprite 锚点位置，不改变协议坐标语义。
 - 场景可通过 `GameModeRuntime.publicCamera()` 提供 camera 世界原点。Runner 与滑雪都让角色和障碍保留世界坐标，由 camera 跟随角色；Runner 的静态障碍由 `seed + world chunk` 纯函数生成，各客户端可在不同 camera 位置独立重建同一世界。默认桌面场景则把 camera 原点设为所选显示器活动区域原点。
-- `engine/physics.js` 在 camera 对应的世界区域内以固定 120 Hz 推进重力、速度积分、边界反弹和本地权威的椭圆碰撞；它不持有 DOM、Electron 显示器或网络对象。
+- `engine/scene/physics.js` 在 camera 对应的世界区域内以固定 120 Hz 推进重力、速度积分、边界反弹和本地权威的椭圆碰撞；它不持有 DOM、Electron 显示器或网络对象。
 - `desktop` 分支只发布普通桌面快照；`scene` 分支绘制同会话远程角色、场景内本地名称，并发布 `pet.pose`。新增场景复用 `scene` 分支，只有出现真正不同的合成策略时才注册新分支。
-- `engine/sprite.js` 负责 v4 独立帧加载、v3 atlas 帧切分、动画回退、播放索引，以及 sprite 原生的 `transform / collider / grid / anchor` 几何。开发调试层优先读取场景树 Sprite 节点的世界矩阵，把碰撞体、逻辑网格四角和锚点统一转换到世界坐标。Sprite engine 不感知网络传输。
+- `engine/player/sprite.js` 负责 v4 独立帧加载、v3 atlas 帧切分、动画回退、播放索引，以及 sprite 原生的 `transform / collider / grid / anchor` 几何。开发调试层优先读取场景树 Sprite 节点的世界矩阵，把碰撞体、逻辑网格四角和锚点统一转换到世界坐标。Sprite engine 不感知网络传输。
 - `pet-canvas-renderer.js` 使用场景树组合本地/远程宠物、场景道具与 Sprite，并绘制名称、状态标签和爱心粒子；它不修改宠物位置或网络状态。Runner 与滑雪场景现有的程序化背景和角色绘制仍由各自场景拥有，后续可逐节点迁移到同一场景树，而无需改变帧循环。
 - `remote-pet-system.js` 管理远程副本、最后桌面快照、场景姿态缓存、authority actor 接管、`desktop/scene` 展示模式切换、命中测试和约 100 ms 网络插值；它不解析传输消息，也不直接绘制 Canvas。
-- `engine/game-runtime.js` 负责场景生命周期、会话、主客户端 epoch、结构化输入、普通客户端预测与主客户端 actor 副本，不持有 Canvas 或具体物理引擎。物理由场景自行创建和调用；场景通过状态导入导出接口接入 checkpoint/权威帧。
+- `engine/network/interpolation.js` 提供与游戏规则无关的权威快照时间轴：按 `sceneTick` 缓冲和排序，延迟播放已知状态，递归插值连续字段、切换离散字段并识别大幅传送；它不创建场景实例，也不调用物理或碰撞。
+- `engine/network/multiplayer-playback.js` 组合快照时间轴、到包间隔和抖动估计，在 80–180 ms 范围内自适应选择展示延迟，并把同一插值帧绑定给本机角色、其他 actor 和 Camera。小游戏不持有网络缓冲、ACK 或重排逻辑。
+- `engine/player/presentation.js` 把统一的 actor `pose.transform + state` 投影为只读展示 entity；`engine/scene/game-render.js` 统一角色变换、Sprite 绘制、HUD 和瞬态粒子文字。小游戏仅声明本机 entity/state 读取器以及游戏专属世界绘制。
+- `engine/game/runtime.js` 负责场景生命周期、会话、主客户端 epoch、结构化输入和主客户端 actor 副本，并委托多人回放层处理普通客户端播放；它不持有 Canvas、插值算法或具体物理引擎。物理由权威场景自行创建和调用，场景通过状态导入导出接口接入 checkpoint/权威帧。
 
 跨场景系统必须在引擎公共 update 阶段推进。例如远程姿态插值不能放进 `default` 场景，否则进入 Runner 或滑雪后会停止更新。场景分支只负责合成与发布策略，不拥有桌面物理和协议解析。
 

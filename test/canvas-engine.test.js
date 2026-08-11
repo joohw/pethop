@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { CanvasCamera, CanvasViewport } = require('../src/engine/canvas');
+const { CanvasCamera, CanvasViewport } = require('../src/engine/scene/canvas');
 
 test('canvas viewport maps local, world and canvas coordinates through the camera origin', () => {
   const camera = new CanvasCamera({ x: 1000, y: 500 });

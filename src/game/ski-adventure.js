@@ -42,7 +42,7 @@
     if (typeof globalThis !== 'undefined' && globalThis.PetGamePhysics) {
       return globalThis.PetGamePhysics;
     }
-    if (typeof require === 'function') return require('./game-physics');
+    if (typeof require === 'function') return require('./physics');
     throw new Error('Game physics runtime is unavailable');
   }
 
@@ -50,8 +50,24 @@
     if (typeof globalThis !== 'undefined' && globalThis.PetGameRuntime) {
       return globalThis.PetGameRuntime;
     }
-    if (typeof require === 'function') return require('./engine/game-runtime');
+    if (typeof require === 'function') return require('../engine/game/runtime');
     throw new Error('Game mode runtime is unavailable');
+  }
+
+  function loadScenePresentation() {
+    if (typeof globalThis !== 'undefined' && globalThis.PetScenePresentation) {
+      return globalThis.PetScenePresentation;
+    }
+    if (typeof require === 'function') return require('../engine/player/presentation');
+    throw new Error('Scene presentation runtime is unavailable');
+  }
+
+  function loadGameRender() {
+    if (typeof globalThis !== 'undefined' && globalThis.PetGameRender) {
+      return globalThis.PetGameRender;
+    }
+    if (typeof require === 'function') return require('../engine/scene/game-render');
+    throw new Error('Game render runtime is unavailable');
   }
 
   function seededRandom(seed) {
@@ -209,6 +225,7 @@
       this.scheduledAuthorityInputs = [];
       this.sceneGrab = null;
       this.releasedSceneGrab = null;
+      this.obstacleCollisionsEnabled = true;
       this.player = {
         x: 175,
         y: 0,
@@ -245,6 +262,17 @@
           radiusY: (player.height - 12) / 2,
           offsetX: 0,
           offsetY: 2
+        })
+      });
+      this.presentation = new (loadScenePresentation().SceneActorPresentation)({
+        entity: () => this.player,
+        state: () => ({
+          player: this.player,
+          playerState: this.playerState,
+          deathTimer: this.deathTimer,
+          invincibleTimer: this.invincibleTimer,
+          landingCompressionTimer: this.landingCompressionTimer,
+          landingCompression: this.landingCompression
         })
       });
     }
@@ -303,10 +331,11 @@
     }
 
     publicCamera() {
-      const slope = this.terrainSlope(this.player.x);
+      const player = this.presentation.view().entity;
+      const slope = this.terrainSlope(player.x);
       return {
-        x: this.player.x - this.playerAnchorX(),
-        y: this.terrainY(this.player.x) - this.playerAnchorY(),
+        x: player.x - this.playerAnchorX(),
+        y: this.terrainY(player.x) - this.playerAnchorY(),
         vx: this.speed,
         vy: Math.tan(slope) * this.speed
       };
@@ -641,7 +670,8 @@
         width: this.player.width - 18,
         height: this.player.height - 12
       };
-      if (this.deathTimer > 0 || this.tumbleTimer > 0 || this.invincibleTimer > 0) return;
+      if (!this.obstacleCollisionsEnabled ||
+          this.deathTimer > 0 || this.tumbleTimer > 0 || this.invincibleTimer > 0) return;
       for (const obstacle of this.obstacles) {
         const x = obstacle.worldX;
         const y = this.terrainY(obstacle.worldX) - obstacle.height;
@@ -1007,7 +1037,18 @@
     }
 
     draw(ctx) {
+      const { drawGameHud, drawSceneActor, drawTransientFeedback } = loadGameRender();
       const area = this.viewBounds();
+      const presentation = this.presentation.view();
+      const player = presentation.entity;
+      const playerState = presentation.state.playerState;
+      const deathTimer = Math.max(0, Number(presentation.state.deathTimer) || 0);
+      const invincibleTimer = Math.max(0,
+        Number(presentation.state.invincibleTimer) || 0);
+      const landingCompressionTimer = Math.max(0,
+        Number(presentation.state.landingCompressionTimer) || 0);
+      const landingCompression = Math.max(0,
+        Number(presentation.state.landingCompression) || 0);
       ctx.save();
       if (this.screenShake > 0) {
         const shake = Math.sin(this.elapsed * 110) * this.screenShake * 9;
@@ -1030,58 +1071,49 @@
         const slope = this.terrainSlope(obstacle.worldX);
         this.drawObstacle(ctx, obstacle, x, ground, slope);
       }
-      this.drawFeedback(ctx);
+      drawTransientFeedback(ctx, this.feedbackParticles, this.floatingTexts, {
+        minRadiusScale: 0.55
+      });
 
-      ctx.save();
-      ctx.translate(
-        this.player.x + this.player.width / 2,
-        this.player.y + this.player.height / 2
-      );
-      ctx.rotate(this.playerState === PlayerState.HIT
-        ? this.player.rotation + 0.8
-        : this.player.rotation);
-      if (this.landingCompressionTimer > 0 && this.player.grounded) {
-        const ratio = this.landingCompressionTimer / LANDING_COMPRESSION_SECONDS;
-        const compression = this.landingCompression * ratio;
-        ctx.translate(0, this.player.height * 0.12 * compression);
-        ctx.scale(1 + compression * 0.16, 1 - compression * 0.22);
-      }
-      if (this.invincibleTimer > 0 && this.deathTimer === 0) {
-        ctx.globalAlpha = Math.floor(this.invincibleTimer * 10) % 2 === 0 ? 0.38 : 1;
-      }
-      this.drawSkiBoard(ctx);
-      ctx.imageSmoothingEnabled = false;
       const image = this.resolvePose(
-        this.playerState,
-        basePoseForPlayerState(this.playerState)
+        playerState,
+        basePoseForPlayerState(playerState)
       );
-      if (image?.naturalWidth || image?.width) {
-        ctx.drawImage(
-          image,
-          -this.player.width / 2,
-          -this.player.height / 2,
-          this.player.width,
-          this.player.height
-        );
-      }
-      ctx.restore();
+      drawSceneActor(ctx, {
+        entity: player,
+        image,
+        rotation: playerState === PlayerState.HIT
+          ? player.rotation + 0.8
+          : player.rotation,
+        opacity: invincibleTimer > 0 && deathTimer === 0
+          ? (Math.floor(invincibleTimer * 10) % 2 === 0 ? 0.38 : 1)
+          : 1,
+        transform: (actorContext) => {
+          if (!(landingCompressionTimer > 0 && player.grounded)) return;
+          const ratio = landingCompressionTimer / LANDING_COMPRESSION_SECONDS;
+          const compression = landingCompression * ratio;
+          actorContext.translate(0, player.height * 0.12 * compression);
+          actorContext.scale(1 + compression * 0.16, 1 - compression * 0.22);
+        },
+        beforeImage: (actorContext) => drawSkiBoard(actorContext, {
+          playerWidth: player.width,
+          playerHeight: player.height
+        })
+      });
 
-      ctx.fillStyle = 'rgba(20, 42, 58, 0.82)';
-      ctx.fillRect(area.x + 18, area.y + 18, 250, 70);
-      ctx.fillStyle = '#effbff';
-      ctx.font = 'bold 18px "Microsoft YaHei UI", sans-serif';
-      ctx.fillText(
-        `滑雪大冒险 · ${Math.floor(this.distance)}m · ${this.score}`,
-        area.x + 32,
-        area.y + 48
-      );
-      ctx.font = '13px "Microsoft YaHei UI", sans-serif';
-      const message = this.deathTimer > 0
+      const message = deathTimer > 0
         ? '撞到岩石 · 正在复活…'
-        : this.invincibleTimer > 0
-          ? `复活无敌 ${this.invincibleTimer.toFixed(1)} 秒`
+        : invincibleTimer > 0
+          ? `复活无敌 ${invincibleTimer.toFixed(1)} 秒`
           : '空格跳跃 · A 后翻 · D 前翻 · Esc 退出';
-      ctx.fillText(message, area.x + 32, area.y + 72);
+      drawGameHud(ctx, area, {
+        width: 250,
+        height: 70,
+        background: 'rgba(20, 42, 58, 0.82)',
+        color: '#effbff',
+        title: `滑雪大冒险 · ${Math.floor(this.distance)}m · ${this.score}`,
+        message
+      });
       if (this.landingMessageTimer > 0 && this.lastLanding) {
         ctx.font = 'bold 17px "Microsoft YaHei UI", sans-serif';
         ctx.fillStyle = this.lastLanding.kind === 'perfect'
@@ -1229,28 +1261,6 @@
       ctx.fillStyle = 'rgba(235, 248, 252, 0.46)';
       ctx.fillRect(x0 + 18, y + 48, Math.max(0, x1 - x0 - 36), 4);
       ctx.restore();
-    }
-
-    drawFeedback(ctx) {
-      for (const particle of this.feedbackParticles) {
-        const ratio = 1 - particle.age / particle.life;
-        ctx.globalAlpha = Math.max(0, ratio);
-        ctx.fillStyle = particle.color;
-        ctx.beginPath();
-        ctx.arc(particle.x, particle.y, particle.radius * (0.55 + ratio * 0.45), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-      ctx.font = 'bold 18px "Microsoft YaHei UI", sans-serif';
-      ctx.textAlign = 'center';
-      for (const text of this.floatingTexts) {
-        const ratio = 1 - text.age / text.life;
-        ctx.globalAlpha = Math.max(0, ratio);
-        ctx.fillStyle = text.color;
-        ctx.fillText(text.text, text.x, text.y);
-      }
-      ctx.globalAlpha = 1;
-      ctx.textAlign = 'start';
     }
 
     drawObstacle(ctx, obstacle, x, ground, slope = 0) {

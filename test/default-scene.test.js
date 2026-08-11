@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { DefaultDesktopScene } = require('../src/default-scene');
+const { DefaultDesktopScene } = require('../src/engine/scene/default');
 
 test('default desktop scene exposes the common scene lifecycle', () => {
   const calls = [];

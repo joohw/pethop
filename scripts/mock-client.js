@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const { WebSocket } = require('ws');
 const { bundlePetPackage, readPetManifest } = require('../src/pet-package-archive');
 const { PROTOCOL_VERSION } = require('../src/network-manager');
-const { RunnerGame } = require('../src/runner-game');
+const { RunnerGame } = require('../src/game/runner');
 
 const targetUrl = process.argv[2] || 'ws://127.0.0.1:17654';
 const runnerMode = process.argv.includes('--runner');

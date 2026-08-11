@@ -6,7 +6,7 @@ const {
   collisionBetweenShapes,
   transformCollider,
   transformEllipse
-} = require('../src/engine/physics');
+} = require('../src/engine/scene/physics');
 
 function createEngine(overrides = {}) {
   return new CanvasPhysicsEngine({

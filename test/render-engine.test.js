@@ -2,13 +2,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { CanvasRenderEngine } = require('../src/engine/render');
+const { CanvasRenderEngine } = require('../src/engine/scene/render');
 const {
   CallbackNode,
   CanvasNode,
   SpriteNode
-} = require('../src/engine/scene-graph');
-const { CanvasCamera, CanvasViewport } = require('../src/engine/canvas');
+} = require('../src/engine/scene/graph');
+const { CanvasCamera, CanvasViewport } = require('../src/engine/scene/canvas');
 const {
   DEBUG_SPRITE_COLORS,
   SpriteEngine,
@@ -20,7 +20,7 @@ const {
   flipColliderX,
   frameFromAnimation,
   previewFrameFromAnimation
-} = require('../src/engine/sprite');
+} = require('../src/engine/player/sprite');
 const {
   INTERPOLATION_DELAY_MS,
   MAX_EXTRAPOLATION_MS,

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import '../../../src/engine/sprite.js';
+  import '../../../src/engine/player/sprite.js';
   import type { PetAnimationPreview, PetEntry } from '../types';
 
   const debugColors = window.PetAnimation.DEBUG_SPRITE_COLORS;

@@ -6,10 +6,10 @@
 
 - 技术栈：Electron 43、CommonJS、原生 Canvas、`ws`；没有 TypeScript、前端框架或构建转译层。
 - 应用入口：`src/main.js`。
-- 桌面状态机和物理由 `src/default-scene.js` 作为 `default` 场景接入；状态编排暂由 `src/renderer.js` 提供，固定步长物理位于 `src/engine/physics.js`，局部/世界/Canvas 坐标与 camera 位于 `src/engine/canvas.js`，相对显示器坐标算法位于 `src/screen-space.js`。
+- 桌面状态机和物理由 `src/engine/scene/default.js` 作为 `default` 场景接入；状态编排暂由 `src/renderer.js` 提供，固定步长物理位于 `src/engine/scene/physics.js`，局部/世界/Canvas 坐标与 camera 位于 `src/engine/scene/canvas.js`，相对显示器坐标算法位于 `src/screen-space.js`。
 - 联网实现集中在 `src/network-manager.js`，当前协议常量为 `PROTOCOL_VERSION = 8`。
-- 游戏模式框架位于 `src/engine/game-runtime.js`，首个游戏位于 `src/runner-game.js`。
-- renderer 以 `src/renderer.js` 为组合根；引擎代码统一位于 `src/engine/`：帧循环和 camera 场景绘制在 `render.js`，坐标与 camera 在 `canvas.js`，固定步长物理与碰撞在 `physics.js`，sprite 动画、碰撞体与调试层在 `sprite.js`。Canvas 宠物表现位于 `src/pet-canvas-renderer.js`，远程副本缓存、展示空间切换和插值位于 `src/remote-pet-system.js`。不要把这些职责重新塞回组合根。
+- 游戏模式框架位于 `src/engine/game/runtime.js`，首个游戏位于 `src/game/runner.js`。
+- renderer 以 `src/renderer.js` 为组合根；引擎代码统一位于 `src/engine/`：`scene/` 包含帧循环、camera、坐标、场景图和固定步长碰撞，`player/` 包含 sprite 与展示投影，`network/` 包含快照插值和多人回放，`game/` 包含通用游戏运行时和物理适配。Canvas 宠物表现位于 `src/pet-canvas-renderer.js`，远程副本缓存、展示空间切换和插值位于 `src/remote-pet-system.js`。不要把这些职责重新塞回组合根。
 - 当前网络模型是可信局域网 P2P：每个应用同时可监听和连接 WebSocket。
 - `docs/ARCHITECTURE.md` 后半部分包含未来中心房间服务设想，不代表已经实现。
 
@@ -56,9 +56,9 @@
 
 修改前先阅读与任务相关的文件：
 
-- 状态或物理：`src/renderer.js`、`src/engine/canvas.js`、`src/engine/physics.js`、`docs/STATE_MACHINE.md`
+- 状态或物理：`src/renderer.js`、`src/engine/scene/canvas.js`、`src/engine/scene/physics.js`、`docs/STATE_MACHINE.md`
 - 网络协议：`src/network-manager.js`、`src/main.js` 的网络事件桥、`docs/NETWORK_PROTOCOL.md`
-- 游戏模式：`src/engine/game-runtime.js`、具体游戏实现、`docs/GAME_FRAMEWORK.md`
+- 游戏模式：`src/engine/game/runtime.js`、具体游戏实现、`docs/GAME_FRAMEWORK.md`
 - 宠物包：`src/main.js`、`examples/orange-owl.pet.json`
 - 更新发布：`src/desktop-update.js`、`.github/workflows/`、`docs/LANDING_DEPLOYMENT.md`
 

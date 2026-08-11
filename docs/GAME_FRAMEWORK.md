@@ -64,7 +64,7 @@ registry.register('catch-ball', (options) => new CatchBallGame(options));
 
 `drawRemoteAccessory(context, remote)` 只绘制当前场景可从姿态派生的远端配件；例如滑雪场景在本地为远端宠物补画滑雪板。配件素材、Canvas 对象和独立坐标不得进入 `pet.pose`。
 
-运行时负责模式切换、会话 ID、本地事件序号、主客户端 epoch、预测输入、按 `petId` 建立权威模拟副本以及权威帧/检查点发布；具体游戏负责规则、模拟、状态导入导出与绘制。场景必须实现 `handleInput`，运行时不接受字符串动作，也不会回退调用旧的 `input(action)`。
+运行时负责模式切换、会话 ID、本地事件序号、主客户端 epoch、按 `petId` 建立权威模拟副本、普通客户端的快照时间轴以及权威帧/检查点发布；具体游戏负责规则、模拟、状态导入导出与绘制。场景必须实现 `handleInput`，运行时不接受字符串动作，也不会回退调用旧的 `input(action)`。
 
 `default` 是特殊的常驻桌面场景：启动时不广播游戏会话，普通快照仍持续发布；弹弓也只改变桌面状态机，不产生 `session.start`。Runner、滑雪等特殊场景替换它，结束后再恢复它。已连接节点收到 Runner 或滑雪的 `session.start` 后只记录可加入会话，不切换本机场景；远端的场景 `pet.pose` 会把桌面副本标记为“游玩中”，但保持进入游戏前的桌面坐标，并通过共享游戏目录显示具体游戏名称。用户可从远端宠物右键菜单选择“一起玩”；renderer 会再次核对该宠物的 `gameId + sessionId` 与缓存的 `session.start` 一致，然后使用相同的 `gameId`、`sessionId` 和 `seed` 加入、应用已缓存的场景姿态并回复 `session.join`。如果两端几乎同时主动进入同一种游戏而产生了两个会话，节点按 `sessionId` 稳定排序并收敛到同一个会话；这只会迁移已经主动进入该游戏的客户端，不会把仍在桌面场景的客户端自动拉入。
 
@@ -100,7 +100,7 @@ registry.register('catch-ball', (options) => new CatchBallGame(options));
 
 ```js
 handleInput(input, {
-  source: 'local', // 也可能是 prediction-replay 或 authority
+  source: 'local', // 权威副本收到网络输入时为 authority
   petId: 'pet_xxx',
   ownerId: 'user_xxx',
   pets: scenePetRegistry,
@@ -132,7 +132,9 @@ handleInput(input, {
 - Runner 规则版本 15 把世界按 720 DIP 划分为 chunk。每个 chunk 的障碍只由 `session seed + chunkIndex + worldGeneratorVersion` 决定，不读取玩家位置、相机、随机游标或此前生成历史；正常状态的 Camera 直接跟随本机 actor 的世界中心，受击时使用同步的刹停与复活轨迹。角色重力、始终为正的左右调速、由绝对世界速度派生的朝向和矩形碰撞仍采用固定 120 Hz 步进，落地会有短暂压缩反馈。
 - Runner 使用固定地面高度的无限横向世界。角色持有真实世界 `x/y`，各客户端只缓存本地 Camera 周围的确定性 chunk；走到相同世界坐标时必定重建相同障碍。Canvas Camera 只由本机 actor 的世界中心和当前视口宽度投影；显示器尺寸只决定可见范围和本机屏幕中心，不参与世界生成或联网世界坐标。
 
-确定性 chunk 使静态关卡可以按任意世界坐标直接查询；固定步进则使相同输入 tick 与初始角色状态可以复现动态结果。主客户端以 120 Hz 推进每个参与者的权威 Runner 副本，并按加入顺序分配左右交错的水平跑道序号，避免无互撞的玩家完全重叠；跑道序号、世界速度、方向和左右按键保持状态随 actor state 同步，Camera 由各客户端针对本机 actor 独立派生。为兼容现有 actor state，旧的 Camera 换轨字段仍保留但不再参与投影。普通客户端立即预测自己的输入，同时发送 `clientSeq + targetTick`；对其他玩家则创建不接收输入的展示副本，以相同固定步长继续解算水平速度、跳跃重力和地面落点，但不参与本机障碍碰撞，命中、死亡和重生仍以主客户端状态为准。主客户端约每 50 ms 发布 actor 权威帧、每秒发布完整 checkpoint；每个新权威状态都会校准展示副本的真实模拟状态，同时把当前画面与校准结果之间的小幅位置误差按 80 ms 半衰期衰减，避免角色每帧硬切；超过 240 DIP 的传送或重生直接吸附到权威位置。发布时同时推进本机 `latestSceneTick`，因此中继随后回显的同 tick 或旧 tick 不会再次覆盖刚刚本地应用的 actor 坐标。Runner checkpoint 不再重复保存可由种子重建的静态障碍和随机游标。普通客户端按 `ackClientSeq` 删除已确认输入并重放尚未确认的输入。服务器只选举主客户端、校验 epoch/tick、转发与缓存，不加载 Runner 实现。
+确定性 chunk 使静态关卡可以按任意世界坐标直接查询；固定步进则使相同输入 tick 与初始角色状态可以复现动态结果。主客户端以 120 Hz 推进每个参与者的权威 Runner 副本，并按加入顺序分配左右交错的水平跑道序号，避免无互撞的玩家完全重叠；跑道序号、世界速度、方向和左右按键保持状态随 actor state 同步。主客户端约每 50 ms 发布 actor 权威帧、每秒发布完整 checkpoint；`SceneMultiplayerPlayback` 根据权威 tick 间距与实际到包抖动，把展示延迟在 80–180 ms 内自适应调整。底层时间轴只在相邻已知 tick 之间插值连续值，离散动作到目标 tick 再切换，超过 320 DIP 的传送或重生保持旧状态直到目标 tick 再吸附。它不创建场景副本、不运行远程重力/地面/障碍碰撞，也不向最后一帧之后外推。`SceneActorPresentation` 让 Camera 与本机人物消费同一个插值 actor，因此不会因两套时钟发生抖动。发布时同时推进本机 `latestSceneTick`，中继随后回显的同 tick 或旧 tick 不会再次覆盖刚刚本地应用的 actor 坐标。Runner checkpoint 不再重复保存可由种子重建的静态障碍和随机游标。服务器只选举主客户端、校验 epoch/tick、转发与缓存，不加载 Runner 实现。
+
+Runner 的 `playerState`、`scenePose` 与连续物理字段一起进入快照时间轴；动作标签作为离散值保持到新样本的权威 tick 再切换，图片帧则继续由宠物包的本地动画时钟播放。因此客户端同步动作事实而不传动画帧序号或云端播放时间。
 
 ## 滑雪大冒险当前规则
 
@@ -152,7 +154,7 @@ handleInput(input, {
 - 雪坡是种子与世界坐标的纯函数，障碍间距由种子随机序列生成，因此可重复模拟。角色持有真实 `x/y`，Canvas camera 以角色前方锚点跟随水平位置、以脚下坡面跟随垂直位置；地形、障碍和反馈粒子不做手工滚屏投影。
 - 当前不实现雪崩追逐。雪崩会让每个玩家出现独立压力结算，容易破坏同一服务器共享世界进度的联机一致性。
 
-进入同一会话的客户端共享 `sessionId`、种子、滑雪规则版本 6、坡度变速后的世界速度、地形、场景段、障碍、随机数推进状态和 `sceneTick`。主客户端持有每个玩家独立的滑雪角色模拟并发布 actor transform；普通客户端只预测自己的角色，其他玩家统一直接采用最新权威帧，不做展示插值或外推。`pet.pose` 仍用于向未加入者展示“游玩中”和通用姿态，但同一共享会话中的位置会被权威 actor transform 接管。该模型是可信房间的主客户端权威，不是防作弊的服务器权威。
+进入同一会话的客户端共享 `sessionId`、种子、滑雪规则版本 6、坡度变速后的世界速度、地形、场景段、障碍、随机数推进状态和 `sceneTick`。主客户端持有每个玩家独立的滑雪角色模拟并发布 actor transform；普通客户端与 Runner 共用引擎级快照时间轴，延迟插值本机角色、其他角色和 Camera，不在接收端重复运行滑雪重力、坡面或障碍碰撞。`pet.pose` 仍用于向未加入者展示“游玩中”和通用姿态，但同一共享会话中的位置会被权威 actor transform 接管。该模型是可信房间的主客户端权威，不是防作弊的服务器权威。
 
 ## 联网事件
 

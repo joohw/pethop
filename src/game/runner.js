@@ -52,7 +52,7 @@
     if (typeof globalThis !== 'undefined' && globalThis.PetGamePhysics) {
       return globalThis.PetGamePhysics;
     }
-    if (typeof require === 'function') return require('./game-physics');
+    if (typeof require === 'function') return require('./physics');
     throw new Error('Game physics runtime is unavailable');
   }
 
@@ -60,7 +60,7 @@
     if (typeof globalThis !== 'undefined' && globalThis.PetGameRuntime) {
       return globalThis.PetGameRuntime;
     }
-    if (typeof require === 'function') return require('./engine/game-runtime');
+    if (typeof require === 'function') return require('../engine/game/runtime');
     throw new Error('Game mode runtime is unavailable');
   }
 
@@ -78,6 +78,22 @@
       value = Number(next) >>> 0;
     };
     return random;
+  }
+
+  function loadScenePresentation() {
+    if (typeof globalThis !== 'undefined' && globalThis.PetScenePresentation) {
+      return globalThis.PetScenePresentation;
+    }
+    if (typeof require === 'function') return require('../engine/player/presentation');
+    throw new Error('Scene presentation runtime is unavailable');
+  }
+
+  function loadGameRender() {
+    if (typeof globalThis !== 'undefined' && globalThis.PetGameRender) {
+      return globalThis.PetGameRender;
+    }
+    if (typeof require === 'function') return require('../engine/scene/game-render');
+    throw new Error('Game render runtime is unavailable');
   }
 
   function mixSeed(seed, chunkIndex) {
@@ -172,7 +188,6 @@
       resolvePose = () => sprite,
       onFinish = () => {},
       actorIndex = 0,
-      presentationReplica = false,
       resolveRespawnWorldX = () => null
     }) {
       this.seed = seed >>> 0;
@@ -208,7 +223,7 @@
       this.landingSquashTimer = 0;
       this.moveLeftHeld = false;
       this.moveRightHeld = false;
-      this.obstacleCollisionsEnabled = presentationReplica !== true;
+      this.obstacleCollisionsEnabled = true;
       this.scheduledAuthorityInputs = [];
       this.sceneGrab = null;
       this.releasedSceneGrab = null;
@@ -252,6 +267,19 @@
           radiusY: player.height / 2,
           offsetX: 0,
           offsetY: 0
+        })
+      });
+      this.presentation = new (loadScenePresentation().SceneActorPresentation)({
+        entity: () => this.player,
+        state: () => ({
+          player: this.player,
+          playerState: this.playerState,
+          hitTimer: this.hitTimer,
+          invincibleTimer: this.invincibleTimer,
+          landingSquashTimer: this.landingSquashTimer,
+          respawnCameraStartX: this.respawnCameraStartX,
+          respawnCameraVelocity: this.respawnCameraVelocity,
+          respawnOriginX: this.respawnOriginX
         })
       });
     }
@@ -302,6 +330,17 @@
 
     publicCamera() {
       const area = this.viewport();
+      const view = this.presentation.view();
+      if (view.actor) {
+        const transition = this.respawnCameraTransition(view.state);
+        return {
+          x: transition?.x ??
+            view.entity.x + view.entity.width / 2 - Math.max(1, area.width) / 2,
+          y: this.groundY() - Math.max(1, area.height) + RUNNER_CAMERA_BOTTOM_MARGIN,
+          vx: transition?.vx ?? view.entity.vx,
+          vy: 0
+        };
+      }
       return {
         x: this.cameraWorldX(),
         y: this.groundY() - Math.max(1, area.height) + RUNNER_CAMERA_BOTTOM_MARGIN,
@@ -328,14 +367,14 @@
       return Number.isFinite(worldX) ? worldX : null;
     }
 
-    respawnCameraTransition() {
-      if (!(this.hitTimer > 0) || !Number.isFinite(this.respawnCameraStartX)) {
+    respawnCameraTransition(source = this) {
+      if (!(source.hitTimer > 0) || !Number.isFinite(source.respawnCameraStartX)) {
         return null;
       }
-      const elapsed = Math.max(0, HIT_RECOVERY_SECONDS - this.hitTimer);
-      const startX = this.respawnCameraStartX;
-      const startVelocity = Number.isFinite(this.respawnCameraVelocity)
-        ? this.respawnCameraVelocity
+      const elapsed = Math.max(0, HIT_RECOVERY_SECONDS - source.hitTimer);
+      const startX = source.respawnCameraStartX;
+      const startVelocity = Number.isFinite(source.respawnCameraVelocity)
+        ? source.respawnCameraVelocity
         : 0;
       const stopDuration = Math.max(Number.EPSILON, RESPAWN_CAMERA_HOLD_SECONDS);
       if (elapsed <= stopDuration) {
@@ -347,7 +386,7 @@
         };
       }
       const stoppedX = startX + startVelocity * stopDuration / 2;
-      const respawnX = this.respawnWorldX();
+      const respawnX = this.respawnWorldX(source);
       if (!Number.isFinite(respawnX)) return { x: stoppedX, vx: 0 };
       const moveDuration = Math.max(Number.EPSILON, RESPAWN_CAMERA_MOVE_SECONDS);
       const progress = Math.max(0, Math.min(1,
@@ -361,10 +400,10 @@
       };
     }
 
-    respawnWorldX() {
-      const originX = Number.isFinite(this.respawnOriginX)
-        ? this.respawnOriginX
-        : this.player.x;
+    respawnWorldX(source = this) {
+      const originX = Number.isFinite(source.respawnOriginX)
+        ? source.respawnOriginX
+        : source.player?.x ?? this.player.x;
       const leaderX = this.respawnLeaderWorldX();
       return Number.isFinite(leaderX)
         ? leaderX - RESPAWN_BEHIND_DISTANCE
@@ -1005,8 +1044,17 @@
     }
 
     draw(ctx) {
+      const { drawGameHud, drawSceneActor, drawTransientFeedback } = loadGameRender();
       const area = this.viewBounds();
       const ground = this.groundY();
+      const presentation = this.presentation.view();
+      const player = presentation.entity;
+      const playerState = presentation.state.playerState;
+      const hitTimer = Math.max(0, Number(presentation.state.hitTimer) || 0);
+      const invincibleTimer = Math.max(0,
+        Number(presentation.state.invincibleTimer) || 0);
+      const landingSquashTimer = Math.max(0,
+        Number(presentation.state.landingSquashTimer) || 0);
       this.refreshObstacles();
       ctx.save();
       if (this.screenShake > 0) {
@@ -1029,59 +1077,50 @@
       for (const obstacle of this.obstacles) {
         this.drawObstacle(ctx, obstacle);
       }
-      this.drawFeedback(ctx);
+      drawTransientFeedback(ctx, this.feedbackParticles, this.floatingTexts);
 
-      const bob = this.playerState === PlayerState.RUN || this.playerState === PlayerState.DUCK
+      const bob = playerState === PlayerState.RUN || playerState === PlayerState.DUCK
         ? -Math.abs(Math.sin(this.elapsed * 12)) * 3
         : 0;
-      ctx.save();
-      ctx.translate(
-        this.player.x + this.player.width / 2,
-        this.player.y + this.player.height / 2 + bob
-      );
-      const visualRotation = playerVisualRotation(this.playerState, this.hitTimer);
-      if (visualRotation !== 0) ctx.rotate(visualRotation);
-      if (this.landingSquashTimer > 0 && this.player.grounded) {
-        const ratio = this.landingSquashTimer / LANDING_SQUASH_SECONDS;
-        ctx.translate(0, this.player.height * 0.06 * ratio);
-        ctx.scale(1 + 0.1 * ratio, 1 - 0.13 * ratio);
-      }
-      if (this.invincibleTimer > 0 && this.hitTimer === 0) {
-        ctx.globalAlpha = Math.floor(this.invincibleTimer * 10) % 2 === 0 ? 0.38 : 1;
-      }
-      ctx.imageSmoothingEnabled = false;
+      const visualRotation = playerVisualRotation(playerState, hitTimer);
       const image = this.resolvePose(
-        this.playerState,
-        basePoseForPlayerState(this.playerState),
-        this.playerState === PlayerState.HIT
-          ? HIT_RECOVERY_SECONDS - this.hitTimer
+        playerState,
+        basePoseForPlayerState(playerState),
+        playerState === PlayerState.HIT
+          ? HIT_RECOVERY_SECONDS - hitTimer
           : this.elapsed
       );
-      if (image?.naturalWidth || image?.width) {
-        ctx.drawImage(
-          image,
-          -this.player.width / 2,
-          -this.player.height / 2,
-          this.player.width,
-          this.player.height
-        );
-      }
-      ctx.restore();
+      drawSceneActor(ctx, {
+        entity: player,
+        image,
+        rotation: visualRotation,
+        offsetY: bob,
+        opacity: invincibleTimer > 0 && hitTimer === 0
+          ? (Math.floor(invincibleTimer * 10) % 2 === 0 ? 0.38 : 1)
+          : 1,
+        transform: (actorContext) => {
+          if (!(landingSquashTimer > 0 && player.grounded)) return;
+          const ratio = landingSquashTimer / LANDING_SQUASH_SECONDS;
+          actorContext.translate(0, player.height * 0.06 * ratio);
+          actorContext.scale(1 + 0.1 * ratio, 1 - 0.13 * ratio);
+        }
+      });
 
-      ctx.fillStyle = 'rgba(28, 18, 9, 0.82)';
-      ctx.fillRect(area.x + 18, area.y + 18, 210, 68);
-      ctx.fillStyle = '#fff4d6';
-      ctx.font = 'bold 18px "Microsoft YaHei UI", sans-serif';
-      ctx.fillText(`跳跃模式 · ${this.score}`, area.x + 32, area.y + 47);
-      ctx.font = '13px "Microsoft YaHei UI", sans-serif';
       const message = this.state === GameState.READY
         ? '空格跳跃 · A 减速 / D 加速'
-        : this.hitTimer > 0
+        : hitTimer > 0
           ? '撞到障碍 · 正在复活…'
-          : this.invincibleTimer > 0
-            ? `复活无敌 ${this.invincibleTimer.toFixed(1)} 秒`
+          : invincibleTimer > 0
+            ? `复活无敌 ${invincibleTimer.toFixed(1)} 秒`
           : '空格跳跃 · A 减速 / D 加速 · S 下蹲 · Esc 退出';
-      ctx.fillText(message, area.x + 32, area.y + 70);
+      drawGameHud(ctx, area, {
+        width: 210,
+        height: 68,
+        background: 'rgba(28, 18, 9, 0.82)',
+        color: '#fff4d6',
+        title: `跳跃模式 · ${this.score}`,
+        message
+      });
       ctx.restore();
     }
 
@@ -1101,28 +1140,6 @@
         }
       }
       ctx.restore();
-    }
-
-    drawFeedback(ctx) {
-      for (const particle of this.feedbackParticles) {
-        const ratio = 1 - particle.age / particle.life;
-        ctx.globalAlpha = Math.max(0, ratio);
-        ctx.fillStyle = particle.color;
-        ctx.beginPath();
-        ctx.arc(particle.x, particle.y, particle.radius * (0.6 + ratio * 0.4), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-      ctx.font = 'bold 18px "Microsoft YaHei UI", sans-serif';
-      ctx.textAlign = 'center';
-      for (const text of this.floatingTexts) {
-        const ratio = 1 - text.age / text.life;
-        ctx.globalAlpha = Math.max(0, ratio);
-        ctx.fillStyle = text.color;
-        ctx.fillText(text.text, text.x, text.y);
-      }
-      ctx.globalAlpha = 1;
-      ctx.textAlign = 'start';
     }
 
     exportSceneState() {

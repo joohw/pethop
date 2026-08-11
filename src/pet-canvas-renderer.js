@@ -1,8 +1,8 @@
 (function universalPetCanvasRenderer(root, factory) {
   const commonJs = typeof module === 'object' && module.exports;
   const api = factory(
-    commonJs ? require('./engine/sprite').DEBUG_SPRITE_COLORS : root?.PetAnimation?.DEBUG_SPRITE_COLORS,
-    commonJs ? require('./engine/scene-graph') : root?.PetSceneGraph
+    commonJs ? require('./engine/player/sprite').DEBUG_SPRITE_COLORS : root?.PetAnimation?.DEBUG_SPRITE_COLORS,
+    commonJs ? require('./engine/scene/graph') : root?.PetSceneGraph
   );
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.PetCanvasRenderer = api;
