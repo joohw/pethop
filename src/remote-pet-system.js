@@ -110,6 +110,7 @@
         sceneId: null,
         sessionId: null,
         sceneSpace: null,
+        gameplay: null,
         presentationMode: 'desktop',
         stateAgeMs: Number(snapshot.stateAgeMs) || 0,
         stateReceivedAt: this.now(),
@@ -141,11 +142,13 @@
         remote.sceneId = snapshot.sceneId;
         remote.sessionId = snapshot.sessionId;
         remote.sceneSpace = snapshot.sceneSpace || null;
+        remote.gameplay = snapshot.gameplay || null;
       } else {
         remote.sceneId = null;
         remote.sessionId = null;
         remote.sceneSpace = null;
         remote.scenePose = null;
+        remote.gameplay = null;
         remote.presentationMode = 'desktop';
       }
       remote.space = snapshot.space;
@@ -212,6 +215,7 @@
       remote.sceneSpace = pose.sceneSpace || null;
       remote.scenePose = pose.scenePose;
       remote.basePose = pose.basePose;
+      remote.gameplay = pose.gameplay || null;
       remote.presentationMode = 'scene';
       remote.opacity = Math.max(0, Math.min(1, Number(pose.transform?.opacity) || 0));
       remote.publicRotation = Number(pose.transform?.rotation) || 0;
@@ -250,6 +254,7 @@
       remote.sceneSpace = pose.sceneSpace || null;
       remote.scenePose = pose.scenePose;
       remote.basePose = 'idle';
+      remote.gameplay = pose.gameplay || null;
       remote.state = this.statePlaying;
       remote.presentationMode = 'desktop';
       remote.opacity = 1;

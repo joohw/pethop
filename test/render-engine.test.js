@@ -122,6 +122,11 @@ test('remote presentation switches the same cached pose from desktop to scene sp
     sessionId: 'shared',
     scenePose: 'runner-ground',
     basePose: 'move-right',
+    gameplay: {
+      distance: 420,
+      speed: 530,
+      mount: { type: 'penguin', lives: 1 }
+    },
     transform: { direction: 1, rotation: 0, opacity: 1 },
     space: { u: 0.1, v: 0.2 },
     sceneSpace: { u: 0.8, v: 0.7 }
@@ -130,10 +135,12 @@ test('remote presentation switches the same cached pose from desktop to scene sp
   assert.equal(system.receivePose(pose), true);
   assert.equal(system.pets.get('pet-b').presentationMode, 'desktop');
   assert.equal(system.pets.get('pet-b').x, 10);
+  assert.equal(system.pets.get('pet-b').gameplay.distance, 420);
   active = { gameId: 'runner', sessionId: 'shared' };
   system.sync();
   assert.equal(system.pets.get('pet-b').presentationMode, 'scene');
   assert.equal(system.pets.get('pet-b').x, 80);
+  assert.equal(system.pets.get('pet-b').gameplay.mount.type, 'penguin');
   assert.equal(system.pets.get('pet-b').renderWidth, 62);
   assert.equal(system.pets.get('pet-b').renderHeight, 68);
 

@@ -849,6 +849,7 @@
         : {}),
       scenePose: pose.scenePose,
       basePose: pose.basePose,
+      ...(pose.gameplay ? { gameplay: pose.gameplay } : {}),
       transform: {
         rotation: Number(transform.rotation) || 0,
         direction: Number(transform.direction) < 0 ? -1 : 1,
@@ -1758,6 +1759,100 @@
     petCanvasRenderer.drawRemotePets(remotePets, now);
   }
 
+  function truncateLabel(value, maxLength = 6) {
+    const text = String(value || '玩家').trim() || '玩家';
+    return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
+  }
+
+  function drawSceneOffscreenHints(localPose) {
+    const active = gameRuntime.active;
+    if (active?.gameId !== 'ski-adventure') return;
+    const localDistance = Number(localPose?.gameplay?.distance);
+    if (!Number.isFinite(localDistance)) return;
+    const area = selectedDisplay();
+    const hints = [];
+    for (const remote of remotePets.values()) {
+      if (remote.presentationMode !== 'scene' ||
+          remote.sceneId !== active.gameId ||
+          remote.sessionId !== active.sessionId) continue;
+      const remoteDistance = Number(remote.gameplay?.distance);
+      if (!Number.isFinite(remoteDistance)) continue;
+      const delta = remoteDistance - localDistance;
+      const visible = remote.x >= area.x + 36 &&
+        remote.x <= area.x + area.width - 36 &&
+        Math.abs(delta) < area.width * 0.34;
+      if (visible) continue;
+      hints.push({
+        remote,
+        delta,
+        side: delta < 0 ? 'left' : 'right'
+      });
+    }
+    const left = hints.filter((hint) => hint.side === 'left')
+      .sort((a, b) => Math.abs(a.delta) - Math.abs(b.delta));
+    const right = hints.filter((hint) => hint.side === 'right')
+      .sort((a, b) => Math.abs(a.delta) - Math.abs(b.delta));
+    drawOffscreenHintColumn(left, 'left', area);
+    drawOffscreenHintColumn(right, 'right', area);
+  }
+
+  function drawOffscreenHintColumn(hints, side, area) {
+    if (!hints.length) return;
+    const maxVisible = Math.min(4, hints.length);
+    const x = side === 'left' ? area.x + 52 : area.x + area.width - 52;
+    const align = side === 'left' ? 'left' : 'right';
+    for (let index = 0; index < maxVisible; index += 1) {
+      const hint = hints[index];
+      const y = area.y + 128 + index * 56;
+      const width = 94;
+      const height = 42;
+      const boxX = side === 'left' ? x - 6 : x - width + 6;
+      ctx.save();
+      ctx.fillStyle = 'rgba(18, 35, 51, 0.78)';
+      ctx.beginPath();
+      ctx.roundRect(boxX, y, width, height, 8);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(238, 250, 255, 0.9)';
+      ctx.beginPath();
+      if (side === 'left') {
+        ctx.moveTo(boxX - 9, y + height / 2);
+        ctx.lineTo(boxX + 2, y + height / 2 - 8);
+        ctx.lineTo(boxX + 2, y + height / 2 + 8);
+      } else {
+        ctx.moveTo(boxX + width + 9, y + height / 2);
+        ctx.lineTo(boxX + width - 2, y + height / 2 - 8);
+        ctx.lineTo(boxX + width - 2, y + height / 2 + 8);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      const avatarX = side === 'left' ? boxX + 21 : boxX + width - 21;
+      const avatarY = y + height / 2;
+      ctx.arc(avatarX, avatarY, 15, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(225, 244, 252, 0.96)';
+      ctx.fill();
+      const image = hint.remote.image;
+      if (image?.naturalWidth || image?.width) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(avatarX, avatarY, 13, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(image, avatarX - 13, avatarY - 13, 26, 26);
+        ctx.restore();
+      }
+      ctx.fillStyle = '#effbff';
+      ctx.font = '600 11px "Microsoft YaHei UI", sans-serif';
+      ctx.textAlign = align;
+      const textX = side === 'left' ? boxX + width - 10 : boxX + 10;
+      ctx.fillText(truncateLabel(hint.remote.displayName), textX, y + 16);
+      ctx.fillStyle = '#bfe8f6';
+      ctx.font = '11px "Microsoft YaHei UI", sans-serif';
+      ctx.fillText(`${Math.round(Math.abs(hint.delta))}m`, textX, y + 32);
+      ctx.restore();
+    }
+  }
+
   function drawInteractionParticles() {
     petCanvasRenderer.drawHeartParticles(interactionParticles);
   }
@@ -1808,6 +1903,7 @@
     afterDraw: ({ now }) => {
       drawRemotePets(now);
       const localPose = gameRuntime.publicPose();
+      drawSceneOffscreenHints(localPose);
       if (localPose?.transform) {
         drawLocalDisplayName(
           Number(localPose.transform.x) || pet.x,

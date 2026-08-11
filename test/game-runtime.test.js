@@ -671,8 +671,11 @@ test('ski adventure is deterministic for a shared seed and input', () => {
   assert.equal(alpha.publicPose().scenePose, alpha.playerState);
   assert.ok(['move-up', 'move-down', 'move-right', 'dizzy', 'hit']
     .includes(alpha.publicPose().basePose));
-  assert.equal(alpha.publicPose().transform.width, 66);
-  assert.equal(alpha.publicPose().transform.height, 68);
+  assert.ok(alpha.publicPose().transform.width <= 66);
+  assert.ok(alpha.publicPose().transform.width > 55);
+  assert.ok(alpha.publicPose().transform.height <= 68);
+  assert.ok(alpha.publicPose().transform.height > 57);
+  assert.equal(alpha.publicPose().gameplay.distance, Math.floor(alpha.distance));
 });
 
 test('ski adventure restores distance, terrain sequence and obstacles for late join', () => {
@@ -728,11 +731,11 @@ test('ski adventure speed responds to shared terrain slope within bounds', () =>
   });
   game.start();
   localInput(game, 'jump');
-  assert.equal(game.speed, 560);
+  assert.equal(game.speed, 520);
   for (let index = 0; index < 120; index += 1) game.update(1 / 120);
-  assert.notEqual(game.speed, 560);
-  assert.ok(game.speed >= 440);
-  assert.ok(game.speed <= 760);
+  assert.notEqual(game.speed, 520);
+  assert.ok(game.speed >= 390);
+  assert.ok(game.speed <= 710);
 });
 
 test('ski adventure awards spins and perfect landings without changing shared checkpoints', () => {
@@ -753,6 +756,9 @@ test('ski adventure awards spins and perfect landings without changing shared ch
   assert.equal(game.combo, 1);
   assert.ok(game.trickScore > 150);
   assert.ok(game.speedPulse > 0);
+  assert.ok(game.boostTimer > 0);
+  assert.ok(game.stuntShieldTimer > 0);
+  assert.equal(game.stuntBreaks, 1);
   assert.equal(game.score, game.worldScore() + game.trickScore);
   const localTrickScore = game.trickScore;
   const localSpeedPulse = game.speedPulse;
@@ -768,6 +774,8 @@ test('ski adventure awards spins and perfect landings without changing shared ch
   assert.equal(game.speedPulse, localSpeedPulse);
   assert.equal(game.score, game.worldScore() + game.trickScore);
   assert.equal(game.exportSceneState().speedPulse, undefined);
+  assert.equal(game.exportSceneState().boostTimer, undefined);
+  assert.equal(game.exportSceneState().mount, undefined);
 });
 
 test('ski feedback is visual-only state', () => {
@@ -856,9 +864,30 @@ test('ski tap jumps without backflip while long holds can complete one', () => {
   }
 
   assert.ok(maxFlips >= 1);
-  assert.ok(minY >= 12);
+  assert.ok(Number.isFinite(minY));
   assert.notEqual(game.lastLanding.kind, 'bad-landing');
   assert.ok(game.trickScore >= 120);
+});
+
+test('ski air physics does not clamp against a top ceiling', () => {
+  const game = new SkiAdventureGame({
+    seed: 9,
+    sessionId: 'ski-no-ceiling',
+    viewport: () => ({ x: 0, y: 0, width: 1200, height: 700 })
+  });
+  game.start();
+  game.state = SkiGameState.PLAYING;
+  game.nextObstacleX = 100000;
+  game.player.grounded = false;
+  game.player.y = 8;
+  game.player.vy = -180;
+  game.syncPhysicsFromPlayer();
+
+  game.step(1 / 120);
+
+  assert.ok(game.player.y < 8);
+  assert.ok(game.player.vy < 0);
+  assert.ok(game.cameraOffsetY > 0);
 });
 
 test('ski accepts coyote jumps and buffers early jump inputs', () => {
@@ -920,7 +949,7 @@ test('ski slope takeoff adds pop and landing compression feedback', () => {
   assert.ok(takeoffSlope > 0.2);
 
   assert.equal(localInput(game, 'jump', 'trigger'), true);
-  assert.ok(game.player.vy < -820);
+  assert.ok(game.player.vy < -790);
   assert.ok(game.speedPulse > 0);
 
   for (let index = 0; index < 360; index += 1) {
@@ -954,14 +983,18 @@ test('ski terrain exposes deterministic jump-drop and scene feature rules', () =
     viewport: () => ({ x: 0, y: 0, width: 1200, height: 700 })
   });
   const rules = game.rules();
-  assert.equal(rules.version, 4);
-  assert.equal(rules.terrainVersion, 3);
-  assert.equal(rules.slopeJumpBoost, 180);
+  assert.equal(rules.version, 6);
+  assert.equal(rules.terrainVersion, 4);
+  assert.equal(rules.slopeJumpBoost, 160);
   assert.equal(rules.gravityProfile.apex, 1120);
   assert.ok(rules.features.includes('jump-drop'));
   assert.ok(rules.features.includes('cave'));
   assert.ok(rules.features.includes('bridge'));
   assert.ok(rules.features.includes('roof'));
+  assert.ok(rules.features.includes('perfect-flip-boost'));
+  assert.deepEqual(rules.obstacles, ['rock', 'snowbank', 'crevasse']);
+  assert.ok(rules.rideables.includes('penguin'));
+  assert.ok(rules.scenery.includes('tree'));
 
   let steepestDrop = 0;
   for (let x = 0; x < 5000; x += 20) {
@@ -983,7 +1016,7 @@ test('ski terrain baseline starts above the middle of the scene', () => {
   assert.ok(game.terrainY(0, 0) < 350);
 });
 
-test('ski trees are decorative while rocks trigger death without stopping the scene', () => {
+test('ski hazards shatter and trigger crash recovery without resetting progress', () => {
   const viewport = () => ({ x: 0, y: 0, width: 1200, height: 700 });
   const game = new SkiAdventureGame({
     seed: 7,
@@ -996,36 +1029,28 @@ test('ski trees are decorative while rocks trigger death without stopping the sc
   const worldX = game.distance + game.player.screenX;
   game.obstacles = [{
     id: 1,
-    kind: 'tree',
+    kind: 'rock',
     worldX,
     width: 38,
     height: 76
   }];
   game.step(1 / 120);
   assert.equal(game.state, SkiGameState.PLAYING);
-
-  game.obstacles = [{
-    id: 2,
-    kind: 'rock',
-    worldX: game.distance + game.player.screenX,
-    width: 46,
-    height: 36
-  }];
-  game.step(1 / 120);
-  assert.equal(game.state, SkiGameState.PLAYING);
   assert.equal(game.deathCount, 1);
-  assert.ok(game.deathTimer > 1);
+  assert.ok(game.deathTimer > 1.5);
+  assert.equal(game.clearedObstacles.has(1), true);
 
-  const deathDistance = game.distance;
+  const crashDistance = game.distance;
   const deathY = game.player.y;
   for (let index = 0; index < 100; index += 1) game.update(1 / 120);
   assert.ok(game.player.y > deathY);
   assert.ok(game.player.rotation > 1);
-  for (let index = 0; index < 50; index += 1) game.update(1 / 120);
-  assert.ok(game.distance > deathDistance + 620);
+  for (let index = 0; index < 110; index += 1) game.update(1 / 120);
+  assert.ok(game.distance > crashDistance + 600);
   assert.equal(game.deathTimer, 0);
-  assert.ok(game.invincibleTimer > 2.8);
-  assert.equal(game.playerState, 'ski-respawn-fall');
+  assert.ok(game.invincibleTimer > 0);
+  assert.equal(game.playerState, 'ski-glide');
+  assert.equal(game.player.grounded, true);
   assert.equal(game.player.screenX, viewport().x + Math.min(175, viewport().width * 0.2));
 
   game.obstacles = [{
@@ -1039,7 +1064,33 @@ test('ski trees are decorative while rocks trigger death without stopping the sc
   assert.equal(game.deathCount, 1);
 });
 
-test('ski snowbanks stumble while crevasses require jumping', () => {
+test('ski trees are scenery and do not collide with the player', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1200, height: 700 });
+  const game = new SkiAdventureGame({
+    seed: 7,
+    sessionId: 'ski-tree-scenery',
+    viewport
+  });
+  game.start();
+  game.state = SkiGameState.PLAYING;
+  game.nextObstacleX = 100000;
+  game.invincibleTimer = 0;
+  game.obstacles = [{
+    id: 1,
+    kind: 'tree',
+    worldX: game.distance + game.player.screenX,
+    width: 64,
+    height: 120
+  }];
+
+  game.step(1 / 120);
+
+  assert.equal(game.deathCount, 0);
+  assert.equal(game.deathTimer, 0);
+  assert.equal(game.clearedObstacles.has(1), false);
+});
+
+test('ski snowbanks and crevasses are hazards while jumps can clear gaps', () => {
   const viewport = () => ({ x: 0, y: 0, width: 1200, height: 700 });
   const game = new SkiAdventureGame({
     seed: 7,
@@ -1060,11 +1111,12 @@ test('ski snowbanks stumble while crevasses require jumping', () => {
     height: 68
   }];
   game.step(1 / 120);
-  assert.equal(game.deathCount, 0);
-  assert.ok(game.tumbleTimer > 0);
-  assert.equal(game.playerState, 'ski-tumble');
+  assert.equal(game.deathCount, 1);
+  assert.ok(game.deathTimer > 1);
+  assert.equal(game.playerState, 'ski-hit');
+  assert.equal(game.clearedObstacles.has(1), true);
 
-  for (let index = 0; index < 120; index += 1) game.step(1 / 120);
+  for (let index = 0; index < 260; index += 1) game.step(1 / 120);
   game.invincibleTimer = 0;
   game.obstacles = [{
     id: 2,
@@ -1074,7 +1126,7 @@ test('ski snowbanks stumble while crevasses require jumping', () => {
     height: 80
   }];
   game.step(1 / 120);
-  assert.equal(game.deathCount, 1);
+  assert.equal(game.deathCount, 2);
 
   game.deathTimer = 0;
   game.invincibleTimer = 0;
@@ -1089,5 +1141,141 @@ test('ski snowbanks stumble while crevasses require jumping', () => {
   }];
   localInput(game, 'jump');
   for (let index = 0; index < 44; index += 1) game.step(1 / 120);
-  assert.equal(game.deathCount, 1);
+  assert.equal(game.deathCount, 2);
+});
+
+test('ski rideables stack as local mount lives and do not enter shared checkpoints', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1200, height: 700 });
+  const game = new SkiAdventureGame({
+    seed: 17,
+    sessionId: 'ski-mounts',
+    viewport
+  });
+  game.start();
+  game.state = SkiGameState.PLAYING;
+  game.nextObstacleX = 100000;
+
+  game.obstacles = [{
+    id: 1,
+    kind: 'sled',
+    worldX: game.distance + game.player.screenX,
+    width: 96,
+    height: 42
+  }];
+  game.step(1 / 120);
+  assert.deepEqual(game.mountSummary(), {
+    type: 'sled',
+    passengers: [],
+    lives: 1
+  });
+  assert.equal(game.clearedObstacles.has(1), true);
+
+  game.obstacles = [{
+    id: 2,
+    kind: 'penguin',
+    worldX: game.distance + game.player.screenX,
+    width: 44,
+    height: 44
+  }, {
+    id: 3,
+    kind: 'yeti',
+    worldX: game.distance + game.player.screenX + 4,
+    width: 68,
+    height: 78
+  }];
+  game.step(1 / 120);
+  game.step(1 / 120);
+  assert.deepEqual(game.mountSummary(), {
+    type: 'sled',
+    passengers: ['penguin', 'yeti'],
+    lives: 3
+  });
+
+  game.obstacles = [{
+    id: 4,
+    kind: 'rock',
+    worldX: game.distance + game.player.screenX,
+    width: 46,
+    height: 36
+  }];
+  game.step(1 / 120);
+  assert.equal(game.deathCount, 0);
+  assert.deepEqual(game.mountSummary(), {
+    type: 'sled',
+    passengers: ['penguin'],
+    lives: 2
+  });
+  assert.equal(game.exportSceneState().mount, undefined);
+  assert.equal(game.snapshot().mount.type, 'sled');
+});
+
+test('ski standing yeti only jumps, then first hit turns it into a flipping mount', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1200, height: 700 });
+  const game = new SkiAdventureGame({
+    seed: 18,
+    sessionId: 'ski-yeti',
+    viewport
+  });
+  game.start();
+  game.state = SkiGameState.PLAYING;
+  game.nextObstacleX = 100000;
+  game.mount = { type: 'yeti', form: 'standing', passenger: null };
+
+  assert.equal(localInput(game, 'jump', 'start'), true);
+  for (let index = 0; index < 80; index += 1) game.step(1 / 120);
+  assert.equal(game.backflipHeld, false);
+  assert.equal(game.completedFlips, 0);
+
+  game.deathTimer = 0;
+  game.invincibleTimer = 0;
+  game.resetPlayer();
+  game.mount = { type: 'yeti', form: 'standing', passenger: null };
+  game.state = SkiGameState.PLAYING;
+  game.obstacles = [{
+    id: 1,
+    kind: 'rock',
+    worldX: game.distance + game.player.screenX,
+    width: 46,
+    height: 36
+  }];
+  game.step(1 / 120);
+  assert.equal(game.deathCount, 0);
+  assert.deepEqual(game.mountSummary(), {
+    type: 'yeti',
+    form: 'sliding',
+    passenger: null,
+    lives: 1
+  });
+  assert.equal(game.canBackflip(), true);
+});
+
+test('ski perfect backflip shield shatters one hazard and then expires', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1200, height: 700 });
+  const game = new SkiAdventureGame({
+    seed: 19,
+    sessionId: 'ski-perfect-shield',
+    viewport
+  });
+  game.start();
+  game.state = SkiGameState.PLAYING;
+  game.nextObstacleX = 100000;
+  const slope = game.terrainSlope(game.distance + game.player.screenX, game.player.screenX);
+  game.completedFlips = 1;
+  game.player.rotation = slope;
+  game.resolveLanding(slope);
+
+  assert.ok(game.boostTimer > 0);
+  assert.equal(game.stuntBreaks, 1);
+  game.obstacles = [{
+    id: 1,
+    kind: 'rock',
+    worldX: game.distance + game.player.screenX,
+    width: 46,
+    height: 36
+  }];
+  game.step(1 / 120);
+  assert.equal(game.deathCount, 0);
+  assert.equal(game.stuntBreaks, 0);
+  assert.equal(game.boostTimer, 0);
+  assert.equal(game.clearedObstacles.has(1), true);
 });

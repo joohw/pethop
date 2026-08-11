@@ -278,6 +278,19 @@ vy = velocityV × travel.height
     "state": "playing",
     "scenePose": "ski-jump-rise",
     "basePose": "move-up",
+    "gameplay": {
+      "distance": 1840,
+      "speed": 620,
+      "score": 240,
+      "combo": 2,
+      "boost": true,
+      "shieldBreaks": 1,
+      "mount": {
+        "type": "sled",
+        "passengers": ["penguin"],
+        "lives": 2
+      }
+    },
     "transform": {
       "rotation": -0.18,
       "direction": 1,
@@ -315,7 +328,9 @@ idle, move-right, move-left, move-up, move-down, hit, dizzy, sleep, interact
 2. 不支持或未进入场景时使用 `basePose`。
 3. 宠物包没有对应动画时，按 v3 回退规则选择移动动画或 `idle`。
 
-`state: "playing"` 表示宠物正在独立场景中游玩，它与场景内部的 `scenePose` 分离。未进入相同会话的客户端使用 `playing` 状态和 `idle` 一级动画显示固定在桌面原位置的宠物；进入相同会话后才使用跑酷或滑雪的 `basePose`、`transform` 与 `sceneSpace`。雪山、雪坡、树、岩石和雪板不会通过此事件发送。
+`state: "playing"` 表示宠物正在独立场景中游玩，它与场景内部的 `scenePose` 分离。未进入相同会话的客户端使用 `playing` 状态和 `idle` 一级动画显示固定在桌面原位置的宠物；进入相同会话后才使用跑酷或滑雪的 `basePose`、`transform` 与 `sceneSpace`。雪山、雪坡、树、岩石、坐骑和雪板不会通过此事件发送。
+
+`gameplay` 是场景可选的轻量 UI 摘要，目前由滑雪模式用于同局排名感和屏外玩家提示。它可以包含本机距离、速度、分数、连击、完美空翻保护次数和坐骑栈摘要；接收端不能把它当作共享世界权威状态，也不能从中加载素材或执行逻辑资源。旧客户端忽略该字段即可，因此没有新增消息类型。
 
 `space` 与 `sceneSpace` 是彼此独立的坐标。进入 Runner 或滑雪时，发送端冻结进入前的桌面 `space` 并把速度清零，后续 50 ms 姿态帧不再用场景角色位置改写它；`sceneSpace` 则继续随场景角色移动。`sceneSpace` 相对于场景 viewport 归一化，不扣除宠物透明轮廓，也不携带绝对桌面像素。接收端只有在当前处于相同 `sceneId + sessionId` 时才使用 `sceneSpace`，否则使用冻结的 `space` 显示“游玩中”。本机之后主动加入相同会话时会立即应用最新缓存姿态。
 

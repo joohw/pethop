@@ -21,23 +21,36 @@
     RESPAWN_FALL: 'ski-respawn-fall'
   });
   const DOWNHILL_GRADE = 0.46;
-  const SKI_SPEED = 560;
-  const MIN_SKI_SPEED = 440;
-  const MAX_SKI_SPEED = 760;
+  const SKI_SPEED = 520;
+  const MIN_SKI_SPEED = 390;
+  const MAX_SKI_SPEED = 710;
+  const MAX_BOOSTED_SKI_SPEED = 890;
   const TERRAIN_BASE_RATIO = 0.25;
   const LANDING_TOLERANCE = 0.92;
   const PERFECT_LANDING_TOLERANCE = 0.32;
-  const BACKFLIP_HOLD_DELAY = 0.18;
+  const BACKFLIP_HOLD_DELAY = 0.22;
+  const BACKFLIP_RAMP_SECONDS = 0.24;
+  const BACKFLIP_ROTATION_SPEED = -10.2;
   const COYOTE_TIME = 0.1;
   const JUMP_BUFFER_TIME = 0.12;
   const SKI_APEX_GRAVITY = 1120;
   const SKI_RISE_GRAVITY = 1420;
   const SKI_FALL_GRAVITY = 1680;
-  const SLOPE_JUMP_BOOST = 180;
+  const SKI_JUMP_SPEED = 705;
+  const SLOPE_JUMP_BOOST = 160;
   const LANDING_COMPRESSION_SECONDS = 0.16;
+  const CRASH_RECOVERY_SECONDS = 1.65;
+  const POST_CRASH_GRACE_SECONDS = 0.72;
+  const PERFECT_BOOST_SECONDS = 1.55;
+  const PERFECT_SHIELD_SECONDS = 1.55;
+  const PERFECT_BOOST_SPEED = 165;
+  const MOUNT_POP_GRACE_SECONDS = 0.22;
   const JUMP_FEATURE_SPACING = 1850;
   const SCENE_FEATURE_SPACING = 2600;
   const SCENE_FEATURE_LENGTH = 690;
+  const HAZARD_KINDS = Object.freeze(['rock', 'snowbank', 'crevasse']);
+  const RIDE_KINDS = Object.freeze(['penguin', 'yeti', 'sled']);
+  const SCENERY_KINDS = Object.freeze(['tree']);
 
   function loadGamePhysics() {
     if (typeof globalThis !== 'undefined' && globalThis.PetGamePhysics) {
@@ -102,6 +115,39 @@
     return value;
   }
 
+  function isHazardKind(kind) {
+    return HAZARD_KINDS.includes(kind);
+  }
+
+  function isRideKind(kind) {
+    return RIDE_KINDS.includes(kind);
+  }
+
+  function isSceneryKind(kind) {
+    return SCENERY_KINDS.includes(kind);
+  }
+
+  function isSceneEntityKind(kind) {
+    return isHazardKind(kind) || isRideKind(kind) || isSceneryKind(kind);
+  }
+
+  function cloneMount(mount) {
+    if (!mount) return null;
+    return {
+      ...mount,
+      passengers: Array.isArray(mount.passengers) ? [...mount.passengers] : undefined
+    };
+  }
+
+  function mountDisplayName(type) {
+    const names = {
+      penguin: '企鹅',
+      yeti: '雪怪',
+      sled: '雪橇'
+    };
+    return names[type] || '搭载物';
+  }
+
   function basePoseForPlayerState(state) {
     const poses = {
       [PlayerState.SKI]: 'move-right',
@@ -151,6 +197,10 @@
       this.deathTimer = 0;
       this.tumbleTimer = 0;
       this.invincibleTimer = 0;
+      this.boostTimer = 0;
+      this.stuntShieldTimer = 0;
+      this.stuntBreaks = 0;
+      this.mountPopGraceTimer = 0;
       this.deathCount = 0;
       this.trickRotation = 0;
       this.lastAirRotation = 0;
@@ -163,8 +213,14 @@
       this.landingCompression = 0;
       this.feedbackParticles = [];
       this.floatingTexts = [];
+      this.clearedObstacles = new Map();
+      this.mount = null;
+      this.mountMessageTimer = 0;
+      this.mountPopTimer = 0;
       this.screenShake = 0;
       this.speedPulse = 0;
+      this.cameraZoom = 1;
+      this.cameraOffsetY = 0;
       this.player = {
         screenX: 175,
         targetScreenX: 175,
@@ -186,21 +242,33 @@
 
     rules() {
       return {
-        version: 4,
+        version: 6,
         fixedHz: 120,
         gravity: 1500,
-        jumpSpeed: 760,
+        jumpSpeed: SKI_JUMP_SPEED,
         gravityProfile: {
           rise: SKI_RISE_GRAVITY,
           apex: SKI_APEX_GRAVITY,
           fall: SKI_FALL_GRAVITY
         },
         slopeJumpBoost: SLOPE_JUMP_BOOST,
-        terrainVersion: 3,
+        terrainVersion: 4,
         speedRange: [MIN_SKI_SPEED, MAX_SKI_SPEED],
+        boostedSpeedRange: [MIN_SKI_SPEED, MAX_BOOSTED_SKI_SPEED],
         controls: ['jump'],
-        obstacles: ['rock', 'snowbank', 'crevasse', 'tree'],
-        features: ['jump-drop', 'cave', 'bridge', 'roof']
+        obstacles: [...HAZARD_KINDS],
+        rideables: [...RIDE_KINDS],
+        scenery: [...SCENERY_KINDS],
+        features: [
+          'jump-drop',
+          'cave',
+          'bridge',
+          'roof',
+          'perfect-flip-boost',
+          'single-hit-shield',
+          'mount-lives',
+          'offscreen-racer-summary'
+        ]
       };
     }
 
@@ -289,7 +357,7 @@
       const playerWorldX = this.distance + this.player.screenX - area.x;
       const takeoffSlope = this.terrainSlope(playerWorldX, this.player.screenX);
       const slopeBoost = clamp(Math.sin(takeoffSlope), 0, 0.72);
-      this.backflipHeld = held;
+      this.backflipHeld = held && this.canBackflip();
       this.jumpHoldTime = 0;
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
@@ -298,7 +366,7 @@
       this.landingCompression = 0;
       this.player.grounded = false;
       this.player.rotation = takeoffSlope;
-      this.player.vy = -760 - slopeBoost * SLOPE_JUMP_BOOST;
+      this.player.vy = -this.jumpSpeedForMount() - slopeBoost * SLOPE_JUMP_BOOST;
       this.physics.setGravity(SKI_RISE_GRAVITY);
       this.syncPhysicsFromPlayer();
       if (slopeBoost > 0.12) {
@@ -309,6 +377,9 @@
       this.completedFlips = 0;
       this.playerState = PlayerState.JUMP_RISE;
       this.emitSnowBurst(this.player.screenX + this.player.width * 0.45, this.player.y + this.player.height, 8, 1);
+      if (held && !this.canBackflip()) {
+        this.emitFloatingText('站立雪怪只能跳', this.player.screenX + this.player.width * 0.5, this.player.y - 18, '#d9fff7');
+      }
     }
 
     receive(event) {
@@ -333,6 +404,10 @@
       this.deathTimer = 0;
       this.tumbleTimer = 0;
       this.invincibleTimer = 0;
+      this.boostTimer = 0;
+      this.stuntShieldTimer = 0;
+      this.stuntBreaks = 0;
+      this.mountPopGraceTimer = 0;
       this.deathCount = 0;
       this.trickRotation = 0;
       this.lastAirRotation = 0;
@@ -345,8 +420,14 @@
       this.landingCompression = 0;
       this.feedbackParticles = [];
       this.floatingTexts = [];
+      this.clearedObstacles = new Map();
+      this.mount = null;
+      this.mountMessageTimer = 0;
+      this.mountPopTimer = 0;
       this.screenShake = 0;
       this.speedPulse = 0;
+      this.cameraZoom = 1;
+      this.cameraOffsetY = 0;
       this.resetPlayer();
     }
 
@@ -380,6 +461,22 @@
       if (this.invincibleTimer > 0) {
         this.invincibleTimer = Math.max(0, this.invincibleTimer - dt);
       }
+      if (this.boostTimer > 0) {
+        this.boostTimer = Math.max(0, this.boostTimer - dt);
+      }
+      if (this.stuntShieldTimer > 0) {
+        this.stuntShieldTimer = Math.max(0, this.stuntShieldTimer - dt);
+        if (this.stuntShieldTimer === 0) this.stuntBreaks = 0;
+      }
+      if (this.mountPopGraceTimer > 0) {
+        this.mountPopGraceTimer = Math.max(0, this.mountPopGraceTimer - dt);
+      }
+      if (this.mountMessageTimer > 0) {
+        this.mountMessageTimer = Math.max(0, this.mountMessageTimer - dt);
+      }
+      if (this.mountPopTimer > 0) {
+        this.mountPopTimer = Math.max(0, this.mountPopTimer - dt);
+      }
 
       if (this.deathTimer > 0) {
         this.deathTimer = Math.max(0, this.deathTimer - dt);
@@ -387,7 +484,15 @@
         this.physics.step(dt);
         this.syncPlayerFromPhysics();
         this.player.rotation += 5.2 * dt;
-        if (this.deathTimer === 0) this.respawnFromTopLeft();
+        const playerWorldX = this.distance + this.player.screenX - area.x;
+        const groundTop = this.terrainY(playerWorldX, this.player.screenX) -
+          this.player.height;
+        if (this.player.y >= groundTop) {
+          this.player.y = groundTop;
+          this.player.vy = 0;
+          this.syncPhysicsFromPlayer();
+        }
+        if (this.deathTimer === 0) this.recoverFromCrash();
       } else if (this.tumbleTimer > 0) {
         this.tumbleTimer = Math.max(0, this.tumbleTimer - dt);
         this.physics.setGravity(1550);
@@ -418,17 +523,12 @@
           this.physics.setGravity(this.skiAirGravity());
           this.physics.step(dt);
           this.syncPlayerFromPhysics();
-          if (this.player.y < area.y + 12) {
-            this.player.y = area.y + 12;
-            if (this.player.vy < 0) this.player.vy = 0;
-            this.syncPhysicsFromPlayer();
-          }
           if (this.backflipHeld) this.jumpHoldTime += dt;
-          const backflipRamp = this.backflipHeld
-            ? clamp((this.jumpHoldTime - BACKFLIP_HOLD_DELAY) / 0.24, 0, 1)
+          const backflipRamp = this.backflipHeld && this.canBackflip()
+            ? clamp((this.jumpHoldTime - BACKFLIP_HOLD_DELAY) / BACKFLIP_RAMP_SECONDS, 0, 1)
             : 0;
-          const activeBackflip = -9.4 * backflipRamp;
-          const naturalForwardTilt = this.player.vy < 0 ? 0.16 : 0.54;
+          const activeBackflip = BACKFLIP_ROTATION_SPEED * backflipRamp;
+          const naturalForwardTilt = this.player.vy < 0 ? 0.12 : 0.46;
           this.player.rotation += (activeBackflip + naturalForwardTilt) * dt;
           this.trackAirTrick();
           this.playerState = this.playerState === PlayerState.RESPAWN_FALL
@@ -472,18 +572,18 @@
       while (this.nextObstacleX < this.distance + area.width + 180) {
         this.spawnObstacle();
       }
+      this.pruneClearedObstacles();
       this.obstacles = this.obstacles.filter((obstacle) =>
         obstacle.worldX > this.distance - 100
       );
 
-      const playerBox = {
-        x: this.player.screenX + 9,
-        y: this.player.y + 8,
-        width: this.player.width - 18,
-        height: this.player.height - 12
-      };
-      if (this.deathTimer > 0 || this.tumbleTimer > 0 || this.invincibleTimer > 0) return;
+      const playerBox = this.playerCollisionBox();
+      if (this.deathTimer > 0 || this.tumbleTimer > 0 ||
+          this.mountPopGraceTimer > 0 ||
+          (this.invincibleTimer > 0 && !this.hasStuntShield())) return;
       for (const obstacle of this.obstacles) {
+        if (this.isObstacleCleared(obstacle)) continue;
+        if (!isHazardKind(obstacle.kind) && !isRideKind(obstacle.kind)) continue;
         const x = area.x + obstacle.worldX - this.distance;
         const y = this.terrainY(obstacle.worldX, x) - obstacle.height;
         if (loadGamePhysics().rectanglesOverlap(
@@ -497,6 +597,16 @@
       }
     }
 
+    playerCollisionBox() {
+      const mountPadding = this.mount ? 5 : 0;
+      return {
+        x: this.player.screenX + 9 - mountPadding,
+        y: this.player.y + 8,
+        width: this.player.width - 18 + mountPadding * 2,
+        height: this.player.height - 12 + (this.mount ? 8 : 0)
+      };
+    }
+
     worldScore() {
       return Math.floor(this.distance / 10 + this.elapsed * 3);
     }
@@ -506,20 +616,199 @@
       const probeWorldX = this.distance + probeScreenX - area.x;
       const slope = this.terrainSlope(probeWorldX, probeScreenX);
       const downhill = clamp(Math.sin(slope) / Math.sin(0.7), -1, 1);
+      const boostRatio = this.boostTimer > 0
+        ? clamp(this.boostTimer / PERFECT_BOOST_SECONDS, 0, 1)
+        : 0;
+      const mountBonus = this.mountSpeedBonus();
+      const boostBonus = this.boostTimer > 0
+        ? PERFECT_BOOST_SPEED * (0.62 + boostRatio * 0.38)
+        : 0;
       const target = clamp(
-        SKI_SPEED + downhill * 145,
+        SKI_SPEED + downhill * 125 + mountBonus + boostBonus,
         MIN_SKI_SPEED,
-        MAX_SKI_SPEED
+        this.boostTimer > 0 || mountBonus > 0 ? MAX_BOOSTED_SKI_SPEED : MAX_SKI_SPEED
       );
-      const response = target > this.speed ? 0.75 : 1.05;
+      const response = target > this.speed ? 0.86 : 1.18;
       this.speed += (target - this.speed) * response * dt;
-      this.speed = clamp(this.speed, MIN_SKI_SPEED, MAX_SKI_SPEED);
+      this.speed = clamp(
+        this.speed,
+        MIN_SKI_SPEED,
+        this.boostTimer > 0 || mountBonus > 0 ? MAX_BOOSTED_SKI_SPEED : MAX_SKI_SPEED
+      );
     }
 
     skiAirGravity() {
       if (this.player.vy > 90) return SKI_FALL_GRAVITY;
       if (Math.abs(this.player.vy) < 150) return SKI_APEX_GRAVITY;
       return SKI_RISE_GRAVITY;
+    }
+
+    canBackflip() {
+      return !(this.mount?.type === 'yeti' && this.mount.form === 'standing');
+    }
+
+    jumpSpeedForMount() {
+      if (!this.mount) return SKI_JUMP_SPEED;
+      if (this.mount.type === 'penguin') return SKI_JUMP_SPEED + 10;
+      if (this.mount.type === 'sled') return SKI_JUMP_SPEED - 42;
+      if (this.mount.type === 'yeti' && this.mount.form === 'standing') {
+        return SKI_JUMP_SPEED - 72;
+      }
+      if (this.mount.type === 'yeti') return SKI_JUMP_SPEED - 18;
+      return SKI_JUMP_SPEED;
+    }
+
+    mountSpeedBonus() {
+      if (!this.mount) return 0;
+      if (this.mount.type === 'penguin') return 34;
+      if (this.mount.type === 'sled') {
+        return 88 + Math.min(2, this.mount.passengers?.length || 0) * 14;
+      }
+      if (this.mount.type === 'yeti') {
+        return this.mount.form === 'standing' ? 18 : 62;
+      }
+      return 0;
+    }
+
+    mountLifeCount() {
+      if (!this.mount) return 0;
+      if (this.mount.type === 'penguin') return 1;
+      if (this.mount.type === 'sled') return 1 + (this.mount.passengers?.length || 0);
+      if (this.mount.type === 'yeti') {
+        return (this.mount.form === 'standing' ? 2 : 1) +
+          (this.mount.passenger === 'penguin' ? 1 : 0);
+      }
+      return 0;
+    }
+
+    canAddSledPassenger(type) {
+      if (!this.mount || this.mount.type !== 'sled') return false;
+      const passengers = this.mount.passengers || [];
+      if (passengers.length >= 2) return false;
+      if (type === 'yeti') return !passengers.includes('yeti');
+      if (type === 'penguin') return true;
+      return false;
+    }
+
+    addMount(kind) {
+      if (kind === 'sled') return this.addSled();
+      if (kind === 'penguin') return this.addPenguin();
+      if (kind === 'yeti') return this.addYeti();
+      return false;
+    }
+
+    addSled() {
+      if (!this.mount) {
+        this.mount = { type: 'sled', passengers: [] };
+        return true;
+      }
+      if (this.mount.type === 'sled') return false;
+      const passenger = this.mount.type === 'penguin' || this.mount.type === 'yeti'
+        ? this.mount.type
+        : null;
+      this.mount = { type: 'sled', passengers: [] };
+      if (passenger && this.canAddSledPassenger(passenger)) {
+        this.mount.passengers.push(passenger);
+      }
+      return true;
+    }
+
+    addPenguin() {
+      if (!this.mount) {
+        this.mount = { type: 'penguin' };
+        return true;
+      }
+      if (this.mount.type === 'sled' && this.canAddSledPassenger('penguin')) {
+        this.mount.passengers.push('penguin');
+        return true;
+      }
+      if (this.mount.type === 'yeti' &&
+          this.mount.form === 'sliding' &&
+          this.mount.passenger !== 'penguin') {
+        this.mount.passenger = 'penguin';
+        return true;
+      }
+      return false;
+    }
+
+    addYeti() {
+      if (!this.mount || this.mount.type === 'penguin') {
+        this.mount = { type: 'yeti', form: 'standing', passenger: null };
+        return true;
+      }
+      if (this.mount.type === 'sled' && this.canAddSledPassenger('yeti')) {
+        this.mount.passengers.push('yeti');
+        return true;
+      }
+      return false;
+    }
+
+    consumeMountLife() {
+      if (!this.mount) return null;
+      if (this.mount.type === 'sled') {
+        const passengers = this.mount.passengers || [];
+        if (passengers.length > 0) {
+          return { removed: passengers.pop(), remaining: cloneMount(this.mount) };
+        }
+        const removed = this.mount.type;
+        this.mount = null;
+        return { removed, remaining: null };
+      }
+      if (this.mount.type === 'yeti') {
+        if (this.mount.form === 'standing') {
+          this.mount.form = 'sliding';
+          this.mount.passenger = null;
+          return { removed: 'yeti-stance', remaining: cloneMount(this.mount) };
+        }
+        if (this.mount.passenger === 'penguin') {
+          this.mount.passenger = null;
+          return { removed: 'penguin', remaining: cloneMount(this.mount) };
+        }
+        const removed = this.mount.type;
+        this.mount = null;
+        return { removed, remaining: null };
+      }
+      const removed = this.mount.type;
+      this.mount = null;
+      return { removed, remaining: null };
+    }
+
+    mountSummary() {
+      if (!this.mount) return null;
+      if (this.mount.type === 'sled') {
+        return {
+          type: 'sled',
+          passengers: [...(this.mount.passengers || [])],
+          lives: this.mountLifeCount()
+        };
+      }
+      if (this.mount.type === 'yeti') {
+        return {
+          type: 'yeti',
+          form: this.mount.form,
+          passenger: this.mount.passenger || null,
+          lives: this.mountLifeCount()
+        };
+      }
+      return { type: this.mount.type, lives: this.mountLifeCount() };
+    }
+
+    mountHudLabel() {
+      if (!this.mount) return '无搭载';
+      if (this.mount.type === 'sled') {
+        const passengers = this.mount.passengers || [];
+        const passengerLabel = passengers.length
+          ? passengers.map(mountDisplayName).join('+')
+          : '空座';
+        return `雪橇 ${passengerLabel}`;
+      }
+      if (this.mount.type === 'yeti') {
+        const form = this.mount.form === 'standing' ? '站立' : '滑行';
+        return this.mount.passenger === 'penguin'
+          ? `${form}雪怪+企鹅`
+          : `${form}雪怪`;
+      }
+      return mountDisplayName(this.mount.type);
     }
 
     trackAirTrick() {
@@ -545,10 +834,15 @@
         };
         this.landingMessageTimer = 1.2;
         this.emitLandingFeedback(perfect, flips);
-        if (perfect) {
+        if (perfect && flips > 0) {
+          this.boostTimer = PERFECT_BOOST_SECONDS;
+          this.stuntShieldTimer = PERFECT_SHIELD_SECONDS;
+          this.stuntBreaks = 1;
           this.speedPulse = Math.min(1, this.speedPulse + 0.38 + flips * 0.12);
-          this.screenShake = Math.max(this.screenShake, 0.05);
-          this.emitFloatingText('提速!', this.player.screenX + this.player.width * 0.5, this.player.y - 34, '#fff4a8');
+          this.screenShake = Math.max(this.screenShake, 0.06);
+          this.emitFloatingText('完美空翻!', this.player.screenX + this.player.width * 0.5, this.player.y - 34, '#fff4a8');
+        } else if (perfect) {
+          this.speedPulse = Math.min(1, this.speedPulse + 0.18);
         }
         this.player.rotation = slope;
         this.playerState = PlayerState.LAND;
@@ -565,7 +859,7 @@
     }
 
     beginTumble(reason = 'stumble') {
-      if (this.tumbleTimer > 0 || this.deathTimer > 0 || this.invincibleTimer > 0) return;
+      if (this.tumbleTimer > 0 || this.deathTimer > 0) return;
       this.tumbleTimer = reason === 'snowbank' ? 0.55 : 0.85;
       this.playerState = PlayerState.TUMBLE;
       this.player.vy = -90;
@@ -589,9 +883,21 @@
     }
 
     hitObstacle(obstacle) {
-      if (obstacle.kind === 'tree') return;
-      if (obstacle.kind === 'snowbank') {
-        this.beginTumble('snowbank');
+      if (this.isObstacleCleared(obstacle)) return;
+      if (isRideKind(obstacle.kind)) {
+        this.collectRide(obstacle);
+        return;
+      }
+      if (!isHazardKind(obstacle.kind)) return;
+      if (this.hasStuntShield()) {
+        this.breakObstacle(obstacle, 'shield');
+        this.consumeStuntShield();
+        return;
+      }
+      this.breakObstacle(obstacle, 'hit');
+      const mountLoss = this.consumeMountLife();
+      if (mountLoss) {
+        this.resolveMountHit(mountLoss);
         return;
       }
       this.beginDeath();
@@ -599,10 +905,10 @@
 
     beginDeath() {
       if (this.deathTimer > 0 || this.invincibleTimer > 0) return;
-      this.deathTimer = 1.15;
+      this.deathTimer = CRASH_RECOVERY_SECONDS;
       this.deathCount += 1;
       this.playerState = PlayerState.HIT;
-      this.player.vy = -180;
+      this.player.vy = -150;
       this.player.grounded = false;
       this.physics.setGravity(1500);
       this.syncPhysicsFromPlayer();
@@ -617,13 +923,109 @@
       this.trickRotation = 0;
       this.completedFlips = 0;
       this.screenShake = 0.3;
+      this.boostTimer = 0;
+      this.stuntShieldTimer = 0;
+      this.stuntBreaks = 0;
+      this.speed = Math.max(MIN_SKI_SPEED, this.speed * 0.72);
       this.emitImpact(this.player.screenX + this.player.width * 0.5, this.player.y + this.player.height * 0.5);
-      this.emitFloatingText('撞击!', this.player.screenX + this.player.width * 0.5, this.player.y - 12, '#ffd0c0');
+      this.emitFloatingText('摔倒!', this.player.screenX + this.player.width * 0.5, this.player.y - 12, '#ffd0c0');
       this.onPlayerDeath({
         score: this.score,
         distance: this.distance,
         deathCount: this.deathCount
       });
+    }
+
+    recoverFromCrash() {
+      const area = this.viewport();
+      const playerWorldX = this.distance + this.player.screenX - area.x;
+      const groundTop = this.terrainY(playerWorldX, this.player.screenX) -
+        this.player.height;
+      this.player.y = groundTop;
+      this.player.vy = 0;
+      this.player.grounded = true;
+      this.player.rotation = this.terrainSlope(playerWorldX, this.player.screenX);
+      this.playerState = PlayerState.SKI;
+      this.invincibleTimer = POST_CRASH_GRACE_SECONDS;
+      this.coyoteTimer = COYOTE_TIME;
+      this.syncPhysicsFromPlayer();
+    }
+
+    hasStuntShield() {
+      return this.stuntShieldTimer > 0 && this.stuntBreaks > 0;
+    }
+
+    consumeStuntShield() {
+      this.stuntBreaks = 0;
+      this.stuntShieldTimer = 0;
+      this.boostTimer = 0;
+      this.speedPulse = Math.min(1, this.speedPulse + 0.28);
+      this.screenShake = Math.max(this.screenShake, 0.16);
+      this.emitFloatingText('撞碎!', this.player.screenX + this.player.width * 0.5, this.player.y - 18, '#fff4a8');
+    }
+
+    resolveMountHit(mountLoss) {
+      this.mountPopGraceTimer = MOUNT_POP_GRACE_SECONDS;
+      this.mountPopTimer = 0.42;
+      this.speed = Math.max(MIN_SKI_SPEED, this.speed * 0.86);
+      this.screenShake = Math.max(this.screenShake, 0.18);
+      this.speedPulse = Math.max(0, this.speedPulse - 0.2);
+      this.combo = 0;
+      const label = mountLoss.removed === 'yeti-stance'
+        ? '雪怪卧倒!'
+        : `${mountDisplayName(mountLoss.removed)}脱离!`;
+      this.emitImpact(this.player.screenX + this.player.width * 0.5, this.player.y + this.player.height * 0.72);
+      this.emitFloatingText(label, this.player.screenX + this.player.width * 0.5, this.player.y - 18, '#d9fff7');
+    }
+
+    collectRide(obstacle) {
+      this.clearObstacle(obstacle, 'ride');
+      const added = this.addMount(obstacle.kind);
+      this.mountMessageTimer = 1.3;
+      this.speedPulse = Math.min(1, this.speedPulse + 0.26);
+      this.screenShake = Math.max(this.screenShake, 0.04);
+      this.emitSnowBurst(
+        this.player.screenX + this.player.width * 0.5,
+        this.player.y + this.player.height,
+        12,
+        1.05
+      );
+      this.emitFloatingText(
+        added ? `搭上${mountDisplayName(obstacle.kind)}!` : '座位已满',
+        this.player.screenX + this.player.width * 0.5,
+        this.player.y - 22,
+        added ? '#d9fff7' : '#fff4a8'
+      );
+      if (added) this.trickScore += 35;
+    }
+
+    breakObstacle(obstacle, reason) {
+      this.clearObstacle(obstacle, reason);
+      const area = this.viewport();
+      const x = area.x + obstacle.worldX - this.distance + obstacle.width * 0.5;
+      const y = this.terrainY(obstacle.worldX, area.x + obstacle.worldX - this.distance) -
+        obstacle.height * 0.45;
+      this.emitObstacleBreak(x, y, obstacle.kind, reason);
+    }
+
+    clearObstacle(obstacle, reason) {
+      if (!obstacle || !Number.isInteger(obstacle.id)) return;
+      this.clearedObstacles.set(obstacle.id, {
+        reason,
+        worldX: obstacle.worldX
+      });
+    }
+
+    isObstacleCleared(obstacle) {
+      return Boolean(obstacle && this.clearedObstacles.has(obstacle.id));
+    }
+
+    pruneClearedObstacles() {
+      for (const [id, cleared] of this.clearedObstacles) {
+        if (!cleared || cleared.worldX < this.distance - 320) {
+          this.clearedObstacles.delete(id);
+        }
+      }
     }
 
     respawnFromTopLeft() {
@@ -658,13 +1060,17 @@
 
     spawnObstacle() {
       const roll = this.random();
-      const kind = roll > 0.76
-        ? 'tree'
-        : roll > 0.52
-          ? 'snowbank'
-          : roll > 0.3
-            ? 'crevasse'
-            : 'rock';
+      const kind = roll > 0.91
+        ? 'sled'
+        : roll > 0.83
+          ? (this.random() > 0.54 ? 'yeti' : 'penguin')
+          : roll > 0.66
+            ? 'tree'
+            : roll > 0.45
+              ? 'snowbank'
+              : roll > 0.24
+                ? 'crevasse'
+                : 'rock';
       const variant = Math.floor(this.random() * 6);
       const size = this.obstacleSize(kind, variant);
       this.obstacles.push({
@@ -675,11 +1081,22 @@
         width: size.width,
         height: size.height
       });
-      const reactionTime = 1.25 + this.random() * 1.05;
-      this.nextObstacleX += Math.max(430, this.speed * reactionTime);
+      const reactionTime = isRideKind(kind)
+        ? 1.65 + this.random() * 1.15
+        : 1.28 + this.random() * 1.02;
+      this.nextObstacleX += Math.max(isRideKind(kind) ? 520 : 430, this.speed * reactionTime);
     }
 
     obstacleSize(kind, variant = 0) {
+      if (kind === 'penguin') {
+        return { width: variant % 3 === 1 ? 50 : 42, height: variant % 3 === 2 ? 48 : 42 };
+      }
+      if (kind === 'yeti') {
+        return { width: variant % 3 === 1 ? 76 : 66, height: variant % 3 === 2 ? 84 : 74 };
+      }
+      if (kind === 'sled') {
+        return { width: variant % 3 === 2 ? 108 : 94, height: variant % 3 === 1 ? 46 : 40 };
+      }
       if (kind === 'tree') {
         return { width: variant % 3 === 2 ? 56 : 42, height: variant % 3 === 1 ? 94 : 78 };
       }
@@ -695,6 +1112,19 @@
     updateFeedback(dt) {
       this.screenShake = Math.max(0, this.screenShake - dt);
       this.landingCompressionTimer = Math.max(0, this.landingCompressionTimer - dt);
+      const speedZoom = clamp((this.speed - SKI_SPEED) / (MAX_BOOSTED_SKI_SPEED - SKI_SPEED), 0, 1);
+      const targetZoom = clamp(1 - speedZoom * 0.11 - (this.boostTimer > 0 ? 0.045 : 0), 0.84, 1);
+      this.cameraZoom += (targetZoom - this.cameraZoom) * Math.min(1, dt * 2.8);
+      const area = this.viewport();
+      const topComfort = area.y + Math.min(112, area.height * 0.18);
+      const highAirTarget = !this.player.grounded &&
+        this.deathTimer === 0 &&
+        this.tumbleTimer === 0
+        ? clamp(topComfort - this.player.y, 0, area.height * 0.28)
+        : 0;
+      const cameraResponse = highAirTarget > this.cameraOffsetY ? 7.5 : 3.4;
+      this.cameraOffsetY += (highAirTarget - this.cameraOffsetY) *
+        Math.min(1, dt * cameraResponse);
       if (this.state === GameState.PLAYING &&
           this.player.grounded &&
           this.deathTimer === 0 &&
@@ -794,6 +1224,31 @@
       }
     }
 
+    emitObstacleBreak(x, y, kind, reason) {
+      const palette = kind === 'tree'
+        ? ['#7b4a2d', '#2f8b6e', '#f1fbff']
+        : kind === 'snowbank'
+          ? ['#ffffff', '#d5f4ff', '#92cfe4']
+          : kind === 'crevasse'
+            ? ['#7dd7ff', '#23638b', '#e9fbff']
+            : ['#647887', '#bcd6df', '#4b5d67'];
+      for (let index = 0; index < 24; index += 1) {
+        const angle = -Math.PI + (Math.PI * 1.35 * index) / 23;
+        const speed = 80 + (index % 7) * 18 + (reason === 'shield' ? 38 : 0);
+        this.feedbackParticles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed - this.speed * 0.16,
+          vy: Math.sin(angle) * speed - 28,
+          radius: 2.2 + (index % 4),
+          color: palette[index % palette.length],
+          age: 0,
+          life: 0.48 + (index % 3) * 0.05,
+          gravity: 190
+        });
+      }
+    }
+
     emitFloatingText(text, x, y, color) {
       this.floatingTexts.push({ text, x, y, color, age: 0, life: 1 });
     }
@@ -865,12 +1320,16 @@
       sky.addColorStop(1, 'rgba(222, 246, 255, 0.06)');
       ctx.fillStyle = sky;
       ctx.fillRect(area.x, area.y, area.width, area.height);
+
+      ctx.save();
+      this.applyCamera(ctx, area);
       this.drawMountains(ctx, area);
       this.drawSpeedLines(ctx, area);
       this.drawSceneFeatures(ctx, area);
       this.drawTerrain(ctx, area);
 
       for (const obstacle of this.obstacles) {
+        if (this.isObstacleCleared(obstacle)) continue;
         const x = area.x + obstacle.worldX - this.distance;
         if (x < area.x - 80 || x > area.x + area.width + 80) continue;
         const ground = this.terrainY(obstacle.worldX, x);
@@ -896,8 +1355,9 @@
       if (this.invincibleTimer > 0 && this.deathTimer === 0) {
         ctx.globalAlpha = Math.floor(this.invincibleTimer * 10) % 2 === 0 ? 0.38 : 1;
       }
-      this.drawSkiBoard(ctx);
-      ctx.imageSmoothingEnabled = false;
+      if (this.mount) this.drawRideMount(ctx);
+      else this.drawSkiBoard(ctx);
+      ctx.imageSmoothingEnabled = true;
       const image = this.resolvePose(
         this.playerState,
         basePoseForPlayerState(this.playerState)
@@ -912,9 +1372,10 @@
         );
       }
       ctx.restore();
+      ctx.restore();
 
       ctx.fillStyle = 'rgba(20, 42, 58, 0.82)';
-      ctx.fillRect(area.x + 18, area.y + 18, 250, 70);
+      ctx.fillRect(area.x + 18, area.y + 18, 292, 82);
       ctx.fillStyle = '#effbff';
       ctx.font = 'bold 18px "Microsoft YaHei UI", sans-serif';
       ctx.fillText(
@@ -924,13 +1385,25 @@
       );
       ctx.font = '13px "Microsoft YaHei UI", sans-serif';
       const message = this.state === GameState.READY
-        ? '按住空格出发并后空翻'
+        ? '空格起跳 · 长按空翻'
         : this.deathTimer > 0
-          ? '撞到岩石 · 正在复活…'
-          : this.invincibleTimer > 0
-            ? `复活无敌 ${this.invincibleTimer.toFixed(1)} 秒`
-            : '按住空格后空翻 · 松开自然前倾 · Esc 退出';
+          ? '撞碎障碍 · 正在爬起…'
+          : this.hasStuntShield()
+            ? `完美空翻加速 · 可撞碎 ${this.stuntBreaks} 个`
+            : this.mount
+              ? `${this.mountHudLabel()} · 生命 ${this.mountLifeCount()}`
+              : '短按跳跃 · 长按后空翻 · Esc 退出';
       ctx.fillText(message, area.x + 32, area.y + 72);
+      if (this.boostTimer > 0 || this.mountMessageTimer > 0) {
+        ctx.fillStyle = this.boostTimer > 0 ? '#fff4a8' : '#d9fff7';
+        ctx.fillText(
+          this.boostTimer > 0
+            ? `速度 ${(this.speed / SKI_SPEED).toFixed(1)}x · 镜头拉远`
+            : this.mountHudLabel(),
+          area.x + 32,
+          area.y + 92
+        );
+      }
       if (this.landingMessageTimer > 0 && this.lastLanding) {
         ctx.font = 'bold 17px "Microsoft YaHei UI", sans-serif';
         ctx.fillStyle = this.lastLanding.kind === 'perfect'
@@ -945,9 +1418,35 @@
             : this.lastLanding.kind === 'snowbank'
               ? '雪堆绊倒'
               : '落地失衡';
-        ctx.fillText(label, area.x + 32, area.y + 98);
+        ctx.fillText(label, area.x + 32, area.y + 122);
       }
       ctx.restore();
+    }
+
+    cameraFocus(area) {
+      return {
+        x: area.x + area.width * 0.36,
+        y: area.y + area.height * 0.52
+      };
+    }
+
+    applyCamera(ctx, area) {
+      if (this.cameraZoom >= 0.997 && this.cameraOffsetY <= 0.1) return;
+      const focus = this.cameraFocus(area);
+      ctx.translate(0, this.cameraOffsetY);
+      ctx.translate(focus.x, focus.y);
+      ctx.scale(this.cameraZoom, this.cameraZoom);
+      ctx.translate(-focus.x, -focus.y);
+    }
+
+    cameraPoint(x, y) {
+      const area = this.viewport();
+      if (this.cameraZoom >= 0.997 && this.cameraOffsetY <= 0.1) return { x, y };
+      const focus = this.cameraFocus(area);
+      return {
+        x: focus.x + (x - focus.x) * this.cameraZoom,
+        y: focus.y + (y - focus.y) * this.cameraZoom + this.cameraOffsetY
+      };
     }
 
     drawSpeedLines(ctx, area) {
@@ -988,6 +1487,151 @@
       ctx.fillStyle = 'rgba(91, 31, 24, 0.28)';
       ctx.beginPath();
       ctx.roundRect(x + 6, y + height - 2, width - 12, 2, 1);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawRideMount(ctx) {
+      ctx.save();
+      const pop = this.mountPopTimer > 0
+        ? Math.sin(this.mountPopTimer * 38) * this.mountPopTimer * 0.05
+        : 0;
+      ctx.translate(0, 35);
+      ctx.rotate(pop);
+      if (this.mount.type === 'sled') {
+        this.drawSledBody(ctx, 0, 4, 1);
+        const passengers = this.mount.passengers || [];
+        passengers.forEach((type, index) => {
+          const x = passengers.length === 1 ? 0 : index === 0 ? -18 : 18;
+          if (type === 'yeti') {
+            this.drawYeti(ctx, x, -26, 0.45, 'seated');
+          }
+          else this.drawPenguin(ctx, x, -22, 0.55);
+        });
+      } else if (this.mount.type === 'yeti') {
+        if (this.mount.form === 'standing') {
+          this.drawYeti(ctx, -4, -24, 0.74, 'standing');
+        } else {
+          this.drawYeti(ctx, -2, -4, 0.72, 'sliding');
+          if (this.mount.passenger === 'penguin') {
+            this.drawPenguin(ctx, 22, -22, 0.5);
+          }
+        }
+      } else {
+        this.drawPenguin(ctx, 0, -7, 0.88);
+      }
+      ctx.restore();
+    }
+
+    drawSledBody(ctx, x, y, scale = 1) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(scale, scale);
+      ctx.fillStyle = '#b54535';
+      ctx.beginPath();
+      ctx.roundRect(-50, -18, 100, 24, 10);
+      ctx.fill();
+      ctx.fillStyle = '#f2c56d';
+      ctx.beginPath();
+      ctx.roundRect(-38, -23, 72, 8, 4);
+      ctx.fill();
+      ctx.strokeStyle = '#733223';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-48, 7);
+      ctx.quadraticCurveTo(-54, 16, -40, 18);
+      ctx.lineTo(43, 18);
+      ctx.quadraticCurveTo(57, 16, 49, 7);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawPenguin(ctx, x, y, scale = 1) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(scale, scale);
+      ctx.fillStyle = '#22313f';
+      ctx.beginPath();
+      ctx.ellipse(0, -20, 22, 30, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f3fbff';
+      ctx.beginPath();
+      ctx.ellipse(2, -15, 14, 21, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f6a33b';
+      ctx.beginPath();
+      ctx.moveTo(17, -25);
+      ctx.lineTo(31, -20);
+      ctx.lineTo(17, -16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#101820';
+      ctx.beginPath();
+      ctx.arc(7, -29, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ef8f2e';
+      ctx.beginPath();
+      ctx.ellipse(-8, 9, 10, 4, -0.12, 0, Math.PI * 2);
+      ctx.ellipse(11, 9, 10, 4, 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawYeti(ctx, x, y, scale = 1, form = 'standing') {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(scale, scale);
+      if (form === 'sliding') {
+        ctx.rotate(-0.08);
+        ctx.fillStyle = '#e9f7fb';
+        ctx.beginPath();
+        ctx.roundRect(-42, -22, 84, 34, 16);
+        ctx.fill();
+        ctx.fillStyle = '#b6d9e6';
+        ctx.beginPath();
+        ctx.roundRect(-28, -12, 46, 14, 7);
+        ctx.fill();
+        ctx.fillStyle = '#2f5263';
+        ctx.beginPath();
+        ctx.arc(18, -12, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#d7eef5';
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-34, 10);
+        ctx.lineTo(28, 13);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+      ctx.fillStyle = '#eef9fd';
+      ctx.beginPath();
+      ctx.ellipse(0, -30, 25, 34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#c6e1ea';
+      ctx.beginPath();
+      ctx.ellipse(0, -25, 15, 19, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#e3f5fa';
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-20, -24);
+      ctx.lineTo(-34, -8);
+      ctx.moveTo(20, -24);
+      ctx.lineTo(35, -10);
+      ctx.stroke();
+      ctx.fillStyle = '#2f5263';
+      ctx.beginPath();
+      ctx.arc(-7, -35, 2.7, 0, Math.PI * 2);
+      ctx.arc(7, -35, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#8db7c5';
+      ctx.beginPath();
+      ctx.roundRect(-14, 0, 11, 20, 5);
+      ctx.roundRect(3, 0, 11, 20, 5);
       ctx.fill();
       ctx.restore();
     }
@@ -1121,6 +1765,24 @@
       ctx.rotate(slope);
       const left = -width * 0.5;
 
+      if (obstacle.kind === 'penguin') {
+        this.drawPenguin(ctx, 0, 0, 0.78);
+        ctx.restore();
+        return;
+      }
+
+      if (obstacle.kind === 'yeti') {
+        this.drawYeti(ctx, 0, 4, 0.7, 'standing');
+        ctx.restore();
+        return;
+      }
+
+      if (obstacle.kind === 'sled') {
+        this.drawSledBody(ctx, 0, -2, 0.86);
+        ctx.restore();
+        return;
+      }
+
       if (obstacle.kind === 'tree') {
         ctx.globalAlpha = 0.72;
         ctx.fillStyle = '#6b4229';
@@ -1246,24 +1908,37 @@
     }
 
     publicPose() {
+      const center = this.cameraPoint(
+        this.player.screenX + this.player.width / 2,
+        this.player.y + this.player.height / 2
+      );
       return {
         scenePose: this.playerState,
         basePose: basePoseForPlayerState(this.playerState),
         transform: {
-          x: this.player.screenX + this.player.width / 2,
-          y: this.player.y + this.player.height / 2,
+          x: center.x,
+          y: center.y,
           vx: 0,
           vy: this.player.vy,
           rotation: this.playerState === PlayerState.HIT
             ? this.player.rotation + 0.8
             : this.player.rotation,
           direction: 1,
-          width: this.player.width,
-          height: this.player.height,
+          width: this.player.width * this.cameraZoom,
+          height: this.player.height * this.cameraZoom,
           opacity: this.invincibleTimer > 0 &&
             Math.floor(this.invincibleTimer * 10) % 2 === 0
             ? 0.38
             : 1
+        },
+        gameplay: {
+          distance: Math.floor(this.distance),
+          speed: Math.round(this.speed),
+          score: this.score,
+          combo: this.combo,
+          boost: this.boostTimer > 0,
+          shieldBreaks: this.stuntBreaks,
+          mount: this.mountSummary()
         }
       };
     }
@@ -1306,7 +1981,7 @@
       for (const obstacle of snapshot.obstacles) {
         if (!obstacle ||
             !Number.isInteger(obstacle.id) ||
-            !['tree', 'rock', 'snowbank', 'crevasse'].includes(obstacle.kind) ||
+            !isSceneEntityKind(obstacle.kind) ||
             (obstacle.variant !== undefined &&
               (!Number.isInteger(Number(obstacle.variant)) ||
                 Number(obstacle.variant) < 0 ||
@@ -1323,11 +1998,21 @@
         obstacles.push({ ...obstacle });
       }
       const wasFresh = this.sceneTick === 0 && this.state === GameState.READY;
+      const preserveLocalPace = !wasFresh && (
+        this.boostTimer > 0 ||
+        this.mount ||
+        this.deathTimer > 0 ||
+        this.tumbleTimer > 0
+      );
       this.sceneTick = snapshot.sceneTick;
       this.state = snapshot.gameState;
       this.elapsed = snapshot.elapsed;
-      this.distance = snapshot.distance;
-      this.speed = snapshot.speed;
+      this.distance = preserveLocalPace
+        ? Math.max(this.distance, snapshot.distance)
+        : snapshot.distance;
+      this.speed = preserveLocalPace
+        ? Math.max(this.speed, snapshot.speed)
+        : snapshot.speed;
       this.nextObstacleX = snapshot.nextObstacleX;
       this.obstacleSerial = snapshot.obstacleSerial;
       this.obstacles = obstacles;
@@ -1335,6 +2020,7 @@
       this.score = this.worldScore() + this.trickScore;
       this.accumulator = 0;
       if (wasFresh) {
+        this.clearedObstacles.clear();
         this.resetPlayer();
         this.invincibleTimer = 3;
       } else if (this.player.grounded && this.deathTimer === 0) {
@@ -1359,9 +2045,16 @@
         deathTimer: this.deathTimer,
         tumbleTimer: this.tumbleTimer,
         invincibleTimer: this.invincibleTimer,
+        boostTimer: this.boostTimer,
+        stuntShieldTimer: this.stuntShieldTimer,
+        stuntBreaks: this.stuntBreaks,
+        mountPopGraceTimer: this.mountPopGraceTimer,
         deathCount: this.deathCount,
         combo: this.combo,
         trickScore: this.trickScore,
+        mount: this.mountSummary(),
+        cameraZoom: this.cameraZoom,
+        cameraOffsetY: this.cameraOffsetY,
         completedFlips: this.completedFlips,
         lastLanding: this.lastLanding && { ...this.lastLanding },
         speedPulse: this.speedPulse,
