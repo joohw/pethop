@@ -47,6 +47,14 @@ test('remote scene rendering resolves the scene pose before the generic base pos
   assert.match(source, /resolvePetPoseAnimation\(\s*remote\.profileStates,\s*remote\.animations,\s*scenePose,\s*basePose,\s*'idle'\s*\)/);
 });
 
+test('remote animation resolution runs in the global update for every active scene', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, '..', 'src', 'renderer.js'),
+    'utf8'
+  );
+  assert.match(source, /function updateRemotePresentations\(dt, now\)\s*\{[\s\S]*?remotePetSystem\.update\(dt\);[\s\S]*?for \(const remote of remotePets\.values\(\)\) syncRemoteActiveCollider\(remote\);/);
+});
+
 test('offscreen player indicators use camera bounds and world-space distance', () => {
   const viewport = { x: 0, y: 0, width: 800, height: 600 };
   const localTransform = { x: 400, y: 300 };

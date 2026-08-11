@@ -2284,6 +2284,10 @@
   function updateRemotePresentations(dt, now) {
     updateDevelopmentSceneBot(now);
     remotePetSystem.update(dt);
+    // Remote scene poses arrive through the global multiplayer playback path.
+    // Refresh their resolved animation in every scene, not only during the
+    // default desktop physics tick.
+    for (const remote of remotePets.values()) syncRemoteActiveCollider(remote);
     previewRemoteGrab();
 
     for (let index = interactionParticles.length - 1; index >= 0; index -= 1) {
@@ -2324,7 +2328,6 @@
     const grabActiveBeforeUpdate = Boolean(remoteGrab);
     fsm.tick(dt);
     syncActivePetCollider();
-    for (const remote of remotePets.values()) syncRemoteActiveCollider(remote);
     pet.squish = Math.max(0, pet.squish - dt * 4.7);
     if (remoteGrab) {
       updateRemoteGrab(dt);
@@ -2679,6 +2682,10 @@
       x: remote.x,
       y: remote.y,
       presentationMode: remote.presentationMode,
+      scenePose: remote.scenePose || null,
+      basePose: remote.basePose || null,
+      animationName: remote.animationName || null,
+      animationCount: remote.animations?.size || 0,
       space: remote.space ? { u: remote.space.u, v: remote.space.v } : null
     }));
     window.__petDebug.petCollisionEngine = true;
