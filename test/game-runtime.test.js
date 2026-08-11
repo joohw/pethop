@@ -1085,6 +1085,45 @@ test('runner ignores and clears departed actors when choosing a respawn leader',
   assert.equal(runtime.respawnWorldXFor('host-pet'), null);
 });
 
+test('authority accepts a rejoined actor with a fresh sequence and checkpoints it immediately', () => {
+  const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
+  const events = [];
+  const registry = new GameRegistry();
+  registry.register('runner', (options) => new RunnerGame({ ...options, viewport }));
+  const runtime = new GameModeRuntime({
+    registry,
+    localPetId: 'host-pet',
+    publish: (event) => events.push(event)
+  });
+  runtime.start('runner', {
+    sessionId: 'rejoin-sequence-reset',
+    seed: 23,
+    announce: false
+  });
+  const event = (kind, seq, payload = {}) => ({
+    gameId: 'runner',
+    sessionId: 'rejoin-sequence-reset',
+    actorPetId: 'guest-pet',
+    actorOwnerId: 'guest-owner',
+    kind,
+    seq,
+    payload
+  });
+
+  assert.equal(runtime.receive(event('session.join', 1)), true);
+  assert.equal(runtime.active.authorityActors.has('guest-pet'), true);
+  assert.equal(events.at(-1).kind, 'checkpoint');
+
+  assert.equal(runtime.receive(event('session.end', 2)), true);
+  assert.equal(runtime.active.remoteEventSeq.has('guest-pet'), false);
+  assert.equal(runtime.active.authorityActors.has('guest-pet'), false);
+
+  assert.equal(runtime.receive(event('session.join', 1)), true);
+  assert.equal(runtime.active.authorityActors.has('guest-pet'), true);
+  assert.equal(events.filter((entry) => entry.kind === 'checkpoint').length, 2);
+  assert.ok(events.at(-1).payload.actors.some((actor) => actor.petId === 'guest-pet'));
+});
+
 test('runner actor state preserves an in-progress respawn camera transition', () => {
   const viewport = () => ({ x: 0, y: 0, width: 1280, height: 720 });
   const host = new RunnerGame({

@@ -1025,12 +1025,19 @@
         this.active.participants.delete(event.actorPetId);
         this.active.authorityActors.delete(event.actorPetId);
         this.active.latestAuthorityActors.delete(event.actorPetId);
+        // A fresh game runtime restarts its local sequence at one. Forget the
+        // departed actor's sequence gate so its next session.join is accepted.
+        this.active.remoteEventSeq.delete(actorKey);
         return true;
       }
       if (event.kind === 'session.join') {
         this.active.participants.add(event.actorPetId);
         if (this.isAuthority()) {
           this.ensureAuthorityActor(event.actorPetId, event.actorOwnerId);
+          // Let a rejoining participant recover the authoritative world and
+          // its newly created actor immediately instead of waiting a full
+          // checkpoint interval.
+          this.publishCheckpoint();
         }
         return true;
       }
