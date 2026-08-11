@@ -76,17 +76,20 @@ function assertDirectoryPet(manifest, root) {
   }
 }
 
-function assertV5Animation(animation, root, label) {
+function assertV5Animation(animation, root, label, shapes) {
   assert.ok(animation.frames.length > 0, `${label} must contain frames`);
   assert.ok(animation.fps > 0);
   assert.ok(['loop', 'once', 'once-hold'].includes(animation.playback));
   for (const frame of animation.frames) {
     assert.equal(typeof frame.image, 'string');
-    assert.ok(['ellipse', 'polygon'].includes(frame.collider?.type));
     const framePath = path.resolve(root, frame.image);
     assert.equal(path.relative(root, framePath).startsWith('..'), false);
     assert.deepEqual(readWebpSize(framePath), { width: 192, height: 208 });
     assert.ok(fs.statSync(framePath).size <= 2 * 1024 * 1024);
+  }
+  assert.ok(animation.collisionTrack.length > 0);
+  for (const keyframe of animation.collisionTrack) {
+    if (keyframe.enabled !== false) assert.ok(['ellipse', 'polygon'].includes(shapes[keyframe.shape]?.type));
   }
 }
 
@@ -102,7 +105,7 @@ function assertV5Pet(manifest, root) {
   for (const [name, action] of Object.entries(manifest.actions)) {
     assert.ok(action.directions.right, `${name} must provide right`);
     for (const [direction, animation] of Object.entries(action.directions)) {
-      assertV5Animation(animation, root, `${name}-${direction}`);
+      assertV5Animation(animation, root, `${name}-${direction}`, manifest.collisionShapes);
     }
   }
 }
@@ -111,7 +114,9 @@ function frameColliders(manifest) {
   if (manifest.formatVersion === 5) {
     return Object.entries(manifest.actions).flatMap(([actionName, action]) =>
       Object.values(action.directions).flatMap((animation) =>
-        animation.frames.map((frame) => ({ actionName, collider: frame.collider }))
+        animation.collisionTrack
+          .filter((keyframe) => keyframe.enabled !== false)
+          .map((keyframe) => ({ actionName, collider: manifest.collisionShapes[keyframe.shape] }))
       )
     );
   }

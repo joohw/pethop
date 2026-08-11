@@ -686,9 +686,10 @@ function petManagementEntry(profile, kind, selected, removable = false) {
         flipX: Boolean(definition.flipX),
         dataUrl: definition.frameDataUrls[0],
         frameDataUrls: definition.frameDataUrls.slice(),
-        frameColliders: definition.frameColliders.map((collider) =>
-          JSON.parse(JSON.stringify(collider))
-        )
+        collisionShapes: profile.pet.collisionShapes || {},
+        collisionTrack: Array.isArray(definition.collisionTrack)
+          ? definition.collisionTrack.map((keyframe) => ({ ...keyframe }))
+          : []
       };
     }
     let resolved = definition;
@@ -1518,8 +1519,7 @@ function createOverlay() {
             const listedDefaultPet = listedPets.find((pet) => pet.key === 'built-in:orange-owl');
             const previewPayloadReady =
               listedDefaultPet?.previewAnimation?.frameDataUrls?.length > 1 &&
-              listedDefaultPet.previewAnimation.frameColliders?.length ===
-                listedDefaultPet.previewAnimation.frameDataUrls.length;
+              listedDefaultPet.previewAnimation.collisionTrack?.length > 0;
             const firstPetCard = document.querySelector('.pet-card');
             const firstPetPreview = firstPetCard?.querySelector('.pet-preview');
             const initialPreviewFrame = firstPetPreview?.style.backgroundImage;
@@ -2339,7 +2339,9 @@ function normalizeDirectoryPetProfile(manifest, manifestLabel, loadResource, bun
       playback: animation.playback,
       frames: frameDataUrls.map((_, index) => index),
       frameDataUrls,
-      frameColliders: animation.frameColliders,
+      ...(Array.isArray(animation.collisionTrack)
+        ? { collisionTrack: animation.collisionTrack }
+        : { frameColliders: animation.frameColliders || [] }),
       flipX: Boolean(animation.flipX),
       ...(animation.source ? { source: animation.source } : {})
     };
@@ -2364,6 +2366,7 @@ function normalizeDirectoryPetProfile(manifest, manifestLabel, loadResource, bun
         anchor: normalized.grid?.anchor || { x: 0.5, y: 0.9 }
       },
       animations,
+      collisionShapes: normalized.collisionShapes || {},
       states: normalized.states,
       defaultAnimation: 'idle',
       wireProfile: {
@@ -2371,7 +2374,7 @@ function normalizeDirectoryPetProfile(manifest, manifestLabel, loadResource, bun
         id,
         name,
         ...(formatVersion === PET_PACKAGE_FORMAT_VERSION
-          ? { grid: normalized.grid, actions: manifest.actions }
+          ? { grid: normalized.grid, collisionShapes: manifest.collisionShapes, actions: manifest.actions }
           : { states: manifest.states }),
         defaultAnimation: 'idle'
       }

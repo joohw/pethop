@@ -12,15 +12,15 @@
 ) {
   'use strict';
 
-  if (!sceneGraph?.CanvasNode || !sceneGraph?.SpriteNode) {
+  if (!sceneGraph?.Actor2D || !sceneGraph?.CollisionShape2D || !sceneGraph?.SpriteNode) {
     throw new Error('PetCanvasRenderer requires PetSceneGraph');
   }
 
   const {
+    Actor2D,
     CallbackNode,
-    CanvasNode,
+    CollisionShape2D,
     SpriteNode,
-    anchorPositionForCenteredFrame,
     centerOffsetFromAnchor,
     normalizeAnchor
   } = sceneGraph;
@@ -195,36 +195,33 @@
       scaleY = 1,
       opacity = 1,
       shadow = null,
-      accessory = null
+      accessory = null,
+      collider = null
     }) {
       const anchor = normalizeAnchor(grid?.anchor);
-      const anchorPosition = anchorPositionForCenteredFrame(
-        { x: centerX, y: centerY },
-        width,
-        height,
-        anchor
-      );
-      const root = new CanvasNode({
+      const root = new Actor2D({
         name: 'pet',
-        x: anchorPosition.x,
-        y: anchorPosition.y,
+        x: centerX,
+        y: centerY,
         rotation,
         scaleX,
         scaleY,
         opacity
       });
+      const centerOffset = centerOffsetFromAnchor(width, height, anchor);
       if (typeof accessory === 'function') {
-        const centerOffset = centerOffsetFromAnchor(width, height, anchor);
         root.add(new CallbackNode({
           name: 'accessory',
-          x: centerOffset.x,
-          y: centerOffset.y,
+          x: 0,
+          y: 0,
           zIndex: -1,
           draw: accessory
         }));
       }
       const sprite = root.add(new SpriteNode({
         name: 'sprite',
+        x: -centerOffset.x,
+        y: -centerOffset.y,
         image,
         width,
         height,
@@ -232,7 +229,11 @@
         shadow,
         imageSmoothingEnabled: false
       }));
-      return { root, sprite, anchor };
+      const collision = root.add(new CollisionShape2D({
+        name: 'collision',
+        shape: collider
+      }));
+      return { root, actor: root, sprite, collision, anchor };
     }
 
     drawBadge(label, x, y, colors = {}) {
@@ -393,7 +394,7 @@
       return this.drawDevelopmentCollisionShape(geometry.collider, enabled) || drawn;
     }
 
-    drawLocalPet({ image, pet, pose, displayName, showName, grid = this.spriteGrid }) {
+    drawLocalPet({ image, pet, pose, displayName, showName, grid = this.spriteGrid, collider = null }) {
       if (!(image?.naturalWidth || image?.width)) return false;
       const scene = this.createPetScene({
         image,
@@ -409,7 +410,8 @@
           color: 'rgba(0, 0, 0, 0.28)',
           blur: 7,
           offsetY: 5
-        }
+        },
+        collider
       });
       scene.root.render(this.context);
       this.localPetScene = scene;
@@ -427,6 +429,7 @@
       if (!this.localPetScene?.sprite) return null;
       return {
         spriteNode: this.localPetScene.sprite,
+        collisionShape: this.localPetScene.collision,
         grid,
         ...(shape ? { shape } : {})
       };
@@ -519,7 +522,10 @@
           },
           accessory: scenePresentation
             ? (context) => this.drawSceneAccessory(context, remote)
-            : null
+            : null,
+          collider: scenePresentation
+            ? remote.sceneCollider
+            : remote.activeCollider || remote.collider
         });
         scene.root.render(ctx);
         const collider = scenePresentation
@@ -527,6 +533,7 @@
           : remote.activeCollider || remote.collider;
         remote.debugSpriteDescriptor = {
           spriteNode: scene.sprite,
+          collisionShape: scene.collision,
           grid: remote.spriteGrid || this.spriteGrid,
           transform: {
             x: remote.x,

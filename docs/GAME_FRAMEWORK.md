@@ -182,7 +182,7 @@ Runner 的 `playerState`、`scenePose` 与连续物理字段一起进入快照�
 共享游戏使用四类权威事件：
 
 - `authority.frame`：主客户端约 20 Hz 发布所有 actor 的状态、公开姿态和 `ackClientSeq`。
-- actor 公开姿态同时携带场景 collider；展示、调试层和场景点击测试通过 sprite 节点的世界矩阵继承父级平移、旋转与非等比缩放，不复用桌面宠物 collider。
+- actor 公开姿态同时携带场景 collider；展示层把它装配为 Actor2D 下独立的 CollisionShape2D，Sprite 与 collider 作为兄弟节点共同继承 Actor 的平移、旋转与非等比缩放，不复用桌面宠物 collider。
 - `checkpoint`：主客户端每秒发布完整共享世界和所有 actor 状态，用于迟加入和重连。
 - `scene.event`：主客户端发布命中、死亡或未来的场景破坏等离散事实。
 - `authority.change`：只允许中继生成；递增 `authorityEpoch` 并指定新的 `authorityPetId`。
@@ -251,8 +251,8 @@ Runner、滑雪等游戏不再手写 `publicPose()`。它们通过 `SceneAvatarB
 - `transform` 是角色位置、速度和绘制变换，不携带场景资源。场景内部的 `width/height`
   使用 DIP 描述本机角色绘制尺寸；同一客户端渲染远程角色时复用当前场景的这组尺寸，
   不把它们写入 `pet.pose`。
-- `collider` 是 SpriteEngine 使用的本地椭圆碰撞体描述。开发模式的跨场景 overlay
-  用它绘制角色碰撞范围；该对象不进入 `pet.pose`，缺省时按 `width/height` 推导。
+- `collider` 是 CollisionShape2D 使用的本地椭圆或多边形 shape 描述。开发模式的跨场景 overlay
+  用它绘制角色碰撞范围；动画帧可切换该内容，但 Sprite 不持有运行时物理 shape。该对象不进入 `pet.pose`，缺省时按 `width/height` 推导。
 - 宠物 profile 的 `grid/anchor` 作为 sprite 原生几何进入同一个开发 overlay；场景不复制网格参数，也不把它们写入 `pet.pose`。
 - `GameModeRuntime.publicPose()` 统一读取 `sceneAvatar` 并补充 `sceneId` 和 `sessionId`；只有特殊的常驻桌面适配器保留 `publicPose()` 兼容入口。场景可通过 `publicCamera()` 让 Canvas engine 观察任意世界区域。
 - renderer 是唯一的 `pet.pose` 发布出口，负责调用当前场景坐标系统、节流和发送；具体游戏不接触网络消息或手工组装协议对象。

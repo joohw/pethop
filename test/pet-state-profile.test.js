@@ -14,11 +14,13 @@ const {
   normalizePetStates
 } = require('../src/pet-state-profile');
 
+const testCollisionShapes = {
+  body: { type: 'ellipse', radiusX: 0.3, radiusY: 0.4, offsetX: 0.1 }
+};
+
 const frameAnimation = (name, playback = 'loop') => ({
-  frames: [{
-    image: `./${name}.webp`,
-    collider: { type: 'ellipse', radiusX: 0.3, radiusY: 0.4, offsetX: 0.1 }
-  }],
+  frames: [{ image: `./${name}.webp` }],
+  collisionTrack: [{ time: 0, shape: 'body' }],
   fps: 8,
   playback
 });
@@ -170,6 +172,7 @@ test('v4 rejects invalid transition targets and colliders', () => {
 test('v5 gives every action a right-facing default and derives up to eight directions', () => {
   const manifest = {
     formatVersion: 5,
+    collisionShapes: testCollisionShapes,
     actions: {
       idle: { directions: { right: frameAnimation('idle') } },
       walk: { directions: {
@@ -207,6 +210,7 @@ test('v5 gives every action a right-facing default and derives up to eight direc
 test('v5 allows walk without run and rejects actions without a right default', () => {
   const base = {
     formatVersion: 5,
+    collisionShapes: testCollisionShapes,
     actions: {
       idle: { directions: { right: frameAnimation('idle') } },
       walk: { directions: { right: frameAnimation('walk-right') } },
@@ -226,6 +230,19 @@ test('v5 allows walk without run and rejects actions without a right default', (
       walk: { directions: { left: frameAnimation('walk-left') } }
     }
   }), /right/);
+  assert.throws(() => normalizeDirectoryPetManifest({
+    ...base,
+    actions: {
+      ...base.actions,
+      idle: { directions: { right: {
+        ...frameAnimation('idle'),
+        frames: [{
+          image: './idle.webp',
+          collider: { type: 'ellipse', radiusX: 0.3, radiusY: 0.4 }
+        }]
+      } } }
+    }
+  }), /collisionTrack/);
 });
 
 test('legacy movement names convert once into canonical runtime actions', () => {

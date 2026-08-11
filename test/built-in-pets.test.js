@@ -71,8 +71,8 @@ test('deployment assets use the same stable hashes as the desktop client', () =>
     builtInPetNetworkAsset(pet.manifestPath).hash
   ]));
   assert.deepEqual(assets, {
-    'orange-owl': 'f3cf91b876ee432f35be6f06e6952de3d6efc516c6edea247e962a6f175836e3',
+    'orange-owl': '01d663fe0e54002284167b9071538ba73d46e61a73e030c9fce48167ec88eded',
     'delivery-penguin': 'acc8cdfe26ffe69c34e984bd41db991b915282028b9e4beb3b5b86e0b9af02f5',
-    doraemon: 'bf21b465adfb9ceb705a49141cdaf7d035d8a4f2faf84b927aaeee0ecc8f5dc8'
+    doraemon: 'b69735245698db3118fa7a6af08f7d8d37c269e6ff8f8d6e18b31a0581c40c51'
   });
 });

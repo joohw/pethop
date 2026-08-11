@@ -39,7 +39,26 @@
 
   const IDENTITY_MATRIX = Object.freeze({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
 
-  class CanvasNode {
+  function normalizeCollisionShape(shape) {
+    if (shape?.type === 'polygon' && Array.isArray(shape.points) && shape.points.length >= 3) {
+      return {
+        type: 'polygon',
+        points: shape.points.map((point) => ({
+          x: finiteNumber(point?.x),
+          y: finiteNumber(point?.y)
+        }))
+      };
+    }
+    return {
+      type: 'ellipse',
+      radiusX: Math.max(0.001, finiteNumber(shape?.radiusX, 1)),
+      radiusY: Math.max(0.001, finiteNumber(shape?.radiusY, 1)),
+      offsetX: finiteNumber(shape?.offsetX),
+      offsetY: finiteNumber(shape?.offsetY)
+    };
+  }
+
+  class Node2D {
     constructor({
       name = '',
       x = 0,
@@ -67,8 +86,8 @@
     }
 
     add(child) {
-      if (!(child instanceof CanvasNode)) {
-        throw new TypeError('Canvas scene children must be CanvasNode instances');
+      if (!(child instanceof Node2D)) {
+        throw new TypeError('2D scene children must be Node2D instances');
       }
       if (child === this || child.contains(this)) {
         throw new Error('Canvas scene graph cannot contain cycles');
@@ -141,7 +160,77 @@
     }
   }
 
-  class CallbackNode extends CanvasNode {
+  // CanvasItem carries the renderable branch of the tree. Node2D remains useful
+  // for non-rendered transform children such as CollisionShape2D.
+  class CanvasItem extends Node2D {}
+
+  // Kept as a compatibility name for existing desktop renderer integrations.
+  class CanvasNode extends CanvasItem {}
+
+  class Actor2D extends CanvasItem {
+    constructor({ body = null, ...options } = {}) {
+      super(options);
+      this.body = body;
+    }
+
+    bindBody(body) {
+      this.body = body || null;
+      return this;
+    }
+
+    syncBodyPosition({ xOffset = 0, yOffset = 0 } = {}) {
+      if (!this.body) return false;
+      this.x = finiteNumber(this.body.x) + finiteNumber(xOffset);
+      this.y = finiteNumber(this.body.y) + finiteNumber(yOffset);
+      return true;
+    }
+  }
+
+  class CollisionShape2D extends Node2D {
+    constructor({ shape = null, enabled = true, ...options } = {}) {
+      super(options);
+      this.shape = normalizeCollisionShape(shape);
+      this.enabled = enabled !== false;
+    }
+
+    setShape(shape) {
+      this.shape = normalizeCollisionShape(shape);
+      return this.shape;
+    }
+
+    worldShape() {
+      if (!this.enabled) return null;
+      const matrix = this.worldMatrix();
+      if (this.shape.type === 'polygon') {
+        const points = this.shape.points.map((point) => transformPoint(matrix, point));
+        const xs = points.map((point) => point.x);
+        const ys = points.map((point) => point.y);
+        return {
+          type: 'polygon',
+          points,
+          x: (Math.min(...xs) + Math.max(...xs)) / 2,
+          y: (Math.min(...ys) + Math.max(...ys)) / 2,
+          radiusX: (Math.max(...xs) - Math.min(...xs)) / 2,
+          radiusY: (Math.max(...ys) - Math.min(...ys)) / 2,
+          rotation: Math.atan2(matrix.b, matrix.a)
+        };
+      }
+      const center = transformPoint(matrix, {
+        x: this.shape.offsetX,
+        y: this.shape.offsetY
+      });
+      return {
+        type: 'ellipse',
+        x: center.x,
+        y: center.y,
+        radiusX: this.shape.radiusX * Math.hypot(matrix.a, matrix.b),
+        radiusY: this.shape.radiusY * Math.hypot(matrix.c, matrix.d),
+        rotation: Math.atan2(matrix.b, matrix.a)
+      };
+    }
+  }
+
+  class CallbackNode extends CanvasItem {
     constructor({ draw, ...options } = {}) {
       super(options);
       if (typeof draw !== 'function') throw new TypeError('CallbackNode requires draw');
@@ -153,7 +242,7 @@
     }
   }
 
-  class SpriteNode extends CanvasNode {
+  class SpriteNode extends CanvasItem {
     constructor({
       image = null,
       width = 0,
@@ -232,13 +321,18 @@
   }
 
   return {
+    Actor2D,
+    CanvasItem,
     IDENTITY_MATRIX,
     CallbackNode,
     CanvasNode,
+    CollisionShape2D,
+    Node2D,
     SpriteNode,
     anchorPositionForCenteredFrame,
     centerOffsetFromAnchor,
     multiplyMatrix,
+    normalizeCollisionShape,
     normalizeAnchor,
     transformPoint
   };

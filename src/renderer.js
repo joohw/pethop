@@ -19,6 +19,8 @@
     anchor: { x: 0.5, y: 198 / 208 }
   };
   let canvasPhysics = null;
+  let localPetActor2D = null;
+  let localPetCollisionShape2D = null;
   let localProfileLoadToken = 0;
   const localPoseColliders = new Map();
   const { buildAnimationSet, loadAnimationSet } = window.PetAnimation;
@@ -798,12 +800,34 @@
     );
     if (!merged) return;
     Object.assign(petCollider, merged);
-    canvasPhysics?.setCollider(petCollider);
+    localPetCollisionShape2D?.setShape(petCollider);
     clampPetToSelectedDisplay();
+  }
+
+  function ensureLocalPetActor2D() {
+    if (localPetActor2D && localPetCollisionShape2D) return localPetActor2D;
+    const { Actor2D, CollisionShape2D } = window.PetSceneGraph;
+    localPetActor2D = new Actor2D({ name: 'local-pet', body: pet });
+    localPetCollisionShape2D = localPetActor2D.add(new CollisionShape2D({
+      name: 'collision',
+      shape: petCollider
+    }));
+    return localPetActor2D;
+  }
+
+  function localPhysicsShapeFor(body) {
+    const actor = ensureLocalPetActor2D();
+    const pose = poseForState(performance.now());
+    actor.bindBody(body).syncBodyPosition({ yOffset: pose.bob });
+    actor.rotation = pose.rotation;
+    actor.scaleX = pose.flip ? -pose.sx : pose.sx;
+    actor.scaleY = pose.sy;
+    return localPetCollisionShape2D.worldShape();
   }
 
   function syncActivePetCollider() {
     if (!canvasPhysics) return;
+    ensureLocalPetActor2D();
     const profileState = displayBasePoseForState(fsm.state);
     const animationName = window.PetStateProfile.animationForPetState(
       localPetStates,
@@ -811,15 +835,16 @@
       profileState || 'idle',
       pet.direction
     );
-    const normalizedCollider = window.PetAnimation.colliderFromAnimation(
+    const collisionState = window.PetAnimation.collisionStateFromAnimation(
       localAnimations,
       animationName,
       displayPoseAge(),
       pet.direction,
       localPetStates?.[profileState]?.collider || window.PetStateProfile.DEFAULT_COLLIDER
     );
-    canvasPhysics.setCollider(window.PetStateProfile.scalePetCollider(
-      normalizedCollider,
+    localPetCollisionShape2D.enabled = collisionState.enabled;
+    if (collisionState.shape) localPetCollisionShape2D.setShape(window.PetStateProfile.scalePetCollider(
+      collisionState.shape,
       PET_RENDER_WIDTH,
       PET_RENDER_HEIGHT
     ));
@@ -836,18 +861,20 @@
     );
     const animationElapsed = remote.animationElapsedOffset +
       (performance.now() - remote.animationStartedAt) / 1000;
-    const normalizedCollider = window.PetAnimation.colliderFromAnimation(
+    const collisionState = window.PetAnimation.collisionStateFromAnimation(
       remote.animations,
       remote.animationName,
       animationElapsed,
       remote.direction,
       remote.profileStates?.[profileState]?.collider || window.PetStateProfile.DEFAULT_COLLIDER
     );
-    remote.activeCollider = window.PetStateProfile.scalePetCollider(
-      normalizedCollider,
-      PET_RENDER_WIDTH,
-      PET_RENDER_HEIGHT
-    );
+    remote.activeCollider = collisionState.shape
+      ? window.PetStateProfile.scalePetCollider(
+        collisionState.shape,
+        PET_RENDER_WIDTH,
+        PET_RENDER_HEIGHT
+      )
+      : null;
   }
 
   function clampPetToSelectedDisplay() {
@@ -2074,7 +2101,7 @@
   const collisionEngineSelfTestPassed = runCollisionEngineSelfTest();
   canvasPhysics = new window.PetCanvasPhysics.CanvasPhysicsEngine({
     canvas: worldCanvas,
-    getTransform: () => poseForState(performance.now()),
+    getShape: localPhysicsShapeFor,
     collider: petCollider,
     fixedHz: 120,
     gravity: GRAVITY,
@@ -2588,6 +2615,7 @@
       pet,
       pose,
       grid: localSpriteGrid,
+      collider: localPetCollisionShape2D?.shape || petCollider,
       displayName: localDisplayName,
       showName: gameRuntime.active?.gameId === 'default'
     });

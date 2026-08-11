@@ -112,7 +112,8 @@ export interface PetAnimationPreview {
   flipX: boolean;
   dataUrl?: string;
   frameDataUrls?: string[];
-  frameColliders?: PetColliderPreview[];
+  collisionShapes?: Record<string, PetColliderPreview>;
+  collisionTrack?: Array<{ time: number; shape?: string; enabled?: boolean }>;
 }
 
 export interface SpritePreviewFrame {

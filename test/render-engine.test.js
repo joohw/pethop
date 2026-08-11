@@ -4,8 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { CanvasRenderEngine } = require('../src/engine/scene/render');
 const {
+  Actor2D,
   CallbackNode,
   CanvasNode,
+  CollisionShape2D,
   SpriteNode
 } = require('../src/engine/scene/graph');
 const { CanvasCamera, CanvasViewport } = require('../src/engine/scene/canvas');
@@ -13,7 +15,7 @@ const {
   DEBUG_SPRITE_COLORS,
   SpriteEngine,
   animationFrameIndex,
-  colliderFromAnimation,
+  collisionStateFromAnimation,
   colliderFromSprite,
   debugGeometryFromSprite,
   fallbackAnimationName,
@@ -199,9 +201,13 @@ test('desktop pet renderer preserves the declared logical-grid aspect ratio', ()
   ]);
   assert.deepEqual(translations[0], {
     x: 40,
-    y: 50 + (198 / 208 - 0.5) * 128
+    y: 50
   });
-  assert.ok(Math.abs(translations[0].y + drawCalls[0][2] - (50 - 64)) < 1e-9);
+  assert.equal(Math.abs(translations[1].x), 0);
+  assert.equal(translations[1].y, (198 / 208 - 0.5) * 128);
+  assert.ok(Math.abs(
+    translations[0].y + translations[1].y + drawCalls[0][2] - (50 - 64)
+  ) < 1e-9);
 });
 
 test('canvas scene graph composes parent and child transforms', () => {
@@ -210,6 +216,23 @@ test('canvas scene graph composes parent and child transforms', () => {
   const point = child.localToWorld({ x: 0, y: 0 });
   assert.ok(Math.abs(point.x - 10) < 1e-9);
   assert.ok(Math.abs(point.y - 30) < 1e-9);
+});
+
+test('actor collision shapes inherit the actor transform independently of its sprite', () => {
+  const body = { x: 100, y: 50 };
+  const actor = new Actor2D({ body, rotation: Math.PI / 2, scaleX: 2, scaleY: 1 });
+  actor.syncBodyPosition();
+  const collision = actor.add(new CollisionShape2D({
+    shape: { type: 'ellipse', radiusX: 10, radiusY: 5, offsetX: 4, offsetY: 0 }
+  }));
+
+  const world = collision.worldShape();
+  assert.ok(Math.abs(world.x - 100) < 1e-9);
+  assert.ok(Math.abs(world.y - 58) < 1e-9);
+  assert.ok(Math.abs(world.radiusX - 20) < 1e-9);
+  assert.ok(Math.abs(world.radiusY - 5) < 1e-9);
+  assert.ok(Math.abs(world.rotation - Math.PI / 2) < 1e-9);
+  assert.deepEqual(colliderFromSprite({ collisionShape: collision }), world);
 });
 
 test('canvas scene graph renders siblings by z-index and sprites around their anchor', () => {
@@ -536,15 +559,15 @@ test('sprite preview resolves atlas and independent frames with optional collide
     playback: 'loop',
     frames: [0, 1, 2],
     frameDataUrls: ['frame-0', 'frame-1', 'frame-2'],
-    frameColliders: [
-      {
+    collisionShapes: {
+      first: {
         type: 'ellipse',
         radiusX: 0.3,
         radiusY: 0.4,
         offsetX: 0.1,
         offsetY: -0.05
       },
-      {
+      second: {
         type: 'polygon',
         points: [
           { x: -0.3, y: -0.4 },
@@ -553,13 +576,18 @@ test('sprite preview resolves atlas and independent frames with optional collide
           { x: -0.35, y: 0.4 }
         ]
       },
-      {
+      third: {
         type: 'ellipse',
         radiusX: 0.4,
         radiusY: 0.3,
         offsetX: 0,
         offsetY: 0
       }
+    },
+    collisionTrack: [
+      { time: 0, shape: 'first' },
+      { time: 0.25, shape: 'second' },
+      { time: 0.5, shape: 'third' }
     ]
   };
   assert.equal(animationFrameIndex(directoryAnimation, 0.3), 1);
@@ -587,7 +615,7 @@ test('sprite preview resolves atlas and independent frames with optional collide
   assert.ok(Math.abs(directoryFrame.collider.points[0].x - 0.2) < 1e-9);
   assert.ok(Math.abs(directoryFrame.collider.points[0].y - 0.1) < 1e-9);
   assert.equal(
-    colliderFromAnimation(new Map([['idle', directoryAnimation]]), 'idle', 0.3).type,
+    collisionStateFromAnimation(new Map([['idle', directoryAnimation]]), 'idle', 0.3).shape.type,
     'polygon'
   );
 
@@ -1395,11 +1423,11 @@ test('remote sprite debug descriptors reuse the rendered sprite transform and co
   assert.equal(descriptors[0].spriteNode, remote.debugSpriteDescriptor.spriteNode);
   assert.equal(descriptors[0].collider, remote.sceneCollider);
   const geometry = debugGeometryFromSprite(descriptors[0]);
-  assert.deepEqual(geometry.grid.anchor, { x: 84, y: 144 });
+  assert.deepEqual(geometry.grid.anchor, { x: 68, y: 132 });
   assert.deepEqual(geometry.collider, {
     type: 'ellipse',
-    x: 132,
-    y: 130,
+    x: 116,
+    y: 118,
     radiusX: 64,
     radiusY: 12,
     rotation: 0

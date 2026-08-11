@@ -142,7 +142,7 @@ PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 }
 ```
 
-上面的 v4 示例仍可导入；新 v5 包必须提供 `idle / walk / jump`，每个动作必须包含 `directions.right`，并可提供最多八个方向。`run / hit / dizzy / sleep / interact` 可选。每个动画可包含 1–64 张 PNG、JPEG 或 WebP 静态帧，每帧必须提供 `{ image, collider }`。完整 v5 示例见 [`examples/orange-owl/orange-owl.pet.json`](examples/orange-owl/orange-owl.pet.json)。
+上面的 v4 示例仍可导入；新 v5 包必须提供 `idle / walk / jump`、顶层 `collisionShapes`，每个动作必须包含 `directions.right`，并可提供最多八个方向。视觉帧只包含 `{ image }`；每个动画的 `collisionTrack` 以时间点引用独立 shape，并可禁用碰撞。完整 v5 示例见 [`examples/orange-owl/orange-owl.pet.json`](examples/orange-owl/orange-owl.pet.json)。
 
 ZIP 包必须且只能包含一个 `*.pet.json`，图片由各状态的 `animation.frames[*].image` 相对引用。导入 JSON 或 ZIP 时只安装 manifest 和被引用的图片，不会执行包内脚本，也不会自动启用新宠物；导入成功后可从“切换宠物”选择。ZIP 最大 10 MiB、解压后最大 10 MiB、文件数最多 256、单帧最大 2 MiB。安装完成后即使删除原文件，已导入宠物仍可继续使用。
 

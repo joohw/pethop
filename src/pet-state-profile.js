@@ -243,7 +243,43 @@
     };
   }
 
-  function normalizeDirectoryAnimation(animation, label) {
+  function normalizeCollisionShapes(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('formatVersion 5 宠物包必须提供 collisionShapes');
+    }
+    const entries = Object.entries(value);
+    if (!entries.length || entries.length > 128) {
+      throw new Error('collisionShapes 必须包含 1–128 个 shape');
+    }
+    const shapes = {};
+    for (const [name, shape] of entries) {
+      if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`无效 collision shape 名称：${name}`);
+      shapes[name] = normalizePetCollider(shape, `collisionShapes.${name}`);
+    }
+    return shapes;
+  }
+
+  function normalizeCollisionTrack(value, label, shapes) {
+    if (!Array.isArray(value) || value.length < 1 || value.length > 64) {
+      throw new Error(`${label}.collisionTrack 必须包含 1–64 个 keyframe`);
+    }
+    let previousTime = -1;
+    return value.map((keyframe, index) => {
+      if (!keyframe || typeof keyframe !== 'object' || Array.isArray(keyframe)) {
+        throw new Error(`${label}.collisionTrack[${index}] 无效`);
+      }
+      const time = finiteInRange(keyframe.time, 0, 120, `${label}.collisionTrack[${index}].time`);
+      if (index === 0 && time !== 0) throw new Error(`${label}.collisionTrack 必须从 time 0 开始`);
+      if (time <= previousTime) throw new Error(`${label}.collisionTrack 必须按 time 严格递增`);
+      previousTime = time;
+      const enabled = keyframe.enabled !== false;
+      const shape = typeof keyframe.shape === 'string' ? keyframe.shape.trim() : '';
+      if (enabled && !shapes[shape]) throw new Error(`${label}.collisionTrack[${index}].shape 必须引用 collisionShapes`);
+      return enabled ? { time, shape } : { time, enabled: false };
+    });
+  }
+
+  function normalizeDirectoryAnimation(animation, label, collisionShapes) {
     if (!animation || typeof animation !== 'object' || Array.isArray(animation) ||
         !Array.isArray(animation.frames) || animation.frames.length < 1 ||
         animation.frames.length > 64) {
@@ -254,10 +290,10 @@
           typeof frame.image !== 'string' || !frame.image.trim()) {
         throw new Error(`${label}.frames[${index}] 无效`);
       }
-      return {
-        image: frame.image.trim(),
-        collider: normalizePetCollider(frame.collider, `${label}.frames[${index}].collider`)
-      };
+      if (Object.prototype.hasOwnProperty.call(frame, 'collider')) {
+        throw new Error(`${label}.frames[${index}].collider must use collisionTrack`);
+      }
+      return { image: frame.image.trim() };
     });
     const fps = Number(animation.fps);
     if (!Number.isFinite(fps) || fps <= 0 || fps > 30) {
@@ -269,7 +305,7 @@
     }
     return {
       framePaths: frames.map((frame) => frame.image),
-      frameColliders: frames.map((frame) => frame.collider),
+      collisionTrack: normalizeCollisionTrack(animation.collisionTrack, label, collisionShapes),
       fps,
       playback,
       flipX: false
@@ -279,7 +315,7 @@
   function mirroredAnimation(source, sourceName) {
     return {
       framePaths: source.framePaths.slice(),
-      frameColliders: source.frameColliders.slice(),
+      collisionTrack: source.collisionTrack.map((keyframe) => ({ ...keyframe })),
       fps: source.fps,
       playback: source.playback,
       flipX: !Boolean(source.flipX),
@@ -290,7 +326,7 @@
   function sourcedAnimation(source, sourceName) {
     return {
       framePaths: source.framePaths.slice(),
-      frameColliders: source.frameColliders.slice(),
+      collisionTrack: source.collisionTrack.map((keyframe) => ({ ...keyframe })),
       fps: source.fps,
       playback: source.playback,
       flipX: Boolean(source.flipX),
@@ -310,7 +346,7 @@
     return `${name}-${normalizeActionDirection(direction)}`;
   }
 
-  function normalizeV5PetActions(value) {
+  function normalizeV5PetActions(value, collisionShapes) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       throw new Error('formatVersion 5 宠物包必须提供 actions');
     }
@@ -321,6 +357,7 @@
       throw new Error('formatVersion 5 宠物包必须提供 idle、walk 和 jump');
     }
 
+    if (!collisionShapes) throw new Error('formatVersion 5 宠物包必须提供 collisionShapes');
     const animations = {};
     const actionNames = V5_ACTION_NAMES.filter((name) => value[name]);
     const mirrorSourceByTarget = {
@@ -346,7 +383,8 @@
         const animationName = `${actionName}-${direction}`;
         animations[animationName] = normalizeDirectoryAnimation(
           directions[direction],
-          `动作 ${actionName}.directions.${direction}`
+          `动作 ${actionName}.directions.${direction}`,
+          collisionShapes
         );
       }
       for (const direction of ACTION_DIRECTIONS) {
@@ -368,7 +406,12 @@
       animation: name,
       transitions: actionNames.slice()
     }]));
-    return { animations, states, movementDirections: ACTION_DIRECTIONS.length };
+    return {
+      animations,
+      collisionShapes,
+      states,
+      movementDirections: ACTION_DIRECTIONS.length
+    };
   }
 
   function isDirectoryPetFormat(formatVersion) {
@@ -383,7 +426,7 @@
     }
     if (formatVersion === PET_PACKAGE_FORMAT_VERSION) {
       return {
-        ...normalizeV5PetActions(manifest.actions),
+        ...normalizeV5PetActions(manifest.actions, normalizeCollisionShapes(manifest.collisionShapes)),
         grid: normalizePetGrid(manifest.grid)
       };
     }

@@ -48,9 +48,12 @@
       animations.set(name, {
         fps: Number(definition.fps) || 1,
         playback: definition.playback || 'loop',
-        colliders: Array.isArray(definition.frameColliders)
-          ? definition.frameColliders.slice()
-          : [],
+        collisionTrack: Array.isArray(definition.collisionTrack)
+          ? definition.collisionTrack.map((keyframe) => ({ ...keyframe }))
+          : legacyCollisionTrack(definition),
+        collisionShapes: nonEmptyCollisionShapes(profile?.collisionShapes)
+          ? profile.collisionShapes
+          : legacyCollisionShapes(definition),
         frames: definition.frames.map((column) =>
           animationCell(image, profile.sprite, definition.row, column, false, createCanvas)
         )
@@ -63,7 +66,10 @@
       animations.set(name, {
         fps: source.fps,
         playback: source.playback,
-        colliders: source.colliders.slice(),
+        collisionTrack: Array.isArray(source.collisionTrack)
+          ? source.collisionTrack.map((keyframe) => ({ ...keyframe }))
+          : [],
+        collisionShapes: source.collisionShapes || {},
         frames: source.frames.map((frame) =>
           animationCell(frame, {
             cellWidth: frame.width,
@@ -73,6 +79,26 @@
       });
     }
     return animations;
+  }
+
+  function legacyCollisionShapes(definition) {
+    const shapes = {};
+    for (const [index, shape] of (definition?.frameColliders || []).entries()) {
+      shapes[`legacy-frame-${index + 1}`] = { ...shape };
+    }
+    return shapes;
+  }
+
+  function legacyCollisionTrack(definition) {
+    const fps = Math.max(0.001, Number(definition?.fps) || 1);
+    return (definition?.frameColliders || []).map((_, index) => ({
+      time: index / fps,
+      shape: `legacy-frame-${index + 1}`
+    }));
+  }
+
+  function nonEmptyCollisionShapes(shapes) {
+    return Boolean(shapes && Object.keys(shapes).length > 0);
   }
 
   function flipColliderX(collider) {
@@ -102,9 +128,12 @@
       animations.set(name, {
         fps: Number(definition.fps) || 1,
         playback: definition.playback || 'loop',
-        colliders: Array.isArray(definition.frameColliders)
-          ? definition.frameColliders.map((collider) => flipX ? flipColliderX(collider) : collider)
-          : [],
+        collisionTrack: Array.isArray(definition.collisionTrack)
+          ? definition.collisionTrack.map((keyframe) => ({ ...keyframe }))
+          : legacyCollisionTrack(definition),
+        collisionShapes: nonEmptyCollisionShapes(profile?.collisionShapes)
+          ? profile.collisionShapes
+          : legacyCollisionShapes(definition),
         frames
       });
     }
@@ -173,7 +202,16 @@
     const rows = independentFrames ? 1 : Math.max(1, Number(spriteProfile?.rows) || 1);
     const flipX = Boolean(animation?.flipX);
     let collider = null;
-    const definition = animation?.frameColliders?.[frameIndex];
+    const elapsedSeconds = Math.max(0, Number(elapsed) || 0);
+    const duration = Math.max(1, frameIndex + 1, frames.length, frameDataUrls.length) /
+      Math.max(0.001, Number(animation?.fps) || 1);
+    const playbackTime = animation?.playback === 'loop' ? elapsedSeconds % duration : elapsedSeconds;
+    const keyframe = [...(animation?.collisionTrack || [])]
+      .reverse()
+      .find((candidate) => playbackTime >= candidate.time) || animation?.collisionTrack?.[0];
+    const definition = keyframe?.enabled === false
+      ? null
+      : animation?.collisionShapes?.[keyframe?.shape];
     if (showCollider && definition?.type === 'ellipse') {
       const offsetX = Number(definition.offsetX) || 0;
       collider = {
@@ -220,7 +258,7 @@
     return animation.frames[index];
   }
 
-  function colliderFromAnimation(
+  function collisionStateFromAnimation(
     animations,
     name,
     elapsed = 0,
@@ -229,13 +267,30 @@
   ) {
     const resolved = fallbackAnimationName(name, animations, direction);
     const animation = resolved ? animations.get(resolved) : null;
-    if (!animation) return fallbackCollider;
-    const index = animationFrameIndex(animation, elapsed);
-    return animation.colliders?.[index] || animation.frameColliders?.[index] || fallbackCollider;
+    if (!animation) return { shape: fallbackCollider, enabled: true };
+    const elapsedSeconds = Math.max(0, Number(elapsed) || 0);
+    const duration = Math.max(1, animation.frames.length) / Math.max(0.001, Number(animation.fps) || 1);
+    const playbackTime = animation.playback === 'loop'
+      ? elapsedSeconds % duration
+      : Math.min(duration, elapsedSeconds);
+    const keyframe = [...(animation.collisionTrack || [])]
+      .reverse()
+      .find((candidate) => playbackTime >= candidate.time) || animation.collisionTrack?.[0];
+    if (!keyframe) return { shape: fallbackCollider, enabled: true };
+    if (keyframe.enabled === false) return { shape: null, enabled: false };
+    const shape = animation.collisionShapes?.[keyframe.shape] || fallbackCollider;
+    return {
+      shape: animation.flipX ? flipColliderX(shape) : shape,
+      enabled: true
+    };
   }
 
   function colliderFromSprite(sprite) {
     if (sprite?.shape) return { ...sprite.shape };
+    if (typeof sprite?.collisionShape?.worldShape === 'function') {
+      const worldShape = sprite.collisionShape.worldShape();
+      if (worldShape) return worldShape;
+    }
     const collider = sprite?.collider || {};
     if (sprite?.spriteNode?.localToWorld && sprite.spriteNode?.worldMatrix) {
       const node = sprite.spriteNode;
@@ -410,7 +465,7 @@
     colliderFromSprite,
     debugGeometryFromSprite,
     gridFromSprite,
-    colliderFromAnimation,
+    collisionStateFromAnimation,
     animationFrameIndex,
     fallbackAnimationName,
     flipColliderX,

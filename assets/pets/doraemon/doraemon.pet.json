@@ -16,68 +16,52 @@
         "right": {
           "frames": [
             {
-              "image": "./actions/idle/000.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/idle/000.webp"
             },
             {
-              "image": "./actions/idle/001.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/idle/001.webp"
             },
             {
-              "image": "./actions/idle/002.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0385
-              }
+              "image": "./actions/idle/002.webp"
             },
             {
-              "image": "./actions/idle/003.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/idle/003.webp"
             },
             {
-              "image": "./actions/idle/004.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/idle/004.webp"
             },
             {
-              "image": "./actions/idle/005.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0385
-              }
+              "image": "./actions/idle/005.webp"
             }
           ],
           "fps": 4,
-          "playback": "loop"
+          "playback": "loop",
+          "collisionTrack": [
+            {
+              "time": 0,
+              "shape": "shape-1"
+            },
+            {
+              "time": 0.25,
+              "shape": "shape-1"
+            },
+            {
+              "time": 0.5,
+              "shape": "shape-2"
+            },
+            {
+              "time": 0.75,
+              "shape": "shape-1"
+            },
+            {
+              "time": 1,
+              "shape": "shape-1"
+            },
+            {
+              "time": 1.25,
+              "shape": "shape-2"
+            }
+          ]
         }
       }
     },
@@ -86,38 +70,31 @@
         "right": {
           "frames": [
             {
-              "image": "./actions/walk-right/000.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": -0.0026,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/walk-right/000.webp"
             },
             {
-              "image": "./actions/walk-right/003.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0026,
-                "offsetY": 0.0385
-              }
+              "image": "./actions/walk-right/003.webp"
             },
             {
-              "image": "./actions/walk-right/007.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0361
-              }
+              "image": "./actions/walk-right/007.webp"
             }
           ],
           "fps": 4,
-          "playback": "loop"
+          "playback": "loop",
+          "collisionTrack": [
+            {
+              "time": 0,
+              "shape": "shape-3"
+            },
+            {
+              "time": 0.25,
+              "shape": "shape-4"
+            },
+            {
+              "time": 0.5,
+              "shape": "shape-5"
+            }
+          ]
         }
       }
     },
@@ -126,38 +103,31 @@
         "right": {
           "frames": [
             {
-              "image": "./actions/jump/000.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": -0.0026,
-                "offsetY": 0.0793
-              }
+              "image": "./actions/jump/000.webp"
             },
             {
-              "image": "./actions/jump/001.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": -0.0052,
-                "offsetY": 0.0577
-              }
+              "image": "./actions/jump/001.webp"
             },
             {
-              "image": "./actions/jump/003.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0769
-              }
+              "image": "./actions/jump/003.webp"
             }
           ],
           "fps": 10,
-          "playback": "once-hold"
+          "playback": "once-hold",
+          "collisionTrack": [
+            {
+              "time": 0,
+              "shape": "shape-6"
+            },
+            {
+              "time": 0.1,
+              "shape": "shape-7"
+            },
+            {
+              "time": 0.2,
+              "shape": "shape-8"
+            }
+          ]
         }
       }
     },
@@ -166,48 +136,38 @@
         "right": {
           "frames": [
             {
-              "image": "./actions/hit/000.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0026,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/hit/000.webp"
             },
             {
-              "image": "./actions/hit/001.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": -0.0026,
-                "offsetY": 0.0361
-              }
+              "image": "./actions/hit/001.webp"
             },
             {
-              "image": "./actions/hit/002.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0026,
-                "offsetY": 0.0385
-              }
+              "image": "./actions/hit/002.webp"
             },
             {
-              "image": "./actions/hit/003.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0553
-              }
+              "image": "./actions/hit/003.webp"
             }
           ],
           "fps": 14,
-          "playback": "once-hold"
+          "playback": "once-hold",
+          "collisionTrack": [
+            {
+              "time": 0,
+              "shape": "shape-9"
+            },
+            {
+              "time": 0.07142857142857142,
+              "shape": "shape-10"
+            },
+            {
+              "time": 0.14285714285714285,
+              "shape": "shape-4"
+            },
+            {
+              "time": 0.21428571428571427,
+              "shape": "shape-11"
+            }
+          ]
         }
       }
     },
@@ -216,68 +176,52 @@
         "right": {
           "frames": [
             {
-              "image": "./actions/dizzy/000.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": -0.0026,
-                "offsetY": 0.0361
-              }
+              "image": "./actions/dizzy/000.webp"
             },
             {
-              "image": "./actions/dizzy/001.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0026,
-                "offsetY": 0.0457
-              }
+              "image": "./actions/dizzy/001.webp"
             },
             {
-              "image": "./actions/dizzy/002.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/dizzy/002.webp"
             },
             {
-              "image": "./actions/dizzy/003.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": -0.0026,
-                "offsetY": 0.0433
-              }
+              "image": "./actions/dizzy/003.webp"
             },
             {
-              "image": "./actions/dizzy/004.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": -0.0026,
-                "offsetY": 0.0505
-              }
+              "image": "./actions/dizzy/004.webp"
             },
             {
-              "image": "./actions/dizzy/005.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0433
-              }
+              "image": "./actions/dizzy/005.webp"
             }
           ],
           "fps": 7,
-          "playback": "loop"
+          "playback": "loop",
+          "collisionTrack": [
+            {
+              "time": 0,
+              "shape": "shape-10"
+            },
+            {
+              "time": 0.14285714285714285,
+              "shape": "shape-12"
+            },
+            {
+              "time": 0.2857142857142857,
+              "shape": "shape-1"
+            },
+            {
+              "time": 0.42857142857142855,
+              "shape": "shape-13"
+            },
+            {
+              "time": 0.5714285714285714,
+              "shape": "shape-14"
+            },
+            {
+              "time": 0.7142857142857143,
+              "shape": "shape-15"
+            }
+          ]
         }
       }
     },
@@ -286,68 +230,52 @@
         "right": {
           "frames": [
             {
-              "image": "./actions/sleep/000.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.255,
-                "radiusY": 0.295,
-                "offsetX": 0.0,
-                "offsetY": 0.0817
-              }
+              "image": "./actions/sleep/000.webp"
             },
             {
-              "image": "./actions/sleep/001.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.255,
-                "radiusY": 0.295,
-                "offsetX": 0.0026,
-                "offsetY": 0.0745
-              }
+              "image": "./actions/sleep/001.webp"
             },
             {
-              "image": "./actions/sleep/002.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.255,
-                "radiusY": 0.295,
-                "offsetX": 0.0,
-                "offsetY": 0.0913
-              }
+              "image": "./actions/sleep/002.webp"
             },
             {
-              "image": "./actions/sleep/003.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.255,
-                "radiusY": 0.295,
-                "offsetX": 0.0,
-                "offsetY": 0.0913
-              }
+              "image": "./actions/sleep/003.webp"
             },
             {
-              "image": "./actions/sleep/004.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.255,
-                "radiusY": 0.295,
-                "offsetX": -0.0026,
-                "offsetY": 0.0938
-              }
+              "image": "./actions/sleep/004.webp"
             },
             {
-              "image": "./actions/sleep/005.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.255,
-                "radiusY": 0.295,
-                "offsetX": -0.0026,
-                "offsetY": 0.0938
-              }
+              "image": "./actions/sleep/005.webp"
             }
           ],
           "fps": 3,
-          "playback": "loop"
+          "playback": "loop",
+          "collisionTrack": [
+            {
+              "time": 0,
+              "shape": "shape-16"
+            },
+            {
+              "time": 0.3333333333333333,
+              "shape": "shape-17"
+            },
+            {
+              "time": 0.6666666666666666,
+              "shape": "shape-18"
+            },
+            {
+              "time": 1,
+              "shape": "shape-18"
+            },
+            {
+              "time": 1.3333333333333333,
+              "shape": "shape-19"
+            },
+            {
+              "time": 1.6666666666666667,
+              "shape": "shape-19"
+            }
+          ]
         }
       }
     },
@@ -356,70 +284,189 @@
         "right": {
           "frames": [
             {
-              "image": "./actions/interact/000.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/interact/000.webp"
             },
             {
-              "image": "./actions/interact/001.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": -0.0026,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/interact/001.webp"
             },
             {
-              "image": "./actions/interact/002.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0026,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/interact/002.webp"
             },
             {
-              "image": "./actions/interact/003.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/interact/003.webp"
             },
             {
-              "image": "./actions/interact/004.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": -0.0026,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/interact/004.webp"
             },
             {
-              "image": "./actions/interact/005.webp",
-              "collider": {
-                "type": "ellipse",
-                "radiusX": 0.285,
-                "radiusY": 0.33,
-                "offsetX": 0.0,
-                "offsetY": 0.0337
-              }
+              "image": "./actions/interact/005.webp"
             }
           ],
           "fps": 8,
-          "playback": "once"
+          "playback": "once",
+          "collisionTrack": [
+            {
+              "time": 0,
+              "shape": "shape-1"
+            },
+            {
+              "time": 0.125,
+              "shape": "shape-3"
+            },
+            {
+              "time": 0.25,
+              "shape": "shape-9"
+            },
+            {
+              "time": 0.375,
+              "shape": "shape-1"
+            },
+            {
+              "time": 0.5,
+              "shape": "shape-3"
+            },
+            {
+              "time": 0.625,
+              "shape": "shape-1"
+            }
+          ]
         }
       }
+    }
+  },
+  "collisionShapes": {
+    "shape-1": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": 0,
+      "offsetY": 0.0337
+    },
+    "shape-2": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": 0,
+      "offsetY": 0.0385
+    },
+    "shape-3": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": -0.0026,
+      "offsetY": 0.0337
+    },
+    "shape-4": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": 0.0026,
+      "offsetY": 0.0385
+    },
+    "shape-5": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": 0,
+      "offsetY": 0.0361
+    },
+    "shape-6": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": -0.0026,
+      "offsetY": 0.0793
+    },
+    "shape-7": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": -0.0052,
+      "offsetY": 0.0577
+    },
+    "shape-8": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": 0,
+      "offsetY": 0.0769
+    },
+    "shape-9": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": 0.0026,
+      "offsetY": 0.0337
+    },
+    "shape-10": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": -0.0026,
+      "offsetY": 0.0361
+    },
+    "shape-11": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": 0,
+      "offsetY": 0.0553
+    },
+    "shape-12": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": 0.0026,
+      "offsetY": 0.0457
+    },
+    "shape-13": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": -0.0026,
+      "offsetY": 0.0433
+    },
+    "shape-14": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": -0.0026,
+      "offsetY": 0.0505
+    },
+    "shape-15": {
+      "type": "ellipse",
+      "radiusX": 0.285,
+      "radiusY": 0.33,
+      "offsetX": 0,
+      "offsetY": 0.0433
+    },
+    "shape-16": {
+      "type": "ellipse",
+      "radiusX": 0.255,
+      "radiusY": 0.295,
+      "offsetX": 0,
+      "offsetY": 0.0817
+    },
+    "shape-17": {
+      "type": "ellipse",
+      "radiusX": 0.255,
+      "radiusY": 0.295,
+      "offsetX": 0.0026,
+      "offsetY": 0.0745
+    },
+    "shape-18": {
+      "type": "ellipse",
+      "radiusX": 0.255,
+      "radiusY": 0.295,
+      "offsetX": 0,
+      "offsetY": 0.0913
+    },
+    "shape-19": {
+      "type": "ellipse",
+      "radiusX": 0.255,
+      "radiusY": 0.295,
+      "offsetX": -0.0026,
+      "offsetY": 0.0938
     }
   }
 }

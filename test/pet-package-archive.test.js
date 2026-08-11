@@ -78,10 +78,8 @@ function directoryManifest() {
 
 function v5Manifest() {
   const animation = (name, fps = 8, playback = 'loop') => ({
-    frames: [{
-      image: `./actions/${name}/000.webp`,
-      collider: { type: 'ellipse', radiusX: 0.36, radiusY: 0.42, offsetX: 0.08, offsetY: 0.04 }
-    }],
+    frames: [{ image: `./actions/${name}/000.webp` }],
+    collisionTrack: [{ time: 0, shape: 'body' }],
     fps,
     playback
   });
@@ -89,6 +87,9 @@ function v5Manifest() {
     formatVersion: 5,
     id: 'direction-pet',
     name: 'Direction Pet',
+    collisionShapes: {
+      body: { type: 'ellipse', radiusX: 0.36, radiusY: 0.42, offsetX: 0.08, offsetY: 0.04 }
+    },
     actions: {
       idle: { directions: { right: animation('idle', 4) } },
       walk: { directions: { right: animation('walk-right') } },
