@@ -25,6 +25,18 @@ body {
   image-rendering: pixelated;
 }
 
+html.pet-cursor-hover,
+html.pet-cursor-hover body,
+html.pet-cursor-hover #world {
+  cursor: url("../assets/cursors/pet-grab.png") 24 23, grab;
+}
+
+html.pet-cursor-grabbing,
+html.pet-cursor-grabbing body,
+html.pet-cursor-grabbing #world {
+  cursor: url("../assets/cursors/pet-grabbing.png") 24 20, grabbing;
+}
+
 #hint {
   position: fixed;
   left: 0;

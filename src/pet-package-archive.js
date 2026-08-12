@@ -2,9 +2,15 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const AdmZip = require('adm-zip');
+const {
+  PET_PACKAGE_FORMAT_VERSION,
+  PREVIOUS_PET_PACKAGE_FORMAT_VERSION,
+  isDirectoryPetFormat,
+  normalizeDirectoryPetManifest
+} = require('./pet-state-profile');
 
 const MAX_ARCHIVE_BYTES = 10 * 1024 * 1024;
-const MAX_ARCHIVE_ENTRIES = 64;
+const MAX_ARCHIVE_ENTRIES = 256;
 const MAX_UNCOMPRESSED_BYTES = 10 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 128 * 1024;
 const MAX_ATLAS_BYTES = 2 * 1024 * 1024;
@@ -14,60 +20,120 @@ function normalizeEntryName(value) {
   const entryName = String(value || '');
   if (!entryName || entryName.includes('\0') || entryName.includes('\\') ||
       entryName.startsWith('/') || /^[a-z]:/i.test(entryName)) {
-    throw new Error('ZIP 包含无效文件路径');
+    throw new Error('宠物包包含无效文件路径');
   }
   const normalized = path.posix.normalize(entryName.replace(/^\.\//, ''));
   if (!normalized || normalized === '.' || normalized === '..' ||
-      normalized.startsWith('../')) {
-    throw new Error('ZIP 包含越界文件路径');
-  }
+      normalized.startsWith('../')) throw new Error('宠物包包含越界文件路径');
   return normalized;
 }
 
 function entrySize(entry) {
   const size = Number(entry?.header?.size);
-  if (!Number.isSafeInteger(size) || size < 0) {
-    throw new Error('ZIP 文件大小信息无效');
-  }
+  if (!Number.isSafeInteger(size) || size < 0) throw new Error('ZIP 文件大小信息无效');
   return size;
 }
 
-function createPetPackage(manifest, imageData, imageExtension) {
+function resolveArchiveReference(base, value) {
+  const reference = String(value || '');
+  if (!reference || reference.includes('\0') || reference.includes('\\') ||
+      reference.startsWith('/') || /^[a-z]:/i.test(reference)) {
+    throw new Error('宠物包包含无效文件路径');
+  }
+  const archiveName = path.posix.normalize(path.posix.join(base, reference));
+  if (!archiveName || archiveName === '.' || archiveName === '..' || archiveName.startsWith('../')) {
+    throw new Error('宠物包包含越界文件路径');
+  }
+  return archiveName;
+}
+
+function validateImageFile(name, data) {
+  if (!IMAGE_EXTENSIONS.has(path.posix.extname(name).toLowerCase())) {
+    throw new Error(`宠物帧仅支持 PNG、JPEG 或 WebP：${name}`);
+  }
+  if (!Buffer.isBuffer(data) || data.length < 1 || data.length > MAX_ATLAS_BYTES) {
+    throw new Error(`宠物帧不能超过 2 MiB：${name}`);
+  }
+}
+
+function visitDirectoryFrames(manifest, visitor) {
+  if (Number(manifest.formatVersion) === PREVIOUS_PET_PACKAGE_FORMAT_VERSION) {
+    for (const state of Object.values(manifest.states || {})) {
+      state.animation.frames = (state.animation.frames || []).map(visitor);
+    }
+    return manifest;
+  }
+  const actions = manifest.actions || {};
+  for (const action of Object.values(actions)) {
+    for (const animation of Object.values(action?.directions || {})) {
+      animation.frames = (animation.frames || []).map(visitor);
+    }
+  }
+  return manifest;
+}
+
+function normalizeDirectoryManifest(manifest) {
+  const installed = JSON.parse(JSON.stringify(manifest));
+  normalizeDirectoryPetManifest(installed);
+  visitDirectoryFrames(installed, (frame) => ({
+    ...frame,
+    image: `./${normalizeEntryName(frame.image)}`
+  }));
+  return installed;
+}
+
+function packageFromFiles(manifest, sourceFiles) {
   const id = String(manifest?.id || '');
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
     throw new Error('宠物 ID 必须使用小写 kebab-case');
   }
-  if (!IMAGE_EXTENSIONS.has(imageExtension)) {
-    throw new Error('宠物素材仅支持 PNG、JPEG 或 WebP');
+  const formatVersion = Number(manifest.formatVersion);
+  if (![3, PREVIOUS_PET_PACKAGE_FORMAT_VERSION, PET_PACKAGE_FORMAT_VERSION]
+    .includes(formatVersion)) throw new Error('宠物包 formatVersion 必须为 3、4 或 5');
+  const files = new Map();
+  let installedManifest;
+  if (formatVersion === 3) {
+    installedManifest = JSON.parse(JSON.stringify(manifest));
+    const sourceName = normalizeEntryName(String(manifest?.sprite?.image || ''));
+    const data = sourceFiles.get(sourceName);
+    if (!data) throw new Error(`宠物包缺少素材：${sourceName}`);
+    validateImageFile(sourceName, data);
+    const imageName = `spritesheet${path.posix.extname(sourceName).toLowerCase()}`;
+    installedManifest.sprite.image = `./${imageName}`;
+    files.set(imageName, data);
+  } else {
+    installedManifest = normalizeDirectoryManifest(manifest);
+    const references = new Set();
+    visitDirectoryFrames(installedManifest, (frame) => {
+      references.add(normalizeEntryName(frame.image));
+      return frame;
+    });
+    for (const resourceName of [...references].sort((a, b) => a.localeCompare(b, 'en'))) {
+      const data = sourceFiles.get(resourceName);
+      if (!data) throw new Error(`宠物包缺少帧：${resourceName}`);
+      validateImageFile(resourceName, data);
+      files.set(resourceName, data);
+    }
   }
-  if (imageData.length > MAX_ATLAS_BYTES) {
-    throw new Error('宠物 atlas 不能超过 2 MiB');
-  }
-
-  const installedManifest = JSON.parse(JSON.stringify(manifest));
-  const imageFilename = `spritesheet${imageExtension}`;
-  installedManifest.sprite.image = `./${imageFilename}`;
+  const manifestFilename = `${id}.pet.json`;
   const manifestData = Buffer.from(`${JSON.stringify(installedManifest, null, 2)}\n`, 'utf8');
-  const packageHash = crypto.createHash('sha256')
-    .update(manifestData)
-    .update(imageData)
-    .digest('hex');
+  if (manifestData.length > MAX_MANIFEST_BYTES) throw new Error('宠物 manifest 不能超过 128 KB');
+  const hasher = crypto.createHash('sha256').update(manifestData);
+  for (const [name, data] of files) hasher.update(name).update(data);
   return {
     id,
-    imageData,
-    imageFilename,
+    files,
     manifestData,
-    manifestFilename: `${id}.pet.json`,
-    packageHash
+    manifestFilename,
+    packageHash: hasher.digest('hex')
   };
 }
 
 function readPetArchive(archivePath) {
-  const archiveStat = fs.statSync(archivePath);
-  if (!archiveStat.isFile() || archiveStat.size > MAX_ARCHIVE_BYTES) {
+  const stat = fs.statSync(archivePath);
+  if (!stat.isFile() || stat.size > MAX_ARCHIVE_BYTES) {
     throw new Error('宠物 ZIP 不能超过 10 MiB');
   }
-
   let entries;
   try {
     entries = new AdmZip(archivePath).getEntries();
@@ -77,71 +143,52 @@ function readPetArchive(archivePath) {
   if (entries.length < 1 || entries.length > MAX_ARCHIVE_ENTRIES) {
     throw new Error('宠物 ZIP 文件数量无效');
   }
-
-  const files = new Map();
-  let uncompressedBytes = 0;
+  const archiveFiles = new Map();
+  let total = 0;
   for (const entry of entries) {
     const name = normalizeEntryName(entry.entryName);
     if (entry.isDirectory) continue;
-    const size = entrySize(entry);
-    uncompressedBytes += size;
-    if (uncompressedBytes > MAX_UNCOMPRESSED_BYTES) {
-      throw new Error('宠物 ZIP 解压后不能超过 10 MiB');
-    }
-    if (files.has(name)) throw new Error(`宠物 ZIP 包含重复文件：${name}`);
-    files.set(name, entry);
+    total += entrySize(entry);
+    if (total > MAX_UNCOMPRESSED_BYTES) throw new Error('宠物 ZIP 解压后不能超过 10 MiB');
+    if (archiveFiles.has(name)) throw new Error(`宠物 ZIP 包含重复文件：${name}`);
+    archiveFiles.set(name, entry.getData());
   }
-
-  const manifests = [...files.entries()].filter(([name]) =>
-    name.toLowerCase().endsWith('.pet.json')
-  );
-  if (manifests.length !== 1) {
-    throw new Error('宠物 ZIP 必须且只能包含一个 .pet.json');
-  }
-  const [manifestEntryName, manifestEntry] = manifests[0];
-  if (entrySize(manifestEntry) > MAX_MANIFEST_BYTES) {
-    throw new Error('宠物 manifest 不能超过 128 KB');
-  }
-
+  const manifests = [...archiveFiles.keys()].filter((name) => name.toLowerCase().endsWith('.pet.json'));
+  if (manifests.length !== 1) throw new Error('宠物 ZIP 必须且只能包含一个 .pet.json');
+  const manifestName = manifests[0];
+  const manifestData = archiveFiles.get(manifestName);
+  if (manifestData.length > MAX_MANIFEST_BYTES) throw new Error('宠物 manifest 不能超过 128 KB');
   let manifest;
   try {
-    manifest = JSON.parse(manifestEntry.getData().toString('utf8'));
+    manifest = JSON.parse(manifestData.toString('utf8'));
   } catch {
     throw new Error('宠物 ZIP 中的 manifest 不是有效 JSON');
   }
-  const imageReference = String(manifest?.sprite?.image || '');
-  if (!imageReference || imageReference.includes('\\') ||
-      imageReference.startsWith('/') || /^[a-z]:/i.test(imageReference)) {
-    throw new Error('宠物 ZIP 中的 sprite.image 路径无效');
+  const base = path.posix.dirname(manifestName);
+  const resolvedManifest = JSON.parse(JSON.stringify(manifest));
+  const sourceFiles = new Map();
+  if (isDirectoryPetFormat(manifest.formatVersion)) {
+    visitDirectoryFrames(resolvedManifest, (frame) => {
+      const archiveName = resolveArchiveReference(base, frame?.image);
+      const data = archiveFiles.get(archiveName);
+      if (data) sourceFiles.set(archiveName, data);
+      return { ...frame, image: archiveName };
+    });
+  } else {
+    const archiveName = resolveArchiveReference(base, resolvedManifest?.sprite?.image);
+    const data = archiveFiles.get(archiveName);
+    if (data) sourceFiles.set(archiveName, data);
+    resolvedManifest.sprite.image = archiveName;
   }
-
-  const manifestDirectory = path.posix.dirname(manifestEntryName);
-  const imageEntryName = normalizeEntryName(
-    path.posix.join(manifestDirectory, imageReference)
-  );
-  const imageEntry = files.get(imageEntryName);
-  if (!imageEntry) throw new Error(`宠物 ZIP 缺少素材：${imageReference}`);
-  const imageExtension = path.posix.extname(imageEntryName).toLowerCase();
-  if (!IMAGE_EXTENSIONS.has(imageExtension)) {
-    throw new Error('宠物素材仅支持 PNG、JPEG 或 WebP');
-  }
-  if (entrySize(imageEntry) > MAX_ATLAS_BYTES) {
-    throw new Error('宠物 atlas 不能超过 2 MiB');
-  }
-  const imageData = imageEntry.getData();
-  if (imageData.length > MAX_ATLAS_BYTES) {
-    throw new Error('宠物 atlas 不能超过 2 MiB');
-  }
-
-  return createPetPackage(manifest, imageData, imageExtension);
+  return packageFromFiles(resolvedManifest, sourceFiles);
 }
 
 function readPetManifest(manifestPath) {
   if (path.extname(manifestPath).toLowerCase() !== '.json') {
-    throw new Error('请选择 pethop formatVersion 3 的 .pet.json 文件');
+    throw new Error('请选择 pethop formatVersion 3、4 或 5 的 .pet.json 文件');
   }
-  const manifestStat = fs.statSync(manifestPath);
-  if (!manifestStat.isFile() || manifestStat.size > MAX_MANIFEST_BYTES) {
+  const stat = fs.statSync(manifestPath);
+  if (!stat.isFile() || stat.size > MAX_MANIFEST_BYTES) {
     throw new Error('宠物 manifest 不能超过 128 KB');
   }
   let manifest;
@@ -150,44 +197,50 @@ function readPetManifest(manifestPath) {
   } catch {
     throw new Error('宠物 manifest 不是有效 JSON');
   }
-  const imageReference = String(manifest?.sprite?.image || '').trim();
-  if (!imageReference) throw new Error('宠物包缺少 sprite.image');
-  const imagePath = path.resolve(path.dirname(manifestPath), imageReference);
-  const imageExtension = path.extname(imagePath).toLowerCase();
-  if (!IMAGE_EXTENSIONS.has(imageExtension)) {
-    throw new Error('宠物素材仅支持 PNG、JPEG 或 WebP');
+  const base = path.dirname(manifestPath);
+  const sourceFiles = new Map();
+  const references = [];
+  if (isDirectoryPetFormat(manifest.formatVersion)) {
+    visitDirectoryFrames(JSON.parse(JSON.stringify(manifest)), (frame) => {
+      references.push(frame?.image);
+      return frame;
+    });
+  } else {
+    references.push(manifest?.sprite?.image);
   }
-  const imageData = fs.readFileSync(imagePath);
-  return createPetPackage(manifest, imageData, imageExtension);
+  for (const reference of references) {
+    const normalized = normalizeEntryName(reference);
+    const resolved = path.resolve(base, ...normalized.split('/'));
+    const relative = path.relative(base, resolved);
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      throw new Error(`宠物资源路径越界：${reference}`);
+    }
+    sourceFiles.set(normalized, fs.readFileSync(resolved));
+  }
+  return packageFromFiles(manifest, sourceFiles);
 }
 
 function installPetPackage(petPackage, installRoot, validateManifest) {
-  if (typeof validateManifest !== 'function') {
-    throw new TypeError('validateManifest must be a function');
-  }
+  if (typeof validateManifest !== 'function') throw new TypeError('validateManifest must be a function');
   fs.mkdirSync(installRoot, { recursive: true });
-
-  const directoryName = `${petPackage.id}-${petPackage.packageHash.slice(0, 12)}`;
-  const installDirectory = path.join(installRoot, directoryName);
+  const installDirectory = path.join(
+    installRoot,
+    `${petPackage.id}-${petPackage.packageHash.slice(0, 12)}`
+  );
   const installedManifestPath = path.join(installDirectory, petPackage.manifestFilename);
   if (fs.existsSync(installDirectory)) {
-    return {
-      manifestPath: installedManifestPath,
-      profile: validateManifest(installedManifestPath)
-    };
+    return { manifestPath: installedManifestPath, profile: validateManifest(installedManifestPath) };
   }
-
   const stagingDirectory = path.join(installRoot, `.import-${crypto.randomUUID()}`);
   fs.mkdirSync(stagingDirectory);
   try {
-    const stagedManifestPath = path.join(stagingDirectory, petPackage.manifestFilename);
-    fs.writeFileSync(stagedManifestPath, petPackage.manifestData, { flag: 'wx' });
-    fs.writeFileSync(
-      path.join(stagingDirectory, petPackage.imageFilename),
-      petPackage.imageData,
-      { flag: 'wx' }
-    );
-    const profile = validateManifest(stagedManifestPath);
+    fs.writeFileSync(path.join(stagingDirectory, petPackage.manifestFilename), petPackage.manifestData, { flag: 'wx' });
+    for (const [resourceName, data] of petPackage.files) {
+      const destination = path.join(stagingDirectory, ...resourceName.split('/'));
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      fs.writeFileSync(destination, data, { flag: 'wx' });
+    }
+    const profile = validateManifest(path.join(stagingDirectory, petPackage.manifestFilename));
     fs.renameSync(stagingDirectory, installDirectory);
     return { manifestPath: installedManifestPath, profile };
   } catch (error) {
@@ -204,11 +257,21 @@ function installPetManifest(manifestPath, installRoot, validateManifest) {
   return installPetPackage(readPetManifest(manifestPath), installRoot, validateManifest);
 }
 
+function bundlePetPackage(petPackage) {
+  const zip = new AdmZip();
+  const fixedTime = new Date('2000-01-01T00:00:00.000Z');
+  zip.addFile(petPackage.manifestFilename, petPackage.manifestData);
+  for (const [resourceName, data] of petPackage.files) zip.addFile(resourceName, data);
+  for (const entry of zip.getEntries()) entry.header.time = fixedTime;
+  return zip.toBuffer();
+}
+
 module.exports = {
   MAX_ARCHIVE_BYTES,
   MAX_ARCHIVE_ENTRIES,
   MAX_UNCOMPRESSED_BYTES,
   MAX_ATLAS_BYTES,
+  bundlePetPackage,
   installPetArchive,
   installPetManifest,
   readPetArchive,

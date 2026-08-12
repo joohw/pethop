@@ -1,69 +1,75 @@
 {
-  "formatVersion": 3,
-  "id": "example-pet",
-  "name": "Example Pet",
-  "sprite": {
-    "image": "./spritesheet.webp",
-    "cellWidth": 192,
-    "cellHeight": 208,
-    "columns": 8,
-    "anchor": {
-      "x": 0.5,
-      "y": 0.9
-    }
-  },
-  "animations": {
-    "idle": {
-      "row": 0,
-      "frames": [0, 1, 2, 3, 4, 5],
-      "fps": 4,
-      "playback": "loop"
-    },
-    "move-right": {
-      "row": 1,
-      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
-      "fps": 10,
-      "playback": "loop"
-    },
-    "move-left": {
-      "source": "move-right",
-      "flipX": true
-    },
-    "move-up": {
-      "row": 3,
-      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
-      "fps": 10,
-      "playback": "loop"
-    },
-    "move-down": {
-      "row": 4,
-      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
-      "fps": 10,
-      "playback": "loop"
-    },
-    "hit": {
-      "row": 5,
-      "frames": [0, 1, 2, 3],
-      "fps": 14,
-      "playback": "once-hold"
-    },
-    "dizzy": {
-      "row": 6,
-      "frames": [0, 1, 2, 3, 4, 5],
-      "fps": 7,
-      "playback": "loop"
-    },
-    "sleep": {
-      "row": 7,
-      "frames": [0, 1, 2, 3, 4, 5],
-      "fps": 3,
-      "playback": "loop"
-    },
-    "interact": {
-      "row": 8,
-      "frames": [0, 1, 2, 3, 4, 5],
-      "fps": 8,
-      "playback": "once"
-    }
-  }
+    "formatVersion":  5,
+    "id":  "example-pet",
+    "name":  "Example Pet",
+    "grid":  {
+                 "width":  192,
+                 "height":  208,
+                 "anchor":  {
+                                "x":  0.5,
+                                "y":  0.951923
+                            }
+             },
+    "actions":  {
+                    "idle":  {
+                                 "directions":  {
+                                                    "right":  {
+                                                                  "frames":  [
+                                                                                 {
+                                                                                     "image":  "./actions/idle/000.webp",
+                                                                                     "collider":  {
+                                                                                                      "type":  "ellipse",
+                                                                                                      "radiusX":  0.38,
+                                                                                                      "radiusY":  0.4,
+                                                                                                      "offsetX":  0,
+                                                                                                      "offsetY":  0.06
+                                                                                                  }
+                                                                                 }
+                                                                             ],
+                                                                  "fps":  6,
+                                                                  "playback":  "loop"
+                                                              }
+                                                }
+                             },
+                    "walk":  {
+                                 "directions":  {
+                                                    "right":  {
+                                                                  "frames":  [
+                                                                                 {
+                                                                                     "image":  "./actions/walk-right/000.webp",
+                                                                                     "collider":  {
+                                                                                                      "type":  "ellipse",
+                                                                                                      "radiusX":  0.38,
+                                                                                                      "radiusY":  0.4,
+                                                                                                      "offsetX":  0.02,
+                                                                                                      "offsetY":  0.06
+                                                                                                  }
+                                                                                 }
+                                                                             ],
+                                                                  "fps":  8,
+                                                                  "playback":  "loop"
+                                                              }
+                                                }
+                             },
+                    "jump":  {
+                                 "directions":  {
+                                                    "right":  {
+                                                                  "frames":  [
+                                                                                 {
+                                                                                     "image":  "./actions/jump/000.webp",
+                                                                                     "collider":  {
+                                                                                                      "type":  "ellipse",
+                                                                                                      "radiusX":  0.36,
+                                                                                                      "radiusY":  0.42,
+                                                                                                      "offsetX":  0,
+                                                                                                      "offsetY":  0.02
+                                                                                                  }
+                                                                                 }
+                                                                             ],
+                                                                  "fps":  10,
+                                                                  "playback":  "once-hold"
+                                                              }
+                                                }
+                             }
+                }
 }

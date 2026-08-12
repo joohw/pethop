@@ -1,6 +1,6 @@
 # 联网架构：当前实现与演进草案
 
-> 本文第一部分描述 `main` 已实现的局域网对等架构；“公网阶段结论”及其后内容是未来设计，不是当前可用的房间服务。当前线协议的准确字段与校验以 [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) 为准，宠物行为以 [STATE_MACHINE.md](STATE_MACHINE.md) 为准。
+> 本文区分当前已实现的局域网/临时房间架构与后续公网演进。当前线协议的准确字段与校验以 [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) 为准，宠物行为以 [STATE_MACHINE.md](STATE_MACHINE.md) 为准。
 
 ## 当前已实现：对等主机 + 客户端
 
@@ -8,49 +8,70 @@
 
 - 无宠物身份的 `PetRelayServer` 固定监听 `0.0.0.0:17654`，只负责握手校验、按 `petId` 缓存素材/最新状态和转发消息，不读取或模拟服务机器上的宠物。
 - 服务机器上的宠物也是普通 `PetNetworkManager` 客户端，通过 `127.0.0.1` 连接本机中继；它与其他设备使用相同的 `hello`、状态和素材发布路径。
-- 每台设备通过 UDP `17655` 广播与组播自动发现同一局域网中的 PetHop；用户可以在附近设备列表中点击连接，也可以输入服务器 IP（默认端口 `17654`）或完整 WebSocket 地址直接连接。
-- 宠物所有者是权威端：只在自己的电脑上执行完整状态机、拖拽和弹射模拟。
-- 中继按每只宠物独立缓存图片和最后状态；图片只在握手、首次状态、素材变化或迟加入重放时发送，高频姿态不携带 atlas。接收方按 50 ms 快照插值渲染远程宠物。
-- `PetRelayServer` 通过无 Canvas 的 `ServerSceneCoordinator` 推进 Runner 与滑雪的共享世界；同一服务器按 `gameId` 各保留一个活动进度，每 50 ms 发布服务器权威 `sceneTick` 检查点。客户端不上传世界检查点，创建者也不是房主；只要仍有参与者，创建者退出不会终止场景。
-- 互动采用离散事件，目前仅允许 `punch` 和 `heart`。
-- 弹弓是 `default` 桌面场景中由用户显式启动的临时功能，不注册独立游戏场景，也不是拥有独立坐标的网络对象。它使用固定重力、固定恢复系数和全屏边界反弹；速度衰减到停止阈值后归零并恢复普通桌面行为。
+- 每台设备通过 UDP `17655` 广播与组播自动发现同一局域网中的 PetHop；用户在附近设备列表中点击连接，局域网页不接收手动服务器地址。
+- 局域网页的自动发现开关默认开启且只控制 UDP 发现。关闭发现不会停止 WebSocket 监听、现有连接或宠联网。
+- 默认桌面场景由宠物所有者权威模拟状态机、拖拽和弹射；Runner 与滑雪共享会话由房间选出的主客户端权威模拟所有参与者。
+- 局域网中继按每只宠物独立缓存内联素材和最后状态；宠联网控制面把 v4 ZIP bundle 或兼容 v3 atlas 按 SHA-256 上传到 R2，房间节点只缓存 `assetId`、哈希、MIME 与 profile。图片字节不进入公网 WebSocket，高频姿态也不携带素材引用。
+- `PetRelayServer` 不加载或运行任何小游戏实现。它按 `gameId` 维护会话、参与者、主客户端 authority epoch、最新 checkpoint 和有限事件尾部；主客户端退出时由中继迁移 lease，并要求新主先发布 checkpoint。新增或修改小游戏无需部署房间服务器。
+- 互动采用可靠事件，目前仅允许 `punch`、`heart` 和 `grab`；`grab` 使用 `start/change/stop` 阶段，目标位置保持显示器可移动矩形内的局部 `u/v`，并由目标宠物所有者权威模拟和强制执行 2 秒上限。
+- 弹弓是 `default` 桌面场景中由用户显式启动的临时功能，不注册独立游戏场景，也不是拥有独立坐标的网络对象。它在飞行阶段关闭重力，使用固定恢复系数和全屏边界反弹；速度衰减到停止阈值后归零，再以 `sling-moving` 状态走回弹射起点并恢复普通桌面行为。
 - 宠物初始状态为 `idle`；加载或切换角色素材不会隐式进入弹射状态。
-- `punched-left`、`punched-right`、`heart` 是正式同步状态，不是接收方自行显示的临时提示。
+- `punched-left`、`punched-right`、`heart`、抓取期间的 `drag-hold` 是正式同步状态，不是接收方自行显示的临时提示。
 - 本机宠物将远程宠物副本作为圆形刚体，使用相对速度、弹性冲量、切向摩擦、穿透修正和接触去抖求解；远程宠物位置不会被本机直接改写。
 - 桌面应用窗口不参与物理，也不再启动窗口扫描进程；场景边界只来自选中的物理显示器。
 - 远程宠物首次出现时绑定到接收方选中的显示器，后续坐标只在该屏幕内按 `u/v` 映射；本地宠物也归属于用户选中的显示器。
 
 该实现用于可信局域网验证玩法。它不具备账号认证、访问控制、TLS、NAT 穿透、邀请撤销和服务端反作弊能力，因此不应直接把端口暴露到公网。
 
+Electron 主进程在初始化窗口和网络服务前获取单实例锁。后续启动不会创建第二套托盘、WebSocket 监听或桌宠状态机；它只通知已有实例显示桌宠，若管理窗口已经打开则显示并聚焦该窗口。
+
 ## 管理中心
 
 桌宠透明覆盖层继续使用 `src/index.html` 和原生 Canvas，不参与管理界面的路由或构建。独立的管理窗口由 `src/main.js` 创建，并使用 `src/management-preload.js` 暴露经过白名单约束的网络与宠物包 IPC。
 
-管理界面位于 `ui/`，使用 Svelte 5、Vite 和 TypeScript，构建产物写入 `ui-dist/`。生产环境从本地构建产物加载；`npm run dev` 同时启动 Vite 开发服务器和 Electron，管理界面使用 Vite HMR，主进程、preload、桌宠 renderer 或内置宠物资源变化时自动重启 Electron。当前使用 Hash Router，以确保打包后的 `file://` 页面无需额外服务器也能直接访问：
+管理界面位于 `ui/`，使用 Svelte 5、Vite 和 TypeScript，构建产物写入 `ui-dist/`。生产环境从本地构建产物加载；`npm run dev` 只启动 Vite 和 Electron，并连接 `https://api.pet-hop.online` 控制面。房间节点仍由控制面健康探测与调度，桌面端不保存节点目录。管理界面使用 Vite HMR；只有 `src/` 顶层的主进程、preload、桌宠 renderer、HTML 或 CSS 代码变化时才自动重启 Electron，资源、配置和运行时缓存变化不会触发重启。当前使用 Hash Router，以确保打包后的 `file://` 页面无需额外服务器也能直接访问：
 
-- `#/network`：网络服务、局域网发现和手动服务器连接。
+- `#/petnet`：宠联网临时房间的创建、加入和连接状态；完整房间 WebSocket 地址直连入口仅在开发模式显示。
+- `#/lan`：局域网发现与附近设备连接。
 - `#/pet`：显示名称以及未来成长系统的页面入口。
 - `#/pets`：宠物包列表、导入、启用和删除。
 - `#/pets/:key`：单个宠物包详情。
 - `#/settings`：应用信息和后续设置入口。
 
-主进程仍是文件系统、宠物包安装和网络生命周期的唯一所有者。管理 renderer 不直接访问 Node API，不读取任意路径，也不能删除内置宠物或当前正在使用的宠物。
+主进程仍是文件系统、宠物包安装和网络生命周期的唯一所有者。启动时由 `src/built-in-pets.js` 扫描 `assets/pets` 下每个直接子目录中的唯一 `.pet.json`，以 manifest 的 `id` 和 `name` 自动建立内置宠物目录；`orange-owl` 必须存在并保持默认回退。管理 renderer 不直接访问 Node API，不读取任意路径，也不能删除内置宠物或当前正在使用的宠物。
 
 ## renderer 内部引擎分层
 
 渲染进程不使用 Node API，仍通过 preload 的最小 IPC 接口与主进程通信。Canvas 侧按以下层次组合：
 
-- `renderer.js` 是组合根和桌面领域适配器：注册场景、维护本地桌面物理、处理输入，并把网络快照转换为远程宠物副本。
-- `render-engine.js` 拥有唯一的帧循环。它先推进跨场景表现系统，再更新和绘制当前 `GameModeRuntime` 场景，最后从注册表选择一个渲染分支。
+- `renderer.js` 是组合根和桌面领域适配器：注册场景、处理输入、提供当前 Canvas 视口，并把网络快照转换为远程宠物副本；它不再实现重力、边界反弹或宠物碰撞公式。
+- `engine/scene/render.js` 拥有唯一的帧循环。它先推进跨场景表现系统，再更新当前 `GameModeRuntime` 场景，然后通过 Canvas camera 绘制场景，最后执行对应的合成、发布和引擎 overlay。
+- `engine/scene/canvas.js` 定义角色局部坐标、世界坐标、Canvas 坐标和 `CanvasCamera` 观察起点之间的投影，并负责将 camera 变换应用到一次世界绘制。
+- `engine/scene/graph.js` 按 Godot 的 2D 职责提供 `Node2D`、可绘制的 `CanvasItem`、`Actor2D`、`SpriteNode` 和非绘制的 `CollisionShape2D`。宠物由“Actor2D → Sprite / CollisionShape2D / 道具”组成：Sprite 的 `grid/anchor` 只决定视觉局部画布，CollisionShape2D 持有独立的本地 Shape 并沿 Actor 的平移、旋转、缩放和翻转转换为世界形状。物理与网络位置仍表示角色实体中心，不改变协议坐标语义。
+- 场景可通过 `GameModeRuntime.publicCamera()` 提供 camera 世界原点。Runner 与滑雪都让角色和障碍保留世界坐标，由 camera 跟随角色；Runner 的静态障碍由 `seed + world chunk` 纯函数生成，各客户端可在不同 camera 位置独立重建同一世界。默认桌面场景则把 camera 原点设为所选显示器活动区域原点。
+- `engine/scene/physics.js` 在 camera 对应的世界区域内以固定 120 Hz 推进重力、速度积分、边界反弹和本地权威的椭圆碰撞；它不持有 DOM、Electron 显示器或网络对象。
 - `desktop` 分支只发布普通桌面快照；`scene` 分支绘制同会话远程角色、场景内本地名称，并发布 `pet.pose`。新增场景复用 `scene` 分支，只有出现真正不同的合成策略时才注册新分支。
-- `pet-animation.js` 负责宠物包 atlas 的帧切分、动画回退和播放索引，不感知网络或场景生命周期。
-- `pet-canvas-renderer.js` 只负责本地/远程宠物、名称、状态标签和爱心粒子的 Canvas 表现，不修改宠物位置或网络状态。
-- `remote-pet-system.js` 管理远程副本、最后桌面快照、场景姿态缓存、`desktop/scene` 展示模式切换、命中测试和网络插值；它不解析传输消息，也不直接绘制 Canvas。
-- `game-runtime.js` 继续负责场景生命周期、会话和结构化输入，不持有 Canvas 资源。
+- `engine/player/sprite.js` 负责 v4 独立帧加载、v3 atlas 帧切分、动画回退、播放索引，以及 sprite 原生的 `grid / anchor` 几何。v5 的 `collisionShapes + collisionTrack` 独立于 SpriteFrames；运行时由 Actor 的 CollisionShape2D 持有 track 当前 shape；开发调试层从 CollisionShape2D 读取世界碰撞体、从 Sprite 节点读取逻辑网格和锚点。Sprite engine 不感知网络传输。
+- `pet-canvas-renderer.js` 使用场景树组合本地/远程宠物、场景道具与 Sprite，并绘制名称、状态标签和爱心粒子；它不修改宠物位置或网络状态。Runner 与滑雪场景现有的程序化背景和角色绘制仍由各自场景拥有，后续可逐节点迁移到同一场景树，而无需改变帧循环。
+- `remote-pet-system.js` 管理远程副本、最后桌面快照、场景姿态缓存、authority actor 接管、`desktop/scene` 展示模式切换、命中测试和约 100 ms 网络插值；它不解析传输消息，也不直接绘制 Canvas。
+- `engine/network/interpolation.js` 提供与游戏规则无关的权威快照时间轴：按 `sceneTick` 缓冲和排序，延迟播放已知状态，递归插值连续字段、切换离散字段并识别大幅传送；它不创建场景实例，也不调用物理或碰撞。
+- `engine/network/multiplayer-playback.js` 组合快照时间轴、到包间隔和抖动估计，在 80–180 ms 范围内自适应选择展示延迟，并把同一插值帧绑定给本机角色、其他 actor 和 Camera。小游戏不持有网络缓冲、ACK 或重排逻辑。
+- `engine/player/presentation.js` 把统一的 actor `pose.transform + state` 投影为只读展示 entity；`engine/scene/game-render.js` 统一角色变换、Sprite 绘制、HUD 和瞬态粒子文字。小游戏仅声明本机 entity/state 读取器以及游戏专属世界绘制。
+- `engine/game/runtime.js` 负责场景生命周期、会话、主客户端 epoch、结构化输入和主客户端 actor 副本，并委托多人回放层处理普通客户端播放；它不持有 Canvas、插值算法或具体物理引擎。物理由权威场景自行创建和调用，场景通过状态导入导出接口接入 checkpoint/权威帧。
 
 跨场景系统必须在引擎公共 update 阶段推进。例如远程姿态插值不能放进 `default` 场景，否则进入 Runner 或滑雪后会停止更新。场景分支只负责合成与发布策略，不拥有桌面物理和协议解析。
 
-## 公网阶段结论
+## 当前已实现：临时房间服务器 MVP
+
+`server/main-server/` 是默认监听 `17000` 的控制面：签发设备会话、校验并上传 R2 素材、维护内存房间目录、定期采集房间节点荷载，并从 `PETHOP_ROOM_SERVER_URLS` 配置的健康节点中选择荷载最低者。`server/room-server/` 是默认监听 `17001` 的房间数据面，按 `roomId` 创建相互隔离的 `PetRelayServer`，并通过 `/healthz` 提供房间数、连接数、待加入房间数，以及消息/字节计数和速率、合帧数、背压丢帧数、事件循环延迟、CPU 与内存指标。控制面返回具体节点的绝对 WebSocket 地址，实时消息不经过控制面。Electron 自带的 LAN 中继仍使用 `17654`，renderer 和 preload 不承担任何宠联网服务器职责。
+
+打包后的桌面客户端固定使用 `https://api.pet-hop.online` 作为控制面根地址。管理界面不展示或保存控制面设置；开发环境可通过 `PETHOP_PETNET_CONTROL_SERVER_URL` 注入测试控制面，未设置时同样使用线上地址。`npm run dev` 还接受便于本地启动的 `PETHOP_DEV_PETNET_CONTROL_URL`，并把它传给 Electron。当前生产部署以 `http://<房间公网 IPv4>:<端口>` 注册房间节点，使创建和加入响应返回对应的 `ws://` 直连地址，不要求房间域名。根域 `pet-hop.online` 保留给官网；房间节点取得域名和证书后再升级为 `https://` / `wss://`。
+
+桌面端与中继端都会定期发送 WebSocket ping 并要求 pong；超时连接会被强制终止。局域网和宠联网出站连接共用主进程中的单一远端连接会话与退避重连流程，连接类型只提供可选的地址刷新策略。每个宠联网房间最多容纳 16 个完成 `hello` 的唯一 `petId`；房间节点在最后一条连接关闭后默认保留 3 分钟空房窗口。中继对普通状态快照和姿态执行 latest-wins，并将同一 50 ms 窗口内的最新状态合为 `room.frame`。共享游戏的 `input`、`authority.frame`、`checkpoint`、`scene.event` 和 `authority.change` 可靠即时转发：主客户端以 120 Hz 执行模拟、约 20 Hz 发布 actor 帧、每秒发布 checkpoint。房间服务只校验 authority epoch/tick 和缓存恢复流，不执行游戏物理或规则代码。
+
+桌面端先以现有设备身份调用控制面的登录接口换取短期签名会话，再按 SHA-256 查询当前宠物素材是否已存在，仅在缺失时上传。对象键由 SHA-256 和 MIME 唯一派生并设置一年不可变缓存；四个内置宠物在控制面部署阶段由 workflow 预上传。加入响应会返回房间内当前素材清单，主进程并行下载、按 MIME 限制大小并复核哈希，再写入 `userData/petnet-assets`；当前素材准备和房间素材预取都完成后才建立 WebSocket。已加入房间后下载新成员或新宠物素材时，主进程通过受限 IPC 向 renderer 发布字节进度，远程宠物头顶显示实时百分比，完成素材解码后自动清除。客户端只信任控制面登录或素材接口返回的 R2 public base。创建接口支持可选房间密码：无密码房间允许裸 WebSocket 地址直接加入；带密码房间只保留带盐 scrypt 哈希，并为通过验证的客户端签发短期 HMAC 连接票据。控制面目录和节点房间当前都在内存中，尚无故障恢复；详细运行方式和安全边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
+
+## 公网后续演进
 
 产品进入公网阶段后，采用中心化 WebSocket 房间服务，不让普通用户直接暴露端口，也不把桌面画面传到网络。
 
@@ -60,7 +81,7 @@
 - 每对情侣、同事或小组对应一个 `roomId`。
 - 每个房间有一个有序的 WebSocket 协调单元，负责身份、在线状态、序列号、状态转发和断线恢复。
 - 服务端在 MVP 阶段不逐帧模拟物理，只验证和转发状态快照。
-- 图片不放进高频 WebSocket 消息。图片上传到对象存储/CDN，WebSocket 只同步 `assetId`、内容哈希和版本号，客户端本地缓存。
+- 图片不放进高频 WebSocket 消息；当前 R2 内容寻址与客户端本地缓存已经实现。后续只需把同一契约迁移到新的房间基础设施。
 
 Cloudflare Durable Objects 的模型与此很贴合：一个 Durable Object 可以对应一个房间，串行协调多个客户端，并使用 WebSocket Hibernation 在空闲时休眠而不断开连接。
 
@@ -107,7 +128,6 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 
 ```json
 {
-  "coordinateVersion": 2,
   "displayRole": "primary",
   "displayWidth": 1920,
   "displayHeight": 1080,
@@ -123,54 +143,59 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 映射原则：
 
 1. 远程宠物首次出现时，以接收方鼠标所在显示器作为它的本地活动屏幕。
-2. `coordinateVersion: 2` 的 `u/v` 表示宠物在“屏幕尺寸减去角色可见宽高”后的实际可移动矩形内的位置；横向计算包含角色宽度，纵向计算包含角色高度，因此 `0/1` 在不同宽高比屏幕上仍对应视觉边缘。
+2. `u/v` 唯一表示宠物在“屏幕尺寸减去角色可见宽高”后的实际可移动矩形内的位置；横向计算包含角色宽度，纵向计算包含角色高度，因此 `0/1` 在不同宽高比屏幕上仍对应视觉边缘。
 3. 对方无论有几块屏幕，都只把当前宠物的 `u/v` 投影到这块活动屏幕，并使用远端角色自身的透明像素轮廓计算边距。
-4. 宠物可见轮廓被约束在活动屏幕边界内，不允许远程宠物跨越本地显示器；旧版未携带 `coordinateVersion` 的中心点坐标会按旧规则映射后再收紧到可见范围。
+4. 宠物可见轮廓被约束在活动屏幕边界内，不允许远程宠物跨越本地显示器；没有整屏中心坐标的兼容分支。
 5. 活动屏幕被移除时自动改选当前可用屏幕，并保持 `u/v`。
 6. 碰撞只在接收方本地重新计算；不要同步窗口标题、窗口坐标或桌面内容。
 7. Electron 提供的显示器和窗口坐标均为 DIP；Windows 缩放和 macOS Retina 像素密度不应再手动乘除 `scaleFactor`。
-8. 显示器切换、macOS 显示器原点偏移和联网映射必须共享同一套相对活动矩形。活动矩形使用完整显示器边界并扣除宠物包全部动画帧合并后的透明轮廓，允许覆盖 Dock；禁止使用图片矩形中心或单一帧中心代替实际透明轮廓中心。
+8. 显示器切换、macOS 显示器原点偏移和联网映射必须共享同一套相对活动矩形。默认活动矩形使用完整显示器边界；开启“避开系统栏”后，Windows 使用 `workArea` 避开任务栏，macOS 只扣除顶部菜单栏并继续允许覆盖 Dock。所有模式都要再扣除宠物包全部动画帧合并后的透明轮廓；禁止使用图片矩形中心或单一帧中心代替实际透明轮廓中心。
 
 ## 状态同步协议
 
 ### 宠物包与握手
 
-网络协议版本 4 在 `hello.asset` 中传递 pethop v3 atlas，并通过 `profile` 描述固定一级动画。弹弓视觉由 `default` 根据一级动画、状态和位置派生，不属于角色素材：
+网络协议版本 8 在宠联网的 `hello.asset` 中传递 pethop v4 ZIP bundle 或兼容 v3 atlas 的 R2 内容引用。v4 `profile` 描述带逐帧 ellipse/凸 polygon 的独立动画帧与声明式状态转换；可信局域网仍可内联 Data URL。v7 及更早连接会在 `hello` 阶段被拒绝。弹弓视觉由 `default` 根据一级动画、状态和位置派生，不属于角色素材：
 
 ```json
 {
   "type": "hello",
-  "protocolVersion": 4,
+  "protocolVersion": 18,
   "userId": "user_xxx",
   "petId": "pet_xxx",
   "displayName": "示例用户",
   "asset": {
     "hash": "...",
-    "mimeType": "image/webp",
-    "dataUrl": "data:image/webp;base64,...",
+    "mimeType": "application/zip",
+    "assetId": "pet-assets/sha256/ab/abcdef...zip",
     "profile": {
-      "formatVersion": 3,
+      "formatVersion": 4,
       "id": "example-pet",
       "name": "示例宠物",
-      "sprite": { "cellWidth": 192, "cellHeight": 208, "columns": 8 },
       "defaultAnimation": "idle",
-      "animations": {
-        "idle": { "row": 0, "frames": [0], "fps": 4, "playback": "loop" },
-        "move-right": { "row": 1, "frames": [0, 1], "fps": 10, "playback": "loop" }
+      "states": {
+        "idle": {
+          "animation": { "frames": [{ "image": "./states/idle/000.webp", "collider": { "type": "ellipse", "radiusX": 0.34, "radiusY": 0.41, "offsetX": 0, "offsetY": 0.04 } }], "fps": 4, "playback": "loop" },
+          "transitions": ["move-right"]
+        },
+        "move-right": {
+          "animation": { "frames": [{ "image": "./states/move-right/000.webp", "collider": { "type": "polygon", "points": [{ "x": -0.3, "y": -0.4 }, { "x": 0.3, "y": -0.4 }, { "x": 0.35, "y": 0.4 }, { "x": -0.35, "y": 0.4 }] } }], "fps": 10, "playback": "loop" },
+          "transitions": ["idle"]
+        }
       }
     }
   }
 }
 ```
 
-角色素材只在握手、首次快照或宠物包变更时发送，高频快照不重复携带图片；每个网络状态帧只携带当前 atlas 的 `assetHash`，让状态 tick 始终能引用确定的皮肤。素材哈希变化独立于状态 `seq` 处理，换肤不会回滚坐标或场景进度。接收端根据远程宠物的默认场景状态派生弹弓视觉，不接收独立弹弓位置。
+角色素材引用只在握手、首次快照或宠物包变更时发送，并按 `petId` 暂存在房间中继内存；高频快照不重复携带引用，bundle/atlas 字节保存在 R2。`petId` 是设备上的宠物实例身份，宠物包的 `profile.id` 是可共享的类型身份，二者不能混用。每个网络状态帧只携带当前素材的 `assetHash`，让状态 tick 始终能引用确定的皮肤。素材哈希变化独立于状态 `seq` 处理，换肤不会回滚坐标或场景进度。当前状态 collider 只参与本地物理解算；显示器局部 `u/v` 仍基于全部动画透明轮廓的合并外包络，避免状态变化改变坐标基准。
 
-客户端拥有当前宠物的模拟权，每 50 ms 发送一次快照，接收端插值显示：
+客户端拥有当前宠物的模拟权。活跃弹射和游戏姿态最快每 50 ms、普通移动最快每 80 ms、其他反应最快每 100 ms 发布；状态切换和显示器拓扑变化立即发布，运动未超过阈值时抑制重复帧，并至少每 2 秒补一帧关键帧。接收端插值显示：
 
 ```json
 {
   "type": "pet.snapshot",
-  "protocolVersion": 4,
+  "protocolVersion": 18,
   "roomId": "room_xxx",
   "petId": "pet_xxx",
   "ownerId": "user_xxx",
@@ -179,7 +204,6 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
   "state": "fly-fall-right",
   "stateAgeMs": 230,
   "space": {
-    "coordinateVersion": 2,
     "displayRole": "primary",
     "displayWidth": 1920,
     "displayHeight": 1080,
@@ -193,9 +217,9 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
   "direction": 1,
   "animationSeed": 71642,
   "asset": {
-    "assetId": "sprite_xxx",
-    "sha256": "...",
-    "version": 3
+    "assetId": "pet-assets/sha256/ab/abcdef...webp",
+    "hash": "abcdef...",
+    "mimeType": "image/webp"
   }
 }
 ```
@@ -204,7 +228,7 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 
 - `seq` 防止乱序消息覆盖新状态。
 - 弹弓通过普通 `pet.snapshot.state` 公开弹射流程；`sling-ready` 表示可以开始蓄力，`aim-*` 表示正在瞄准，进入飞行姿态后完成发射。它不产生 `pet.pose` 游戏会话。
-- 协议不传递独立弹弓坐标、图片或其他发射器配置；同会话场景位置使用归一化 `sceneSpace`。Runner 和滑雪开始时冻结桌面 `space`，场景移动不再改写它；未进入同一会话时由该冻结坐标提供“游玩中”的桌面回退。
+- 协议不传递独立弹弓坐标、图片或其他发射器配置；每条消息只有当前场景的一套位置。默认场景的 `pet.snapshot` 使用显示器局部 UV；Runner 与滑雪的 `pet.pose` 由该场景的 `SceneCoordinateSystem` 编码为完整世界 `transform`，camera 仅是本机渲染属性。未进入同一会话时若要显示“游玩中”，使用接收端缓存的最后一份桌面快照，不在场景消息中夹带另一套坐标。
 - `sentAt` 用于延迟估算，不直接相信客户端时间决定胜负。
 - 普通桌宠以客户端所有权为准；抢夺或传送时由服务端发放短期 `leaseToken`。
 - 接收端保留 100–150 ms 插值缓冲，短暂断网时使用最后速度外推，随后平滑停下。
@@ -230,12 +254,12 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 - 同事房间的宠物追逐
 - 互动事件由服务端排序，物理仍由本地渲染
 
-### 阶段 3：有胜负的小游戏
+### 阶段 3：可信主客户端小游戏（当前基础已实现）
 
-- 服务端权威房间状态
-- 固定 tick 或事件驱动模拟
-- 输入同步而不是直接相信位置
-- 回放、反作弊和观战
+- 房间服务器保持无游戏规则的通信转发层
+- 房间中继发放主客户端 lease，校验 epoch/tick，缓存 checkpoint 与事件尾部
+- 主客户端消费结构化输入并模拟所有 actor，不直接采用普通客户端位置
+- 可信结算、反作弊、长期回放和观战仍需后续专用服务器或中间件
 
 ## 安全边界
 

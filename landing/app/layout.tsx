@@ -13,7 +13,12 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export async function generateMetadata(): Promise<Metadata> {
+const SITE_NAME = "pet-hop";
+const SITE_TITLE = "pet-hop | 可以联机的桌面宠物";
+const SITE_DESCRIPTION =
+  "pet-hop（又名 pethop）是一款支持朋友联机、宠物串门和互动小游戏的桌面宠物应用，内置多种宠物角色，支持 Windows 与 macOS。";
+
+async function getRequestOrigin() {
   const requestHeaders = await headers();
   const host =
     requestHeaders.get("x-forwarded-host") ??
@@ -22,12 +27,32 @@ export async function generateMetadata(): Promise<Metadata> {
   const protocol =
     requestHeaders.get("x-forwarded-proto") ??
     (host.startsWith("localhost") ? "http" : "https");
-  const origin = `${protocol}://${host}`;
+  return `${protocol}://${host}`;
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  const origin = await getRequestOrigin();
 
   return {
-    title: "pethop｜你的宠物，也想去朋友那里",
-    description:
-      "让宠物在桌面生活、陪你玩，也顺着一张邀请去朋友那里串门。支持自定义角色、桌面物理与轻量小游戏。",
+    metadataBase: new URL(origin),
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    applicationName: SITE_NAME,
+    creator: SITE_NAME,
+    publisher: SITE_NAME,
+    keywords: ["pethop", "pet-hop", "联机宠物", "联机桌面宠物", "桌面宠物"],
+    alternates: { canonical: origin },
+    robots: {
+      index: true,
+      follow: true,
+      googleBot: {
+        index: true,
+        follow: true,
+        "max-image-preview": "large",
+        "max-snippet": -1,
+        "max-video-preview": -1,
+      },
+    },
     icons: {
       icon: [
         { url: "/favicon.ico", sizes: "16x16 32x32 48x48" },
@@ -41,36 +66,56 @@ export async function generateMetadata(): Promise<Metadata> {
       },
     },
     openGraph: {
-      title: "pethop｜你的宠物，也想去朋友那里",
-      description: "在桌面生活，也去朋友那里串门。认识一只有动作、有脾气、还能一起玩的桌宠。",
+      title: SITE_TITLE,
+      description: SITE_DESCRIPTION,
       type: "website",
       locale: "zh_CN",
       url: origin,
+      siteName: SITE_NAME,
       images: [
         {
           url: `${origin}/og.png`,
           width: 1200,
           height: 630,
-          alt: "pethop——你的宠物，也想去朋友那里。",
+          alt: "pet-hop（pethop）可以联机的桌面宠物",
         },
       ],
     },
     twitter: {
       card: "summary_large_image",
-      title: "pethop｜你的宠物，也想去朋友那里",
-      description: "在桌面生活，也去朋友那里串门。",
+      title: SITE_TITLE,
+      description: SITE_DESCRIPTION,
       images: [`${origin}/og.png`],
     },
   };
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const origin = await getRequestOrigin();
+  const websiteJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: SITE_NAME,
+    alternateName: ["pethop", "可以联机的桌面宠物"],
+    url: origin,
+    description: SITE_DESCRIPTION,
+    inLanguage: "zh-CN",
+  };
+
   return (
     <html lang="zh-CN">
+      <head>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(websiteJsonLd).replace(/</g, "\\u003c"),
+          }}
+        />
+      </head>
       <body className={`${geistSans.variable} ${geistMono.variable}`}>
         {children}
       </body>

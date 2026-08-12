@@ -1,13 +1,12 @@
 <script lang="ts">
   import FloppyDiskIcon from 'phosphor-svelte/lib/FloppyDiskIcon';
   import { onMount } from 'svelte';
+  import { showToast } from '../lib/toast';
   import type { NetworkStatus } from '../types';
 
   let status = $state<NetworkStatus | null>(null);
   let displayName = $state('');
   let savingName = $state(false);
-  let message = $state('');
-  let error = $state('');
 
   function acceptStatus(value: NetworkStatus) {
     status = value;
@@ -25,16 +24,14 @@
   async function saveDisplayName(event: SubmitEvent) {
     event.preventDefault();
     savingName = true;
-    message = '';
-    error = '';
     const result = await window.pethopAdmin.setDisplayName(displayName);
     savingName = false;
     if (!result.ok) {
-      error = result.error || '无法保存显示名称';
+      showToast(result.error || '无法保存显示名称', 'error');
       return;
     }
     displayName = result.displayName || displayName;
-    message = '显示名称已保存并同步';
+    showToast('显示名称已保存并同步');
   }
 
 </script>
@@ -81,8 +78,6 @@
     </div>
   </section>
 
-  {#if message}<p class="toast success">{message}</p>{/if}
-  {#if error}<p class="toast error">{error}</p>{/if}
 {:else}
   <div class="loading-state">正在读取宠物身份…</div>
 {/if}

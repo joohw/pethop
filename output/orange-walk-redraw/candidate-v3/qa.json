@@ -1,0 +1,1283 @@
+{
+  "id": "orange-owl-walk-candidate",
+  "grid": {
+    "width": 192,
+    "height": 208,
+    "anchor": {
+      "x": 0.5,
+      "y": 0.9519230769230769
+    },
+    "anchorPixels": [
+      96.0,
+      198.0
+    ]
+  },
+  "errors": [],
+  "warnings": [],
+  "referencePoint": {
+    "target": [
+      96.0,
+      198.0
+    ],
+    "groundedStartXRange": 0.0,
+    "groundedStartYRange": 0,
+    "animations": {
+      "idle": [
+        95.5,
+        198
+      ],
+      "jump": [
+        96.0,
+        198
+      ],
+      "hit": [
+        96.0,
+        198
+      ],
+      "dizzy": [
+        95.5,
+        198
+      ],
+      "sleep": [
+        96.5,
+        198
+      ],
+      "interact": [
+        96.0,
+        199
+      ],
+      "walk-right": [
+        95.5,
+        198
+      ]
+    },
+    "stateStartScaleVsIdle": {
+      "idle": 1.0,
+      "jump": 0.9041,
+      "hit": 0.941,
+      "dizzy": 1.0256,
+      "sleep": 0.981,
+      "interact": 0.9151,
+      "walk-right": 1.0524
+    }
+  },
+  "animations": {
+    "idle": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.1042,
+      "centerXJitter": 1.0,
+      "referenceXRange": 1.0,
+      "referenceYRange": 1,
+      "occupancyRange": [
+        0.745,
+        0.771
+      ],
+      "apparentScaleRange": [
+        0.6014,
+        0.644
+      ],
+      "apparentScaleRatio": 1.0708,
+      "maxColliderCenterError": 0.01,
+      "maxAnchorOffset": 1.0,
+      "geometry": [
+        {
+          "subjectBounds": [
+            24,
+            51,
+            167,
+            198
+          ],
+          "alphaBounds": [
+            23,
+            51,
+            168,
+            198
+          ],
+          "subjectReference": [
+            95.5,
+            198
+          ],
+          "anchorOffset": [
+            -0.5,
+            0.0
+          ],
+          "colliderCenter": [
+            95.5,
+            124.51
+          ],
+          "colliderBounds": [
+            34.0,
+            65.71,
+            157.0,
+            183.31
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6241,
+          "apparentScaleVsIdleStart": 1.0
+        },
+        {
+          "subjectBounds": [
+            22,
+            68,
+            170,
+            199
+          ],
+          "alphaBounds": [
+            22,
+            68,
+            170,
+            199
+          ],
+          "subjectReference": [
+            96.0,
+            199
+          ],
+          "anchorOffset": [
+            0.0,
+            1.0
+          ],
+          "colliderCenter": [
+            96.0,
+            133.49
+          ],
+          "colliderBounds": [
+            32.35,
+            81.1,
+            159.65,
+            185.89
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6014,
+          "apparentScaleVsIdleStart": 0.9636
+        },
+        {
+          "subjectBounds": [
+            25,
+            51,
+            168,
+            198
+          ],
+          "alphaBounds": [
+            24,
+            51,
+            169,
+            198
+          ],
+          "subjectReference": [
+            96.5,
+            198
+          ],
+          "anchorOffset": [
+            0.5,
+            0.0
+          ],
+          "colliderCenter": [
+            96.5,
+            124.51
+          ],
+          "colliderBounds": [
+            35.0,
+            65.71,
+            158.0,
+            183.31
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6255,
+          "apparentScaleVsIdleStart": 1.0022
+        },
+        {
+          "subjectBounds": [
+            25,
+            40,
+            167,
+            198
+          ],
+          "alphaBounds": [
+            25,
+            40,
+            167,
+            198
+          ],
+          "subjectReference": [
+            96.0,
+            198
+          ],
+          "anchorOffset": [
+            0.0,
+            0.0
+          ],
+          "colliderCenter": [
+            96.0,
+            119.0
+          ],
+          "colliderBounds": [
+            34.94,
+            55.81,
+            157.06,
+            182.19
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.644,
+          "apparentScaleVsIdleStart": 1.0319
+        }
+      ]
+    },
+    "jump": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.1212,
+      "centerXJitter": 3.0,
+      "referenceXRange": 3.5,
+      "referenceYRange": 24,
+      "occupancyRange": [
+        0.703,
+        0.854
+      ],
+      "apparentScaleRange": [
+        0.543,
+        0.5643
+      ],
+      "apparentScaleRatio": 1.0392,
+      "maxColliderCenterError": 0.01,
+      "maxAnchorOffset": 24.0,
+      "geometry": [
+        {
+          "subjectBounds": [
+            28,
+            77,
+            164,
+            198
+          ],
+          "alphaBounds": [
+            28,
+            77,
+            165,
+            198
+          ],
+          "subjectReference": [
+            96.0,
+            198
+          ],
+          "anchorOffset": [
+            0.0,
+            0.0
+          ],
+          "colliderCenter": [
+            96.0,
+            137.51
+          ],
+          "colliderBounds": [
+            37.52,
+            89.11,
+            154.48,
+            185.91
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.5643,
+          "apparentScaleVsIdleStart": 0.9042
+        },
+        {
+          "subjectBounds": [
+            30,
+            54,
+            168,
+            189
+          ],
+          "alphaBounds": [
+            29,
+            54,
+            168,
+            189
+          ],
+          "subjectReference": [
+            99.0,
+            189
+          ],
+          "anchorOffset": [
+            3.0,
+            -9.0
+          ],
+          "colliderCenter": [
+            99.0,
+            121.49
+          ],
+          "colliderBounds": [
+            39.65,
+            67.5,
+            158.34,
+            175.49
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.5633,
+          "apparentScaleVsIdleStart": 0.9026
+        },
+        {
+          "subjectBounds": [
+            14,
+            52,
+            178,
+            174
+          ],
+          "alphaBounds": [
+            14,
+            52,
+            178,
+            175
+          ],
+          "subjectReference": [
+            96.0,
+            174
+          ],
+          "anchorOffset": [
+            0.0,
+            -24.0
+          ],
+          "colliderCenter": [
+            96.0,
+            113.01
+          ],
+          "colliderBounds": [
+            25.48,
+            64.21,
+            166.52,
+            161.8
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.543,
+          "apparentScaleVsIdleStart": 0.8701
+        },
+        {
+          "subjectBounds": [
+            28,
+            77,
+            163,
+            198
+          ],
+          "alphaBounds": [
+            28,
+            77,
+            163,
+            198
+          ],
+          "subjectReference": [
+            95.5,
+            198
+          ],
+          "anchorOffset": [
+            -0.5,
+            0.0
+          ],
+          "colliderCenter": [
+            95.5,
+            137.51
+          ],
+          "colliderBounds": [
+            37.46,
+            89.11,
+            153.54,
+            185.91
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.5631,
+          "apparentScaleVsIdleStart": 0.9023
+        }
+      ]
+    },
+    "hit": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.0559,
+      "centerXJitter": 0.5,
+      "referenceXRange": 0.5,
+      "referenceYRange": 1,
+      "occupancyRange": [
+        0.703,
+        0.771
+      ],
+      "apparentScaleRange": [
+        0.5846,
+        0.5915
+      ],
+      "apparentScaleRatio": 1.0118,
+      "maxColliderCenterError": 0.0,
+      "maxAnchorOffset": 1.0,
+      "geometry": [
+        {
+          "subjectBounds": [
+            28,
+            60,
+            164,
+            198
+          ],
+          "alphaBounds": [
+            28,
+            60,
+            164,
+            198
+          ],
+          "subjectReference": [
+            96.0,
+            198
+          ],
+          "anchorOffset": [
+            0.0,
+            0.0
+          ],
+          "colliderCenter": [
+            96.0,
+            129.0
+          ],
+          "colliderBounds": [
+            37.52,
+            73.8,
+            154.48,
+            184.2
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.5873,
+          "apparentScaleVsIdleStart": 0.941
+        },
+        {
+          "subjectBounds": [
+            22,
+            61,
+            170,
+            198
+          ],
+          "alphaBounds": [
+            22,
+            61,
+            170,
+            198
+          ],
+          "subjectReference": [
+            96.0,
+            198
+          ],
+          "anchorOffset": [
+            0.0,
+            0.0
+          ],
+          "colliderCenter": [
+            96.0,
+            129.5
+          ],
+          "colliderBounds": [
+            32.35,
+            74.69,
+            159.65,
+            184.31
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.5897,
+          "apparentScaleVsIdleStart": 0.9449
+        },
+        {
+          "subjectBounds": [
+            23,
+            62,
+            168,
+            199
+          ],
+          "alphaBounds": [
+            23,
+            62,
+            168,
+            199
+          ],
+          "subjectReference": [
+            95.5,
+            199
+          ],
+          "anchorOffset": [
+            -0.5,
+            1.0
+          ],
+          "colliderCenter": [
+            95.5,
+            130.5
+          ],
+          "colliderBounds": [
+            33.16,
+            75.69,
+            157.84,
+            185.31
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.5915,
+          "apparentScaleVsIdleStart": 0.9478
+        },
+        {
+          "subjectBounds": [
+            28,
+            60,
+            163,
+            198
+          ],
+          "alphaBounds": [
+            28,
+            60,
+            163,
+            198
+          ],
+          "subjectReference": [
+            95.5,
+            198
+          ],
+          "anchorOffset": [
+            -0.5,
+            0.0
+          ],
+          "colliderCenter": [
+            95.5,
+            129.0
+          ],
+          "colliderBounds": [
+            37.46,
+            73.8,
+            153.54,
+            184.2
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.5846,
+          "apparentScaleVsIdleStart": 0.9367
+        }
+      ]
+    },
+    "dizzy": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.1116,
+      "centerXJitter": 1.0,
+      "referenceXRange": 1.0,
+      "referenceYRange": 0,
+      "occupancyRange": [
+        0.755,
+        0.771
+      ],
+      "apparentScaleRange": [
+        0.624,
+        0.6401
+      ],
+      "apparentScaleRatio": 1.0258,
+      "maxColliderCenterError": 0.01,
+      "maxAnchorOffset": 0.5,
+      "geometry": [
+        {
+          "subjectBounds": [
+            22,
+            42,
+            169,
+            198
+          ],
+          "alphaBounds": [
+            22,
+            42,
+            169,
+            198
+          ],
+          "subjectReference": [
+            95.5,
+            198
+          ],
+          "anchorOffset": [
+            -0.5,
+            0.0
+          ],
+          "colliderCenter": [
+            95.5,
+            120.0
+          ],
+          "colliderBounds": [
+            32.29,
+            57.6,
+            158.71,
+            182.4
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6401,
+          "apparentScaleVsIdleStart": 1.0256
+        },
+        {
+          "subjectBounds": [
+            22,
+            54,
+            170,
+            198
+          ],
+          "alphaBounds": [
+            22,
+            53,
+            170,
+            198
+          ],
+          "subjectReference": [
+            96.0,
+            198
+          ],
+          "anchorOffset": [
+            0.0,
+            0.0
+          ],
+          "colliderCenter": [
+            96.0,
+            126.01
+          ],
+          "colliderBounds": [
+            32.35,
+            68.41,
+            159.65,
+            183.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6292,
+          "apparentScaleVsIdleStart": 1.0082
+        },
+        {
+          "subjectBounds": [
+            24,
+            45,
+            169,
+            198
+          ],
+          "alphaBounds": [
+            24,
+            45,
+            169,
+            198
+          ],
+          "subjectReference": [
+            96.5,
+            198
+          ],
+          "anchorOffset": [
+            0.5,
+            0.0
+          ],
+          "colliderCenter": [
+            96.5,
+            121.49
+          ],
+          "colliderBounds": [
+            34.16,
+            60.3,
+            158.84,
+            182.69
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.624,
+          "apparentScaleVsIdleStart": 0.9998
+        },
+        {
+          "subjectBounds": [
+            23,
+            54,
+            169,
+            198
+          ],
+          "alphaBounds": [
+            23,
+            54,
+            169,
+            198
+          ],
+          "subjectReference": [
+            96.0,
+            198
+          ],
+          "anchorOffset": [
+            0.0,
+            0.0
+          ],
+          "colliderCenter": [
+            96.0,
+            126.01
+          ],
+          "colliderBounds": [
+            33.22,
+            68.41,
+            158.78,
+            183.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6256,
+          "apparentScaleVsIdleStart": 1.0024
+        }
+      ]
+    },
+    "sleep": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.0174,
+      "centerXJitter": 1.0,
+      "referenceXRange": 1.0,
+      "referenceYRange": 0,
+      "occupancyRange": [
+        0.755,
+        0.771
+      ],
+      "apparentScaleRange": [
+        0.6108,
+        0.615
+      ],
+      "apparentScaleRatio": 1.0069,
+      "maxColliderCenterError": 0.0,
+      "maxAnchorOffset": 0.5,
+      "geometry": [
+        {
+          "subjectBounds": [
+            23,
+            64,
+            170,
+            198
+          ],
+          "alphaBounds": [
+            23,
+            64,
+            170,
+            198
+          ],
+          "subjectReference": [
+            96.5,
+            198
+          ],
+          "anchorOffset": [
+            0.5,
+            0.0
+          ],
+          "colliderCenter": [
+            96.5,
+            131.0
+          ],
+          "colliderBounds": [
+            33.29,
+            77.4,
+            159.71,
+            184.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6122,
+          "apparentScaleVsIdleStart": 0.9809
+        },
+        {
+          "subjectBounds": [
+            23,
+            64,
+            168,
+            198
+          ],
+          "alphaBounds": [
+            23,
+            64,
+            168,
+            198
+          ],
+          "subjectReference": [
+            95.5,
+            198
+          ],
+          "anchorOffset": [
+            -0.5,
+            0.0
+          ],
+          "colliderCenter": [
+            95.5,
+            131.0
+          ],
+          "colliderBounds": [
+            33.16,
+            77.4,
+            157.84,
+            184.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6112,
+          "apparentScaleVsIdleStart": 0.9793
+        },
+        {
+          "subjectBounds": [
+            23,
+            64,
+            169,
+            198
+          ],
+          "alphaBounds": [
+            23,
+            64,
+            169,
+            198
+          ],
+          "subjectReference": [
+            96.0,
+            198
+          ],
+          "anchorOffset": [
+            0.0,
+            0.0
+          ],
+          "colliderCenter": [
+            96.0,
+            131.0
+          ],
+          "colliderBounds": [
+            33.22,
+            77.4,
+            158.78,
+            184.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6108,
+          "apparentScaleVsIdleStart": 0.9787
+        },
+        {
+          "subjectBounds": [
+            22,
+            64,
+            170,
+            198
+          ],
+          "alphaBounds": [
+            22,
+            64,
+            170,
+            198
+          ],
+          "subjectReference": [
+            96.0,
+            198
+          ],
+          "anchorOffset": [
+            0.0,
+            0.0
+          ],
+          "colliderCenter": [
+            96.0,
+            131.0
+          ],
+          "colliderBounds": [
+            32.35,
+            77.4,
+            159.65,
+            184.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.615,
+          "apparentScaleVsIdleStart": 0.9854
+        }
+      ]
+    },
+    "interact": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.0961,
+      "centerXJitter": 0.5,
+      "referenceXRange": 1.0,
+      "referenceYRange": 0,
+      "occupancyRange": [
+        0.677,
+        0.802
+      ],
+      "apparentScaleRange": [
+        0.5683,
+        0.5907
+      ],
+      "apparentScaleRatio": 1.0395,
+      "maxColliderCenterError": 0.0,
+      "maxAnchorOffset": 1.0,
+      "geometry": [
+        {
+          "subjectBounds": [
+            30,
+            64,
+            162,
+            199
+          ],
+          "alphaBounds": [
+            30,
+            64,
+            162,
+            199
+          ],
+          "subjectReference": [
+            96.0,
+            199
+          ],
+          "anchorOffset": [
+            0.0,
+            1.0
+          ],
+          "colliderCenter": [
+            96.0,
+            131.5
+          ],
+          "colliderBounds": [
+            39.24,
+            77.5,
+            152.76,
+            185.49
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.5711,
+          "apparentScaleVsIdleStart": 0.9151
+        },
+        {
+          "subjectBounds": [
+            19,
+            65,
+            173,
+            199
+          ],
+          "alphaBounds": [
+            19,
+            65,
+            173,
+            199
+          ],
+          "subjectReference": [
+            96.0,
+            199
+          ],
+          "anchorOffset": [
+            0.0,
+            1.0
+          ],
+          "colliderCenter": [
+            96.0,
+            132.0
+          ],
+          "colliderBounds": [
+            29.78,
+            78.4,
+            162.22,
+            185.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.5873,
+          "apparentScaleVsIdleStart": 0.941
+        },
+        {
+          "subjectBounds": [
+            21,
+            65,
+            171,
+            199
+          ],
+          "alphaBounds": [
+            21,
+            65,
+            171,
+            199
+          ],
+          "subjectReference": [
+            96.0,
+            199
+          ],
+          "anchorOffset": [
+            0.0,
+            1.0
+          ],
+          "colliderCenter": [
+            96.0,
+            132.0
+          ],
+          "colliderBounds": [
+            31.51,
+            78.4,
+            160.49,
+            185.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.5907,
+          "apparentScaleVsIdleStart": 0.9465
+        },
+        {
+          "subjectBounds": [
+            32,
+            65,
+            162,
+            199
+          ],
+          "alphaBounds": [
+            31,
+            64,
+            162,
+            199
+          ],
+          "subjectReference": [
+            97.0,
+            199
+          ],
+          "anchorOffset": [
+            1.0,
+            1.0
+          ],
+          "colliderCenter": [
+            97.0,
+            132.0
+          ],
+          "colliderBounds": [
+            41.11,
+            78.4,
+            152.89,
+            185.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.5683,
+          "apparentScaleVsIdleStart": 0.9106
+        }
+      ]
+    },
+    "walk-right": {
+      "frames": 4,
+      "uniqueFrames": 3,
+      "meanMotion": 0.0733,
+      "centerXJitter": 0.5,
+      "referenceXRange": 0.5,
+      "referenceYRange": 0,
+      "occupancyRange": [
+        0.788,
+        0.788
+      ],
+      "apparentScaleRange": [
+        0.6451,
+        0.6568
+      ],
+      "apparentScaleRatio": 1.0181,
+      "maxColliderCenterError": 0.0,
+      "maxAnchorOffset": 0.5,
+      "geometry": [
+        {
+          "subjectBounds": [
+            22,
+            34,
+            169,
+            198
+          ],
+          "alphaBounds": [
+            22,
+            34,
+            169,
+            198
+          ],
+          "subjectReference": [
+            95.5,
+            198
+          ],
+          "anchorOffset": [
+            -0.5,
+            0.0
+          ],
+          "colliderCenter": [
+            95.5,
+            116.0
+          ],
+          "colliderBounds": [
+            32.29,
+            50.4,
+            158.71,
+            181.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6568,
+          "apparentScaleVsIdleStart": 1.0524
+        },
+        {
+          "subjectBounds": [
+            22,
+            34,
+            170,
+            198
+          ],
+          "alphaBounds": [
+            22,
+            34,
+            170,
+            198
+          ],
+          "subjectReference": [
+            96.0,
+            198
+          ],
+          "anchorOffset": [
+            0.0,
+            0.0
+          ],
+          "colliderCenter": [
+            96.0,
+            116.0
+          ],
+          "colliderBounds": [
+            32.35,
+            50.4,
+            159.65,
+            181.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6451,
+          "apparentScaleVsIdleStart": 1.0337
+        },
+        {
+          "subjectBounds": [
+            23,
+            34,
+            168,
+            198
+          ],
+          "alphaBounds": [
+            23,
+            34,
+            168,
+            198
+          ],
+          "subjectReference": [
+            95.5,
+            198
+          ],
+          "anchorOffset": [
+            -0.5,
+            0.0
+          ],
+          "colliderCenter": [
+            95.5,
+            116.0
+          ],
+          "colliderBounds": [
+            33.16,
+            50.4,
+            157.84,
+            181.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6498,
+          "apparentScaleVsIdleStart": 1.0412
+        },
+        {
+          "subjectBounds": [
+            22,
+            34,
+            170,
+            198
+          ],
+          "alphaBounds": [
+            22,
+            34,
+            170,
+            198
+          ],
+          "subjectReference": [
+            96.0,
+            198
+          ],
+          "anchorOffset": [
+            0.0,
+            0.0
+          ],
+          "colliderCenter": [
+            96.0,
+            116.0
+          ],
+          "colliderBounds": [
+            32.35,
+            50.4,
+            159.65,
+            181.6
+          ],
+          "colliderToSubject": [
+            0.86,
+            0.8
+          ],
+          "apparentScale": 0.6451,
+          "apparentScaleVsIdleStart": 1.0337
+        }
+      ],
+      "upperBodyMotion": 0.0658,
+      "lowerBodyMotion": 0.0849,
+      "leftFootMotion": 0.1021,
+      "rightFootMotion": 0.0974,
+      "footMotionBalance": 0.9545,
+      "oppositeContactMotion": 0.099
+    }
+  }
+}

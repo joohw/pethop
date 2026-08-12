@@ -1,0 +1,264 @@
+name: Deploy petnet room server
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Docker image tag (default: latest)"
+        required: false
+        default: latest
+        type: string
+      create_test_room:
+        description: "Create one passwordless room after deployment"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-petnet-room
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: petnet-room
+    env:
+      DOCKER_REGISTRY: ${{ secrets.DOCKER_REGISTRY }}
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+      SSH_USERNAME: ${{ secrets.SSH_USERNAME }}
+      SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+      SSH_HOST: ${{ vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
+      SSH_PORT: ${{ vars.PETNET_ROOM_SSH_PORT || '22' }}
+      ROOM_HOST_PORT: ${{ vars.PETNET_ROOM_HOST_PORT || '17001' }}
+      ROOM_PUBLIC_IP: ${{ vars.PETNET_ROOM_PUBLIC_IP || vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Validate room server deployment configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f server/Dockerfile
+          test -f server/room-server/main.js
+          for name in DOCKER_REGISTRY DOCKER_USERNAME DOCKER_PASSWORD SSH_USERNAME SSH_PASSWORD SSH_HOST ROOM_HOST_PORT ROOM_PUBLIC_IP; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing required deployment configuration: ${name}"
+              exit 1
+            fi
+          done
+          if [[ ! "$ROOM_HOST_PORT" =~ ^[0-9]+$ ]] || (( ROOM_HOST_PORT < 1 || ROOM_HOST_PORT > 65535 )); then
+            echo "::error::PETNET_ROOM_HOST_PORT must be a TCP port between 1 and 65535"
+            exit 1
+          fi
+          if [[ ! "$ROOM_PUBLIC_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+            echo "::error::PETNET_ROOM_PUBLIC_IP must be an IPv4 address without a scheme, port, or path"
+            exit 1
+          fi
+          IFS='.' read -r -a room_ip_octets <<< "$ROOM_PUBLIC_IP"
+          for octet in "${room_ip_octets[@]}"; do
+            if (( 10#$octet > 255 )); then
+              echo "::error::PETNET_ROOM_PUBLIC_IP contains an invalid IPv4 octet"
+              exit 1
+            fi
+          done
+
+      - name: Check server code
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run check
+          npm test
+          npm run test:network
+
+      - name: Build and push the linux/amd64 petnet image
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE="${DOCKER_REGISTRY}/pethop-petnet:${IMAGE_TAG:-latest}"
+          printf '%s' "$DOCKER_PASSWORD" | docker login "$DOCKER_REGISTRY" -u "$DOCKER_USERNAME" --password-stdin
+          docker buildx build --platform linux/amd64 --push -f server/Dockerfile -t "$IMAGE" .
+
+      - name: Restart the public room server
+        uses: appleboy/ssh-action@v1.2.2
+        env:
+          DOCKER_REGISTRY: ${{ secrets.DOCKER_REGISTRY }}
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          ROOM_HOST_PORT: ${{ vars.PETNET_ROOM_HOST_PORT || '17001' }}
+        with:
+          host: ${{ vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
+          port: ${{ vars.PETNET_ROOM_SSH_PORT || '22' }}
+          username: ${{ secrets.SSH_USERNAME }}
+          password: ${{ secrets.SSH_PASSWORD }}
+          envs: DOCKER_REGISTRY,DOCKER_USERNAME,DOCKER_PASSWORD,IMAGE_TAG,ROOM_HOST_PORT
+          command_timeout: 20m
+          script: |
+            set -eu
+            IMAGE="${DOCKER_REGISTRY}/pethop-petnet:${IMAGE_TAG:-latest}"
+            printf '%s' "$DOCKER_PASSWORD" | docker login "$DOCKER_REGISTRY" -u "$DOCKER_USERNAME" --password-stdin
+            pull_succeeded=0
+            for attempt in 1 2 3; do
+              if timeout 6m docker pull "$IMAGE"; then
+                pull_succeeded=1
+                break
+              fi
+              echo "docker pull attempt ${attempt}/3 failed" >&2
+              sleep $((attempt * 5))
+            done
+            if [ "$pull_succeeded" -ne 1 ]; then
+              echo "unable to pull petnet image after 3 attempts" >&2
+              exit 1
+            fi
+
+            docker rm -f pethop-room-server >/dev/null 2>&1 || true
+            docker run -d --name pethop-room-server --restart unless-stopped \
+              -p "${ROOM_HOST_PORT}:17001" \
+              -e PETHOP_ROOM_SERVER_HOST=0.0.0.0 \
+              -e PETHOP_ROOM_SERVER_PORT=17001 \
+              "$IMAGE" >/dev/null
+
+            for attempt in $(seq 1 30); do
+              if curl -fsS "http://127.0.0.1:${ROOM_HOST_PORT}/healthz" >/dev/null; then
+                docker image prune -af --filter "until=168h" >/dev/null 2>&1 || true
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "room server health check did not become ready" >&2
+            docker logs --tail 100 pethop-room-server >&2 || true
+            exit 1
+
+      - name: Proxy room traffic through the standard HTTP port
+        if: ${{ vars.PETNET_ROOM_STANDARD_PORT_PROXY == 'true' }}
+        uses: appleboy/ssh-action@v1.2.2
+        env:
+          ROOM_PUBLIC_IP: ${{ vars.PETNET_ROOM_PUBLIC_IP || vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
+        with:
+          host: ${{ vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
+          port: ${{ vars.PETNET_ROOM_SSH_PORT || '22' }}
+          username: ${{ secrets.SSH_USERNAME }}
+          password: ${{ secrets.SSH_PASSWORD }}
+          envs: ROOM_PUBLIC_IP
+          command_timeout: 5m
+          script: |
+            set -eu
+            npm_container=$(docker ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}' | awk -F '\t' '
+              tolower($2) ~ /nginx-proxy-manager/ || tolower($1) ~ /nginx.*proxy.*manager/ { print $1; exit }
+              $3 ~ /:80->80\/tcp/ { fallback = $1 }
+              END { if (fallback) print fallback }
+            ' | head -n 1)
+            if [ -z "$npm_container" ]; then
+              echo "unable to find the Nginx Proxy Manager container publishing port 80" >&2
+              docker ps --format 'container={{.Names}} image={{.Image}} ports={{.Ports}}' >&2
+              exit 1
+            fi
+
+            npm_network=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$npm_container" | head -n 1)
+            if [ -z "$npm_network" ]; then
+              echo "unable to find the Nginx Proxy Manager Docker network" >&2
+              exit 1
+            fi
+            if ! docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' pethop-room-server | grep -Fxq "$npm_network"; then
+              docker network connect "$npm_network" pethop-room-server
+            fi
+
+            docker exec "$npm_container" sh -c 'mkdir -p /data/nginx/custom'
+            had_top=0
+            had_proxy=0
+            if docker exec "$npm_container" test -f /data/nginx/custom/http_top.conf; then
+              docker exec "$npm_container" cp /data/nginx/custom/http_top.conf /tmp/http_top.pethop-backup
+              had_top=1
+            fi
+            if docker exec "$npm_container" test -f /data/nginx/custom/pethop-room.conf; then
+              docker exec "$npm_container" cp /data/nginx/custom/pethop-room.conf /tmp/pethop-room.backup
+              had_proxy=1
+            fi
+
+            cat <<'PETHOP_NGINX' | sed "s/__ROOM_PUBLIC_IP__/${ROOM_PUBLIC_IP}/g" | docker exec -i "$npm_container" sh -c 'cat > /data/nginx/custom/pethop-room.conf'
+            server {
+              listen 80;
+              server_name __ROOM_PUBLIC_IP__;
+
+              location = /healthz {
+                proxy_pass http://pethop-room-server:17001;
+                proxy_http_version 1.1;
+                proxy_set_header Host $host;
+              }
+
+              location ^~ /v1/rooms {
+                proxy_pass http://pethop-room-server:17001;
+                proxy_http_version 1.1;
+                proxy_set_header Host $host;
+                proxy_set_header Upgrade $http_upgrade;
+                proxy_set_header Connection "upgrade";
+                proxy_read_timeout 86400s;
+                proxy_send_timeout 86400s;
+              }
+            }
+            PETHOP_NGINX
+
+            include_line='include /data/nginx/custom/pethop-room.conf;'
+            if ! docker exec "$npm_container" sh -c "grep -Fqx '$include_line' /data/nginx/custom/http_top.conf 2>/dev/null"; then
+              docker exec "$npm_container" sh -c "printf '%s\\n' '$include_line' >> /data/nginx/custom/http_top.conf"
+            fi
+
+            if ! docker exec "$npm_container" nginx -t; then
+              if [ "$had_top" -eq 1 ]; then
+                docker exec "$npm_container" cp /tmp/http_top.pethop-backup /data/nginx/custom/http_top.conf
+              else
+                docker exec "$npm_container" rm -f /data/nginx/custom/http_top.conf
+              fi
+              if [ "$had_proxy" -eq 1 ]; then
+                docker exec "$npm_container" cp /tmp/pethop-room.backup /data/nginx/custom/pethop-room.conf
+              else
+                docker exec "$npm_container" rm -f /data/nginx/custom/pethop-room.conf
+              fi
+              echo "Nginx rejected the room proxy configuration; previous configuration restored" >&2
+              exit 1
+            fi
+            docker exec "$npm_container" nginx -s reload
+
+      - name: Verify the public room endpoint by IP
+        shell: bash
+        env:
+          ROOM_PUBLIC_IP: ${{ vars.PETNET_ROOM_PUBLIC_IP || vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
+          ROOM_HOST_PORT: ${{ vars.PETNET_ROOM_HOST_PORT || '17001' }}
+          ROOM_STANDARD_PORT_PROXY: ${{ vars.PETNET_ROOM_STANDARD_PORT_PROXY || 'false' }}
+        run: |
+          set -euo pipefail
+          ROOM_PUBLIC_BASE="http://${ROOM_PUBLIC_IP}:${ROOM_HOST_PORT}"
+          if [[ "$ROOM_STANDARD_PORT_PROXY" == "true" ]]; then
+            ROOM_PUBLIC_BASE="http://${ROOM_PUBLIC_IP}"
+          fi
+          curl --fail --show-error --silent \
+            --retry 6 --retry-all-errors --retry-delay 2 \
+            --connect-timeout 5 --max-time 10 \
+            "${ROOM_PUBLIC_BASE}/healthz"
+
+      - name: Create a temporary passwordless test room
+        if: ${{ inputs.create_test_room }}
+        shell: bash
+        env:
+          ROOM_PUBLIC_IP: ${{ vars.PETNET_ROOM_PUBLIC_IP || vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST }}
+          ROOM_HOST_PORT: ${{ vars.PETNET_ROOM_HOST_PORT || '17001' }}
+          ROOM_STANDARD_PORT_PROXY: ${{ vars.PETNET_ROOM_STANDARD_PORT_PROXY || 'false' }}
+        run: |
+          set -euo pipefail
+          ROOM_PUBLIC_BASE="http://${ROOM_PUBLIC_IP}:${ROOM_HOST_PORT}"
+          if [[ "$ROOM_STANDARD_PORT_PROXY" == "true" ]]; then
+            ROOM_PUBLIC_BASE="http://${ROOM_PUBLIC_IP}"
+          fi
+          curl --fail --show-error --silent \
+            --connect-timeout 5 --max-time 10 \
+            --request POST \
+            --header 'content-type: application/json' \
+            --data '{}' \
+            "${ROOM_PUBLIC_BASE}/v1/rooms"
+          echo

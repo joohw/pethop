@@ -7,15 +7,18 @@ export interface NetworkPeer {
   address: string;
   port: number;
   url: string;
+  protocolVersion: number;
+  compatible: boolean;
   connected: boolean;
 }
 
 export interface NetworkStatus {
-  enabled: boolean;
+  lanDiscoveryEnabled: boolean;
   identity: {
     userId: string;
     petId: string;
     displayName: string;
+    protocolVersion: number;
   };
   server: {
     running: boolean;
@@ -35,8 +38,42 @@ export interface NetworkStatus {
     error: string | null;
     peerUserId: string | null;
     manual: boolean;
+    networkMode: 'lan' | 'petnet';
+    reconnecting: boolean;
   }>;
   remotePetCount: number;
+}
+
+export interface PetnetRoomConnection {
+  serverUrl: string;
+  roomServerUrl: string;
+  roomId: string;
+  ownerToken?: string;
+  hasPassword: boolean;
+  websocketUrl: string;
+}
+
+export interface PetnetRoomRequest {
+  password?: string;
+}
+
+export interface PetnetJoinRequest extends PetnetRoomRequest {
+  roomId: string;
+}
+
+export interface RoomInvite {
+  roomId: string;
+}
+
+export interface RecentPetnetRoom {
+  roomId: string;
+  hasPassword: boolean;
+  connectedAt: string;
+}
+
+export interface PetnetRemovePasswordRequest {
+  roomId: string;
+  ownerToken: string;
 }
 
 export interface DesktopUpdateStatus {
@@ -45,14 +82,58 @@ export interface DesktopUpdateStatus {
   installing: boolean;
 }
 
+export interface AppSettings {
+  avoidSystemBars: boolean;
+}
+
 export type PetKind = 'built-in' | 'installed' | 'external';
+
+export interface PetEllipseColliderPreview {
+  type: 'ellipse';
+  radiusX: number;
+  radiusY: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface PetPolygonColliderPreview {
+  type: 'polygon';
+  points: Array<{ x: number; y: number }>;
+}
+
+export type PetColliderPreview = PetEllipseColliderPreview | PetPolygonColliderPreview;
 
 export interface PetAnimationPreview {
   name: string;
   row: number;
   frames: number[];
   fps: number;
+  playback: 'loop' | 'once' | 'once-hold';
   flipX: boolean;
+  dataUrl?: string;
+  frameDataUrls?: string[];
+  collisionShapes?: Record<string, PetColliderPreview>;
+  collisionTrack?: Array<{ time: number; shape?: string; enabled?: boolean }>;
+}
+
+export interface SpritePreviewFrame {
+  dataUrl: string;
+  frameIndex: number;
+  column: number;
+  row: number;
+  columns: number;
+  rows: number;
+  flipX: boolean;
+  collider: null | ({
+    type: 'ellipse';
+    centerX: number;
+    centerY: number;
+    radiusX: number;
+    radiusY: number;
+  } | {
+    type: 'polygon';
+    points: Array<{ x: number; y: number }>;
+  });
 }
 
 export interface PetEntry {
@@ -67,12 +148,7 @@ export interface PetEntry {
   animations: string[];
   hash: string;
   previewDataUrl: string;
-  previewAnimation: {
-    row: number;
-    frames: number[];
-    fps: number;
-    flipX: boolean;
-  };
+  previewAnimation: PetAnimationPreview;
   animationPreviews: PetAnimationPreview[];
   sprite: {
     cellWidth: number;
@@ -97,4 +173,5 @@ export interface Result<T = undefined> {
 export interface NavigatePayload {
   route: string;
   focusDisplayName?: boolean;
+  confirmDesktopUpdate?: boolean;
 }

@@ -7,7 +7,50 @@
 
   const clamp01 = (value) => Math.max(0, Math.min(1, Number(value) || 0));
 
+  function alignDesktopBoundsToViewport(desktop, viewport) {
+    const offsetX = desktop.x - viewport.x;
+    const offsetY = desktop.y - viewport.y;
+    const shiftRect = (rect) => ({
+      ...rect,
+      x: rect.x + offsetX,
+      y: rect.y + offsetY
+    });
+    return {
+      ...desktop,
+      x: viewport.x,
+      y: viewport.y,
+      width: viewport.width,
+      height: viewport.height,
+      primary: shiftRect(desktop.primary),
+      displays: desktop.displays.map((display) => ({
+        ...shiftRect(display),
+        workArea: shiftRect(display.workArea),
+        ...(display.movementArea
+          ? { movementArea: shiftRect(display.movementArea) }
+          : {})
+      }))
+    };
+  }
+
   function movementBounds(display) {
+    return display.movementArea || display;
+  }
+
+  function systemBarMovementBounds(display, platform, avoidSystemBars) {
+    if (!avoidSystemBars || !display?.workArea) return display;
+    if (platform === 'win32') return { ...display.workArea };
+    if (platform === 'darwin') {
+      const menuBarHeight = Math.max(
+        0,
+        Math.min(display.height, display.workArea.y - display.y)
+      );
+      return {
+        x: display.x,
+        y: display.y + menuBarHeight,
+        width: display.width,
+        height: Math.max(0, display.height - menuBarHeight)
+      };
+    }
     return display;
   }
 
@@ -62,27 +105,37 @@
     };
   }
 
+  function relativeAfterPointerDelta(relative, delta, display, collider, fallbackRadius = 0) {
+    const travel = travelBounds(display, collider, fallbackRadius);
+    return {
+      u: clamp01(Number(relative?.u) + (Number(delta?.x) || 0) / travel.width),
+      v: clamp01(Number(relative?.v) + (Number(delta?.y) || 0) / travel.height)
+    };
+  }
+
   function mapNetworkSpace(space, display, collider, fallbackRadius = 0) {
     const travel = travelBounds(display, collider, fallbackRadius);
-    const modern = Number(space.coordinateVersion) >= 2;
     const u = clamp01(space.u);
     const v = clamp01(space.v);
-    const rawX = modern ? travel.minX + u * travel.width : display.x + u * display.width;
-    const rawY = modern ? travel.minY + v * travel.height : display.y + v * display.height;
+    const rawX = travel.minX + u * travel.width;
+    const rawY = travel.minY + v * travel.height;
     return {
       x: Math.max(travel.minX, Math.min(travel.minX + travel.width, rawX)),
       y: Math.max(travel.minY, Math.min(travel.minY + travel.height, rawY)),
-      vx: (Number(space.velocityU) || 0) * (modern ? travel.width : display.width),
-      vy: (Number(space.velocityV) || 0) * (modern ? travel.height : display.height)
+      vx: (Number(space.velocityU) || 0) * travel.width,
+      vy: (Number(space.velocityV) || 0) * travel.height
     };
   }
 
   return {
+    alignDesktopBoundsToViewport,
     mapNetworkSpace,
     mergeColliders,
     movementBounds,
     pointToRelative,
+    relativeAfterPointerDelta,
     relativeToPoint,
+    systemBarMovementBounds,
     travelBounds
   };
 });

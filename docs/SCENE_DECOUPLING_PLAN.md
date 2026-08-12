@@ -112,7 +112,7 @@ Scene implementations
 - 宠物图片、名称和基础碰撞体。
 - 宠物本体可表达的姿态与动作能力。
 - 本机宠物的实际位置、速度和所有者权威。
-- 与场景无关的互动，如 `punch`、`heart`。
+- 与场景无关的互动，如 `punch`、`heart`、`grab`。
 
 Pet Core 不拥有：
 

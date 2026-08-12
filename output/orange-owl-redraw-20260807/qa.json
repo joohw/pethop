@@ -1,0 +1,151 @@
+{
+  "id": "orange-owl",
+  "errors": [
+    "hit: reference point drifts between frames",
+    "dizzy: character is off horizontal center",
+    "dizzy: reference point drifts between frames",
+    "sleep: character is off horizontal center",
+    "sleep: reference point drifts between frames",
+    "interact: reference point drifts between frames",
+    "idle/walk/run starts do not share one reference point"
+  ],
+  "warnings": [
+    "idle: review reference-point drift between frames",
+    "sleep: subject occupies less than 65% of the frame",
+    "walk-right: review whether body sway dominates foot movement"
+  ],
+  "referencePoint": {
+    "target": [
+      96,
+      198
+    ],
+    "groundedStartXRange": 6.0,
+    "groundedStartYRange": 21,
+    "animations": {
+      "idle": [
+        103.0,
+        198
+      ],
+      "jump": [
+        106.5,
+        198
+      ],
+      "hit": [
+        104.5,
+        177
+      ],
+      "dizzy": [
+        117.5,
+        198
+      ],
+      "sleep": [
+        107.0,
+        179
+      ],
+      "interact": [
+        102.0,
+        151
+      ],
+      "walk-right": [
+        97.0,
+        177
+      ]
+    }
+  },
+  "animations": {
+    "idle": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.161,
+      "centerXJitter": 14.5,
+      "referenceXRange": 15.0,
+      "referenceYRange": 0,
+      "occupancyRange": [
+        0.802,
+        0.833
+      ],
+      "maxColliderCenterError": 0.01
+    },
+    "jump": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.1527,
+      "centerXJitter": 19.5,
+      "referenceXRange": 19.0,
+      "referenceYRange": 23,
+      "occupancyRange": [
+        0.641,
+        0.875
+      ],
+      "maxColliderCenterError": 0.01
+    },
+    "hit": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.0953,
+      "centerXJitter": 19.0,
+      "referenceXRange": 19.0,
+      "referenceYRange": 1,
+      "occupancyRange": [
+        0.641,
+        0.708
+      ],
+      "maxColliderCenterError": 0.01
+    },
+    "dizzy": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.1253,
+      "centerXJitter": 41.0,
+      "referenceXRange": 41.5,
+      "referenceYRange": 0,
+      "occupancyRange": [
+        0.646,
+        0.661
+      ],
+      "maxColliderCenterError": 0.01
+    },
+    "sleep": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.0984,
+      "centerXJitter": 35.5,
+      "referenceXRange": 35.5,
+      "referenceYRange": 1,
+      "occupancyRange": [
+        0.615,
+        0.62
+      ],
+      "maxColliderCenterError": 0.01
+    },
+    "interact": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.0974,
+      "centerXJitter": 18.5,
+      "referenceXRange": 18.5,
+      "referenceYRange": 0,
+      "occupancyRange": [
+        0.635,
+        0.755
+      ],
+      "maxColliderCenterError": 0.01
+    },
+    "walk-right": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.0691,
+      "centerXJitter": 9.0,
+      "referenceXRange": 9.0,
+      "referenceYRange": 0,
+      "occupancyRange": [
+        0.736,
+        0.736
+      ],
+      "maxColliderCenterError": 0.01,
+      "upperBodyMotion": 0.0769,
+      "lowerBodyMotion": 0.0572,
+      "oppositeContactMotion": 0.0646
+    }
+  }
+}

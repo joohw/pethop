@@ -5,21 +5,18 @@ import { FinalDownloadActions, HeroDownloadActions } from "./download-actions";
 const games = [
   {
     number: "01",
-    label: "SLINGSHOT",
     title: "弹弓互动",
     copy: "拖拽宠物、调整方向，再松手发射。角色的动作、碰撞和落地反应都会进入玩法。",
     visual: "physics",
   },
   {
     number: "02",
-    label: "RUNNER",
     title: "桌面跑酷",
     copy: "让自己的宠物跳过障碍、收集物品。小游戏沿用同一套角色形象与动画状态。",
     visual: "states",
   },
   {
     number: "03",
-    label: "SKI",
     title: "滑雪冒险",
     copy: "把桌面变成雪坡，也可以继续扩展新的场景、规则和互动方式。",
     visual: "games",
@@ -39,22 +36,24 @@ const states = [
 
 const pets = [
   {
-    name: "熊猫团子",
-    type: "透明图片示例",
-    image: "/panda.png",
-    tone: "panda",
+    name: "橘团",
+    image: "/owl.png",
+    tone: "owl",
   },
   {
-    name: "仰头银渐层",
-    type: "照片角色示例",
-    image: "/silver-cat.png",
-    tone: "cat",
+    name: "卡皮巴拉",
+    image: "/capybara.webp",
+    tone: "capybara",
   },
   {
-    name: "圆灵团团",
-    type: "自定义角色示例",
-    image: "/round-ghost.png",
-    tone: "ghost",
+    name: "闪送",
+    image: "/delivery-penguin.webp",
+    tone: "penguin",
+  },
+  {
+    name: "烟花兔",
+    image: "/firework-rabbit.webp",
+    tone: "rabbit",
   },
 ];
 
@@ -62,16 +61,15 @@ export default function Home() {
   return (
     <main>
       <header className="site-header">
-        <a className="brand" href="#top" aria-label="pethop 首页">
+        <a className="brand" href="#top" aria-label="pet-hop 首页">
           <span className="brand-mark">
             <img src="/app-icon.png" alt="" width={42} height={42} />
           </span>
-          <span>pethop</span>
-          <span className="version">LATEST</span>
+          <span>pet-hop</span>
         </a>
         <nav aria-label="主要导航">
           <a href="#personality">个性脾气</a>
-          <a href="#pets">自定义角色</a>
+          <a href="#pets">内置宠物</a>
           <a href="#games">互动小游戏</a>
           <a href="#network">朋友连线</a>
         </nav>
@@ -83,7 +81,7 @@ export default function Home() {
       <section className="hero" id="top">
         <div className="hero-copy">
           <h1>
-            可以串门的
+            可以联机的
             <br />
             <em>桌面宠物</em>
           </h1>
@@ -95,7 +93,7 @@ export default function Home() {
           <HeroDownloadActions />
         </div>
 
-        <div className="hero-stage" aria-label="pethop 宠物去朋友桌面串门的场景示意">
+        <div className="hero-stage" aria-label="pet-hop 宠物去朋友桌面串门的场景示意">
           <div className="stage-glow" />
           <div className="desktop-window">
             <div className="window-bar">
@@ -104,18 +102,17 @@ export default function Home() {
                 <i />
                 <i />
               </div>
-              <span>PETHOP / FRIEND VISIT</span>
               <span className="window-status">● CONNECTED</span>
             </div>
             <div className="desktop-surface visit-surface">
               <div className="grid-lines" />
               <div className="visit-screen visit-screen-home">
                 <span className="screen-owner">你的桌面</span>
-                <img src="/owl.png" alt="你的 pethop 宠物" width={150} height={150} />
+                <img src="/owl.png" alt="你的 pet-hop 宠物" width={150} height={150} />
               </div>
               <div className="visit-screen visit-screen-friend">
                 <span className="screen-owner">朋友的桌面</span>
-                <img src="/panda.png" alt="朋友的 pethop 宠物" width={150} height={150} />
+                <img src="/delivery-penguin.webp" alt="朋友的内置宠物闪送" width={150} height={150} />
               </div>
             </div>
           </div>
@@ -130,26 +127,23 @@ export default function Home() {
         </div>
       </section>
 
-      <div className="release-strip" aria-label="pethop 产品愿景">
-        <span className="release-label">PETHOP VISION</span>
+      <div className="release-strip" aria-label="pet-hop 产品愿景">
+        <span className="release-label">PET-HOP VISION</span>
         <strong>LIVE · VISIT · PLAY</strong>
         <span>在桌面生活</span>
         <span className="release-divider" />
         <span>去朋友那里串门</span>
-        <span className="release-divider" />
-        <span>把每一只自定义角色变成真正的桌宠</span>
       </div>
 
       <section className="section machine-section" id="personality">
         <div className="machine-copy">
-          <span className="section-index">01 / PERSONALITY</span>
           <h2>
-            它在桌面上，
+            你的宠物，
             <br />
-            过自己的生活。
+            活在桌面上
           </h2>
           <p>
-            它不是循环播放的贴图，而是一只有个性、有脾气的桌面宠物。
+            一只有个性、有脾气的桌面宠物。
             好奇时靠近你，兴奋时到处跑，困了自己睡觉，被抓起来还会挣扎。
           </p>
           <div className="state-list">
@@ -161,7 +155,7 @@ export default function Home() {
             ))}
           </div>
         </div>
-        <div className="machine-visual" aria-label="pethop 宠物个性与状态示意">
+        <div className="machine-visual" aria-label="pet-hop 宠物个性与状态示意">
           <div className="machine-grid" />
           <div className="machine-node node-main">
             <img src="/owl.png" alt="" width={118} height={118} />
@@ -189,20 +183,9 @@ export default function Home() {
 
       <section className="section pets-section" id="pets">
         <div className="pets-intro">
-          <span className="section-index light">02 / CUSTOM PET</span>
-          <h2>自定义宠物角色</h2>
+          <h2>内置宠物角色</h2>
           <p>
-            猫、狗、鸟、史莱姆，甚至你画出来的角色，都能住进桌面。
-            导入 PNG、JPEG、WebP，或制作带完整动作的 pethop v3 动画宠物包。
-          </p>
-          <div className="format-row">
-            <span>192 × 208 / CELL</span>
-            <span>8 COLUMNS</span>
-            <span>9 ANIMATIONS</span>
-            <span>FORMAT V3</span>
-          </div>
-          <p className="section-note">
-            下方是可导入角色的视觉示例，不代表当前安装包已经内置全部角色。
+            从橘团、卡皮巴拉、闪送到烟花兔，选择喜欢的伙伴在你的桌面玩耍吧。
           </p>
         </div>
         <div className="pet-gallery">
@@ -210,7 +193,6 @@ export default function Home() {
             <article className={`pet-card ${pet.tone}`} key={pet.name}>
               <div className="pet-card-meta">
                 <span>0{index + 1}</span>
-                <span>{pet.type}</span>
               </div>
               <div className="pet-image-wrap">
                 <div className="pet-halo" />
@@ -228,22 +210,15 @@ export default function Home() {
       </section>
 
       <section className="section features-section" id="games">
-        <div className="section-heading split-heading">
-          <div>
-            <span className="section-index">03 / CUSTOM MINI GAMES</span>
-            <h2>自定义互动小游戏</h2>
-          </div>
+        <div className="section-heading">哦高
+          <h2>互动小游戏</h2>
           <p>
-            桌面就是宠物的游乐场。角色形象、动作状态和互动规则可以一起进入小游戏。
+            桌面也是宠物们的游乐场，和朋友们一起分个高下吧。
           </p>
         </div>
         <div className="feature-grid">
           {games.map((game) => (
             <article className="feature-card" key={game.number}>
-              <div className="feature-top">
-                <span>{game.number}</span>
-                <span>{game.label}</span>
-              </div>
               <div className={`feature-visual visual-${game.number}`}>
                 {game.visual === "physics" && (
                   <>
@@ -289,7 +264,7 @@ export default function Home() {
               <span>本机</span>
             </div>
             <div className="radar-pet pet-remote">
-              <img src="/panda.png" alt="" width={74} height={74} />
+              <img src="/firework-rabbit.webp" alt="" width={74} height={74} />
               <span>朋友</span>
             </div>
             <i className="signal signal-a" />
@@ -297,7 +272,6 @@ export default function Home() {
           </div>
         </div>
         <div className="network-copy">
-          <span className="section-index light">04 / CONNECT FRIENDS</span>
           <h2>和朋友连线</h2>
           <p>
             建一个房间、发出邀请，你的宠物就能带着自己的形象和动作出现在朋友桌面。
@@ -308,11 +282,6 @@ export default function Home() {
             <li><span>02</span>只传递宠物素材与动作，不会看到你的桌面内容</li>
             <li><span>03</span>宠物始终属于主人，别人不能擅自拖走它</li>
           </ul>
-          <div className="future-network">
-            <span>正在开发</span>
-            <strong>公网房间、邀请链接与 Steam 好友串门</strong>
-            <p>当前开发版已能在可信局域网直连；面向所有用户的无配置公网体验正在开发中。</p>
-          </div>
         </div>
       </section>
 
@@ -326,7 +295,7 @@ export default function Home() {
           <span className="brand-mark">
             <img src="/app-icon.png" alt="" width={36} height={36} />
           </span>
-          <span>pethop</span>
+          <span>pet-hop</span>
         </a>
         <p>让宠物在桌面生活，也去朋友那里串门。</p>
         <div>

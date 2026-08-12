@@ -1,4 +1,4 @@
 interface:
   display_name: "pethop Hatch"
-  short_description: "Create and export installable pethop pet ZIPs"
-  default_prompt: "Use $pet-hop-hatch to create, validate, and export a ready-to-import pethop pet ZIP."
+  short_description: "Build grid-aligned pethop v5 animation"
+  default_prompt: "Use $pet-hop-hatch to create or edit a pethop v5 pet on one logical grid with aligned subject references, anchors, colliders, directional locomotion, jump, and true foot-contact animation."

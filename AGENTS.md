@@ -6,10 +6,10 @@
 
 - 技术栈：Electron 43、CommonJS、原生 Canvas、`ws`；没有 TypeScript、前端框架或构建转译层。
 - 应用入口：`src/main.js`。
-- 桌面状态机和物理由 `src/default-scene.js` 作为 `default` 场景接入，具体桌面实现暂由 `src/renderer.js` 提供；相对显示器坐标算法位于 `src/screen-space.js`。
-- 联网实现集中在 `src/network-manager.js`，当前协议常量为 `PROTOCOL_VERSION = 4`。
-- 游戏模式框架位于 `src/game-runtime.js`，首个游戏位于 `src/runner-game.js`。
-- renderer 以 `src/renderer.js` 为组合根；引擎循环和场景渲染分支位于 `src/render-engine.js`，atlas 动画位于 `src/pet-animation.js`，Canvas 宠物表现位于 `src/pet-canvas-renderer.js`，远程副本缓存、展示空间切换和插值位于 `src/remote-pet-system.js`。不要把这些职责重新塞回组合根。
+- 桌面状态机和物理由 `src/engine/scene/default.js` 作为 `default` 场景接入；状态编排暂由 `src/renderer.js` 提供，固定步长物理位于 `src/engine/scene/physics.js`，局部/世界/Canvas 坐标与 camera 位于 `src/engine/scene/canvas.js`，相对显示器坐标算法位于 `src/screen-space.js`。
+- 联网实现集中在 `src/network-manager.js`，当前协议常量为 `PROTOCOL_VERSION = 8`。
+- 游戏模式框架位于 `src/engine/game/runtime.js`，首个游戏位于 `src/game/runner.js`。
+- renderer 以 `src/renderer.js` 为组合根；引擎代码统一位于 `src/engine/`：`scene/` 包含帧循环、camera、坐标、场景图和固定步长碰撞，`player/` 包含 sprite 与展示投影，`network/` 包含快照插值和多人回放，`game/` 包含通用游戏运行时和物理适配。Canvas 宠物表现位于 `src/pet-canvas-renderer.js`，远程副本缓存、展示空间切换和插值位于 `src/remote-pet-system.js`。不要把这些职责重新塞回组合根。
 - 当前网络模型是可信局域网 P2P：每个应用同时可监听和连接 WebSocket。
 - `docs/ARCHITECTURE.md` 后半部分包含未来中心房间服务设想，不代表已经实现。
 
@@ -26,7 +26,7 @@
    - 不要添加独立弹弓坐标。
    - 修改 `State` 时同步状态标签、状态集合、转换逻辑、渲染分支、网络文档和自测。
 4. 不要直接同步绝对桌面像素。
-   - 保持 `coordinateVersion: 2` 的显示器局部可移动区域 `u/v`。
+   - 保持显示器局部可移动区域 `u/v` 的唯一坐标语义，不携带独立坐标版本字段。
    - Electron 坐标使用 DIP，不要再按 `scaleFactor` 手动缩放。
    - 默认场景的显示器切换和网络位置必须相对于“显示器边界扣除全部姿态合并透明轮廓后的活动矩形”映射。允许覆盖 macOS Dock，不要改用 `workArea`，也不要只测量某一张姿态。
 5. 网络变更必须兼容或显式升级协议。
@@ -38,7 +38,7 @@
 
 ## 关键不变量
 
-- 网络消息外层类型只有当前文档记录的 `hello`、`pet.snapshot`、`pet.pose`、`pet.remove`、`pet.interaction` 和 `game.event`。
+- 网络消息外层类型只有当前文档记录的 `hello`、`pet.snapshot`、`pet.pose`、`room.frame`、`pet.remove`、`pet.interaction` 和 `game.event`。
 - 入站连接必须先通过合法 `hello`，才能提交快照或互动。
 - 服务端接受的快照必须满足 `ownerId === hello.userId` 且 `petId === hello.petId`。
 - 快照 `seq` 单调增加；接收端不能让旧快照覆盖新快照。
@@ -56,9 +56,9 @@
 
 修改前先阅读与任务相关的文件：
 
-- 状态或物理：`src/renderer.js`、`docs/STATE_MACHINE.md`
+- 状态或物理：`src/renderer.js`、`src/engine/scene/canvas.js`、`src/engine/scene/physics.js`、`docs/STATE_MACHINE.md`
 - 网络协议：`src/network-manager.js`、`src/main.js` 的网络事件桥、`docs/NETWORK_PROTOCOL.md`
-- 游戏模式：`src/game-runtime.js`、具体游戏实现、`docs/GAME_FRAMEWORK.md`
+- 游戏模式：`src/engine/game/runtime.js`、具体游戏实现、`docs/GAME_FRAMEWORK.md`
 - 宠物包：`src/main.js`、`examples/orange-owl.pet.json`
 - 更新发布：`src/desktop-update.js`、`.github/workflows/`、`docs/LANDING_DEPLOYMENT.md`
 

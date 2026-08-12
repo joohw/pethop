@@ -1,13 +1,32 @@
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { discoverBuiltInPets } = require('../src/built-in-pets');
 
-const assetRoot = path.join(__dirname, '..', 'assets', 'pets', 'default');
+const builtInPetsRoot = path.join(__dirname, '..', 'assets', 'pets');
+const builtInPets = discoverBuiltInPets(builtInPetsRoot);
+const assetRoot = path.join(builtInPetsRoot, 'default');
 const manifestPath = path.join(assetRoot, 'default.pet.json');
-const exampleManifestPath = path.join(__dirname, '..', 'examples', 'orange-owl.pet.json');
-const auroraRoot = path.join(__dirname, '..', 'assets', 'pets', 'aurora-owl');
-const auroraManifestPath = path.join(auroraRoot, 'aurora-owl.pet.json');
+const exampleManifestPath = path.join(
+  __dirname,
+  '..',
+  'examples',
+  'orange-owl',
+  'orange-owl.pet.json'
+);
+const expectedStates = [
+  'idle',
+  'move-right',
+  'move-left',
+  'move-up',
+  'move-down',
+  'hit',
+  'dizzy',
+  'sleep',
+  'interact'
+];
 
 function readWebpSize(filePath) {
   const webp = fs.readFileSync(filePath);
@@ -37,64 +56,156 @@ function readWebpSize(filePath) {
   throw new Error(`${filePath} has no supported WebP image chunk`);
 }
 
-test('default pet is a pethop v3 animated atlas', () => {
+function assertDirectoryPet(manifest, root) {
+  assert.equal(manifest.formatVersion, 4);
+  assert.equal('sprite' in manifest, false);
+  assert.equal('animations' in manifest, false);
+  assert.deepEqual(Object.keys(manifest.states), expectedStates);
+  for (const [stateName, state] of Object.entries(manifest.states)) {
+    assert.ok(state.animation.frames.length > 0, `${stateName} must contain frames`);
+    assert.ok(state.animation.fps > 0);
+    assert.ok(['loop', 'once', 'once-hold'].includes(state.animation.playback));
+    for (const frame of state.animation.frames) {
+      assert.equal(typeof frame.image, 'string');
+      assert.ok(['ellipse', 'polygon'].includes(frame.collider?.type));
+      const framePath = path.resolve(root, frame.image);
+      assert.equal(path.relative(root, framePath).startsWith('..'), false);
+      assert.deepEqual(readWebpSize(framePath), { width: 192, height: 208 });
+      assert.ok(fs.statSync(framePath).size <= 2 * 1024 * 1024);
+    }
+  }
+}
+
+function assertV5Animation(animation, root, label, shapes) {
+  assert.ok(animation.frames.length > 0, `${label} must contain frames`);
+  assert.ok(animation.fps > 0);
+  assert.ok(['loop', 'once', 'once-hold'].includes(animation.playback));
+  for (const frame of animation.frames) {
+    assert.equal(typeof frame.image, 'string');
+    const framePath = path.resolve(root, frame.image);
+    assert.equal(path.relative(root, framePath).startsWith('..'), false);
+    assert.deepEqual(readWebpSize(framePath), { width: 192, height: 208 });
+    assert.ok(fs.statSync(framePath).size <= 2 * 1024 * 1024);
+  }
+  assert.ok(animation.collisionTrack.length > 0);
+  for (const keyframe of animation.collisionTrack) {
+    if (keyframe.enabled !== false) assert.ok(['ellipse', 'polygon'].includes(shapes[keyframe.shape]?.type));
+  }
+}
+
+function assertV5Pet(manifest, root) {
+  assert.equal(manifest.formatVersion, 5);
+  assert.equal(manifest.grid.width, 192);
+  assert.equal(manifest.grid.height, 208);
+  assert.equal(manifest.grid.anchor.x, 0.5);
+  assert.ok(Math.abs(manifest.grid.anchor.y - (198 / 208)) < 1e-6);
+  assert.deepEqual(Object.keys(manifest.actions), [
+    'idle', 'walk', 'jump', 'hit', 'dizzy', 'sleep', 'interact'
+  ]);
+  for (const [name, action] of Object.entries(manifest.actions)) {
+    assert.ok(action.directions.right, `${name} must provide right`);
+    for (const [direction, animation] of Object.entries(action.directions)) {
+      assertV5Animation(animation, root, `${name}-${direction}`, manifest.collisionShapes);
+    }
+  }
+}
+
+function frameColliders(manifest) {
+  if (manifest.formatVersion === 5) {
+    return Object.entries(manifest.actions).flatMap(([actionName, action]) =>
+      Object.values(action.directions).flatMap((animation) =>
+        animation.collisionTrack
+          .filter((keyframe) => keyframe.enabled !== false)
+          .map((keyframe) => ({ actionName, collider: manifest.collisionShapes[keyframe.shape] }))
+      )
+    );
+  }
+  return Object.entries(manifest.states).flatMap(([actionName, state]) =>
+    state.animation.frames.map((frame) => ({ actionName, collider: frame.collider }))
+  );
+}
+
+function assertCoordinatedBuiltInColliders(manifest) {
+  const sleepFootprints = new Set();
+  for (const { actionName, collider } of frameColliders(manifest)) {
+    assert.equal(collider.type, 'ellipse');
+    assert.ok(Number.isFinite(Number(collider.offsetX || 0)));
+    assert.ok(Number.isFinite(Number(collider.offsetY || 0)));
+    if (actionName === 'sleep') {
+      sleepFootprints.add(`${collider.radiusX}:${collider.radiusY}`);
+      assert.ok(collider.radiusX < 0.285);
+      assert.ok(collider.radiusY < 0.33);
+    } else {
+      assert.equal(collider.radiusX, 0.285);
+      assert.equal(collider.radiusY, 0.33);
+    }
+  }
+  assert.equal(sleepFootprints.size, 1);
+}
+
+test('default orange owl is a portable pethop v5 action package', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const exampleManifest = JSON.parse(fs.readFileSync(exampleManifestPath, 'utf8'));
-  assert.equal(manifest.formatVersion, 3);
   assert.equal(manifest.id, 'orange-owl');
-  assert.equal(manifest.name, '橘团');
-  assert.deepEqual(manifest.sprite, {
-    image: './spritesheet.webp',
-    cellWidth: 192,
-    cellHeight: 208,
-    columns: 8,
-    anchor: { x: 0.5, y: 0.9 }
-  });
-  assert.ok(manifest.animations.idle.frames.length > 1);
-  assert.equal(manifest.animations.idle.row, 0);
-  assert.equal(manifest.animations['move-right'].frames.length, 8);
-  assert.equal(manifest.animations['move-right'].row, 1);
-  assert.deepEqual(manifest.animations['move-left'], {
-    source: 'move-right',
-    flipX: true
-  });
+  assertV5Pet(manifest, assetRoot);
+  assertV5Pet(exampleManifest, path.dirname(exampleManifestPath));
   assert.deepEqual(
-    manifest.animations['move-down'].frames,
-    [0, 1, 2, 3, 2, 1, 0, 1]
+    exampleManifest.actions.jump.directions.right.frames,
+    manifest.actions.jump.directions.right.frames
   );
-  assert.deepEqual(
-    exampleManifest.animations['move-down'].frames,
-    manifest.animations['move-down'].frames
-  );
-  assert.deepEqual(Object.keys(manifest.animations), [
-    'idle',
-    'move-right',
-    'move-left',
-    'move-up',
-    'move-down',
-    'hit',
-    'dizzy',
-    'sleep',
-    'interact'
-  ]);
-  assert.deepEqual(
-    readWebpSize(path.join(assetRoot, manifest.sprite.image)),
-    { width: 1536, height: 1872 }
-  );
+  assertCoordinatedBuiltInColliders(manifest);
+  assert.equal(manifest.actions.jump.directions.right.playback, 'once-hold');
+  assert.equal(manifest.actions.run, undefined);
 });
 
-test('Capybara is a complete selectable pethop v3 pet', () => {
-  const manifest = JSON.parse(fs.readFileSync(auroraManifestPath, 'utf8'));
-  assert.equal(manifest.formatVersion, 3);
-  assert.equal(manifest.id, 'aurora-owl');
-  assert.equal(manifest.name, '卡皮巴拉');
-  assert.deepEqual(
-    Object.keys(manifest.animations),
-    ['idle', 'move-right', 'move-left', 'move-up', 'move-down', 'hit', 'dizzy', 'sleep', 'interact']
-  );
-  assert.deepEqual(
-    readWebpSize(path.join(auroraRoot, manifest.sprite.image)),
-    { width: 1536, height: 1872 }
-  );
-  assert.ok(fs.statSync(path.join(auroraRoot, manifest.sprite.image)).size <= 2 * 1024 * 1024);
+test('built-in pet discovery keeps the default pet first', () => {
+  assert.equal(builtInPets[0].id, 'orange-owl');
 });
+
+test('normalized built-in pets coordinate standard and special-pose colliders', () => {
+  for (const petId of ['orange-owl', 'doraemon', 'delivery-penguin']) {
+    const pet = builtInPets.find((entry) => entry.id === petId);
+    assert.ok(pet, `${petId} must be discoverable`);
+    const manifest = JSON.parse(fs.readFileSync(pet.manifestPath, 'utf8'));
+    assertCoordinatedBuiltInColliders(manifest);
+  }
+});
+
+test('Doraemon jump uses a three-frame right-facing airborne sequence', () => {
+  const pet = builtInPets.find((entry) => entry.id === 'doraemon');
+  assert.ok(pet);
+  const manifest = JSON.parse(fs.readFileSync(pet.manifestPath, 'utf8'));
+  const jump = manifest.actions.jump.directions.right;
+  assert.equal(jump.playback, 'once-hold');
+  assert.deepEqual(jump.frames.map((frame) => frame.image), [
+    './actions/jump/000.webp',
+    './actions/jump/001.webp',
+    './actions/jump/003.webp'
+  ]);
+  assert.ok(jump.frames.every((frame) => frame.image.startsWith('./actions/jump/')));
+});
+
+test('Doraemon walk uses three distinct representative poses', () => {
+  const pet = builtInPets.find((entry) => entry.id === 'doraemon');
+  assert.ok(pet);
+  const manifest = JSON.parse(fs.readFileSync(pet.manifestPath, 'utf8'));
+  const walk = manifest.actions.walk.directions.right;
+  assert.deepEqual(walk.frames.map((frame) => frame.image), [
+    './actions/walk-right/000.webp',
+    './actions/walk-right/003.webp',
+    './actions/walk-right/007.webp'
+  ]);
+  assert.equal(walk.fps, 4);
+  assert.equal(walk.playback, 'loop');
+});
+
+for (const pet of builtInPets.filter((entry) => entry.id !== 'orange-owl')) {
+  test(`${pet.name} is a complete selectable directory pet`, () => {
+    const petRoot = path.dirname(pet.manifestPath);
+    const manifest = JSON.parse(fs.readFileSync(pet.manifestPath, 'utf8'));
+    assert.equal(manifest.id, pet.id);
+    assert.equal(manifest.name, pet.name);
+    if (manifest.formatVersion === 5) assertV5Pet(manifest, petRoot);
+    else assertDirectoryPet(manifest, petRoot);
+  });
+}

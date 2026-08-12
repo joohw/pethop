@@ -1,6 +1,9 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { PetNetworkManager } = require('../src/network-manager');
+const AdmZip = require('adm-zip');
+const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
+
+assert.equal(PROTOCOL_VERSION, 20);
 
 function identity(name) {
   return {
@@ -37,27 +40,34 @@ function pose(sequence, x) {
     sessionId: 'pose-smoke',
     state: 'playing',
     scenePose: 'ski-jump-rise',
-    basePose: 'move-up',
+    basePose: 'jump',
     transform: {
+      x,
+      y: 640,
+      vx: 420,
+      vy: -180,
       rotation: -0.2,
       direction: 1,
+      width: 66,
+      height: 68,
+      scaleX: 1,
+      scaleY: 1,
       opacity: 1
-    },
-    sceneSpace: {
-      coordinateVersion: 1,
-      u: x,
-      v: 0.35,
-      velocityU: 0,
-      velocityV: -0.4
-    },
-    space: {
-      coordinateVersion: 2,
-      displayIndex: 0,
-      displayRole: 'primary',
-      u: 0.2,
-      v: 0.35,
-      velocityU: 0,
-      velocityV: -0.4
+    }
+  };
+}
+
+function authorityActor(manager, sceneTick) {
+  return {
+    petId: manager.identity.petId,
+    ownerId: manager.identity.userId,
+    ackClientSeq: 0,
+    state: { version: 1, sceneTick, respawnCameraVelocity: 300 },
+    pose: {
+      scenePose: 'ski-ground',
+      basePose: 'run',
+      transform: pose(1, 3040).transform,
+      collider: { radiusX: 24, radiusY: 28, offsetX: 0, offsetY: 2 }
     }
   };
 }
@@ -89,26 +99,67 @@ function waitUntil(predicate, timeoutMs = 3000) {
 }
 
 async function main() {
-  const asset = {
-    hash: 'test-asset',
-    dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
-    profile: {
-      formatVersion: 3,
-      id: 'test-pet',
-      name: 'Test Pet',
-      sprite: {
-        cellWidth: 192,
-        cellHeight: 208,
-        columns: 8,
-        anchor: { x: 0.5, y: 0.9 }
+  const profile = {
+    formatVersion: 4,
+    id: 'test-pet',
+    name: 'Test Pet',
+    defaultAnimation: 'idle',
+    states: {
+      idle: {
+        animation: {
+          frames: [{
+            image: './states/idle/000.webp',
+            collider: { type: 'ellipse', radiusX: 0.34, radiusY: 0.41, offsetX: 0, offsetY: 0.04 }
+          }],
+          fps: 4,
+          playback: 'loop'
+        },
+        transitions: ['move-right', 'move-up']
       },
-      defaultAnimation: 'idle',
-      animations: {
-        idle: { row: 0, frames: [0], fps: 4, playback: 'loop' },
-        'move-right': { row: 1, frames: [0, 1], fps: 10, playback: 'loop' },
-        'move-up': { row: 3, frames: [0], fps: 10, playback: 'loop' }
+      'move-right': {
+        animation: {
+          frames: [{
+            image: './states/move-right/000.webp',
+            collider: { type: 'ellipse', radiusX: 0.38, radiusY: 0.36, offsetX: 0, offsetY: 0.08 }
+          }],
+          fps: 10,
+          playback: 'loop'
+        },
+        transitions: ['idle', 'move-up']
+      },
+      'move-up': {
+        animation: {
+          frames: [{
+            image: './states/move-up/000.webp',
+            collider: {
+              type: 'polygon',
+              points: [
+                { x: -0.28, y: -0.42 },
+                { x: 0.28, y: -0.42 },
+                { x: 0.36, y: 0.24 },
+                { x: 0.2, y: 0.45 },
+                { x: -0.2, y: 0.45 },
+                { x: -0.36, y: 0.24 }
+              ]
+            }
+          }],
+          fps: 10,
+          playback: 'loop'
+        },
+        transitions: ['idle', 'move-right']
       }
     }
+  };
+  const bundle = new AdmZip();
+  bundle.addFile('test-pet.pet.json', Buffer.from(JSON.stringify(profile)));
+  for (const stateName of Object.keys(profile.states)) {
+    bundle.addFile(`states/${stateName}/000.webp`, Buffer.from(`fake-${stateName}`));
+  }
+  const asset = {
+    hash: 'test-asset',
+    mimeType: 'application/zip',
+    dataUrl: `data:application/zip;base64,${bundle.toBuffer().toString('base64')}`,
+    profile
   };
   const alpha = new PetNetworkManager({ identity: identity('Alpha'), asset });
   const beta = new PetNetworkManager({ identity: identity('Beta'), asset });
@@ -138,7 +189,15 @@ async function main() {
     assert.equal(initialBeta.asset.hash, asset.hash);
     assert.equal(initialBeta.asset.profile.name, 'Test Pet');
     assert.equal(initialBeta.asset.profile.defaultAnimation, 'idle');
-    assert.ok(initialBeta.asset.profile.animations['move-up']);
+    assert.deepEqual(
+      initialBeta.asset.profile.states['move-up'].animation.frames,
+      profile.states['move-up'].animation.frames
+    );
+    assert.equal(
+      initialBeta.asset.profile.states['move-up'].animation.frames[0].collider.type,
+      'polygon'
+    );
+    assert.equal('collider' in initialBeta.asset.profile.states['move-up'], false);
     assert.equal('launcher' in initialBeta.asset.profile, false);
     assert.equal(initialBeta.assetHash, asset.hash);
 
@@ -157,7 +216,12 @@ async function main() {
 
     const alphaUpdateSeenByBeta = waitFor((done) => {
       beta.on('remote-pet-snapshot', (pet) => {
-        if (pet.petId === alpha.identity.petId && pet.seq === 2) done(pet);
+        if (
+          pet.petId === alpha.identity.petId &&
+          Number(pet.seq) > Number(receivedAlpha.seq)
+        ) {
+          done(pet);
+        }
       });
     });
     alpha.updateLocalPet(snapshot(2, 0.42));
@@ -189,6 +253,45 @@ async function main() {
     alpha.sendInteraction(beta.identity.petId, 'heart');
     assert.equal((await interactionSeenByBeta).action, 'heart');
 
+    const grabId = randomUUID();
+    const grabSeenByBeta = waitFor((done) => {
+      beta.on('pet-interaction', (event) => {
+        if (event.targetPetId === beta.identity.petId &&
+            event.action === 'grab' && event.phase === 'start') done(event);
+      });
+    });
+    assert.equal(alpha.sendInteraction(beta.identity.petId, 'grab', {
+      grabId,
+      phase: 'start',
+      space: { u: 0.88, v: 0.91 }
+    }), true);
+    const grabEvent = await grabSeenByBeta;
+    assert.equal(grabEvent.action, 'grab');
+    assert.equal(grabEvent.space.u, 0.88);
+    const grabStopSeenByBeta = waitFor((done) => {
+      beta.on('pet-interaction', (event) => {
+        if (event.targetPetId === beta.identity.petId &&
+            event.action === 'grab' && event.phase === 'stop') done(event);
+      });
+    });
+    assert.equal(alpha.sendInteraction(beta.identity.petId, 'grab', {
+      grabId,
+      phase: 'stop',
+      space: { u: 0.93, v: 0.94 }
+    }), true);
+    const grabStopEvent = await grabStopSeenByBeta;
+    assert.equal(grabStopEvent.space.u, 0.93);
+    assert.equal(grabStopEvent.space.v, 0.94);
+    assert.equal(alpha.sendInteraction(beta.identity.petId, 'grab', {
+      grabId,
+      phase: 'stop'
+    }), false);
+    assert.equal(alpha.sendInteraction(beta.identity.petId, 'grab', {
+      grabId: randomUUID(),
+      phase: 'change',
+      space: { u: 1.2, v: 0.5 }
+    }), false);
+
     const gameEventSeenByBeta = waitFor((done) => {
       beta.on('game-event', (event) => {
         if (event.sessionId === 'runner-smoke') done(event);
@@ -199,7 +302,7 @@ async function main() {
       sessionId: 'runner-smoke',
       seq: 1,
       kind: 'session.start',
-      payload: { seed: 71642 }
+      payload: { seed: 71642, fixedHz: 120, rules: {} }
     }), true);
     const gameEvent = await gameEventSeenByBeta;
     assert.equal(gameEvent.gameId, 'runner');
@@ -210,14 +313,14 @@ async function main() {
         if (remotePose.sessionId === 'pose-smoke') done(remotePose);
       });
     });
-    assert.equal(alpha.updateLocalPose(pose(3, 0.44)), true);
+    assert.equal(alpha.updateLocalPose(pose(3, 14400)), true);
     const receivedPose = await poseSeenByBeta;
     assert.equal(receivedPose.scenePose, 'ski-jump-rise');
-    assert.equal(receivedPose.basePose, 'move-up');
+    assert.equal(receivedPose.basePose, 'jump');
     assert.equal(receivedPose.state, 'playing');
-    assert.equal(receivedPose.space.u, 0.2);
-    assert.equal(receivedPose.sceneSpace.u, 0.44);
-    assert.equal(receivedPose.sceneSpace.v, 0.35);
+    assert.equal('space' in receivedPose, false);
+    assert.equal(receivedPose.transform.x, 14400);
+    assert.equal(receivedPose.transform.y, 640);
     assert.equal(receivedPose.asset, undefined);
     assert.equal(receivedPose.assetHash, 'changed-asset');
 
@@ -232,25 +335,22 @@ async function main() {
       sessionId: 'late-session',
       seq: 1,
       kind: 'session.start',
-      payload: { seed: 20260729 }
+      payload: { seed: 20260729, fixedHz: 120, rules: {} }
     }), true);
-    const progressedSceneSeen = waitFor((done) => {
-      poseOnlyHost.on('game-event', (event) => {
-        if (event.sessionId === 'late-session' &&
-            event.kind === 'state' &&
-            event.payload?.scope === 'scene' &&
-            event.payload.sceneTick > 0) done(event);
-      });
-    });
     assert.equal(poseOnlyHost.sendGameEvent({
       gameId: 'ski-adventure',
       sessionId: 'late-session',
       seq: 2,
-      kind: 'input',
-      payload: { control: 'jump', phase: 'trigger' }
+      kind: 'checkpoint',
+      payload: {
+        authorityPetId: poseOnlyHost.identity.petId,
+        authorityEpoch: 1,
+        checkpointVersion: 1,
+        sceneTick: 480,
+        world: { version: 1, sceneTick: 480, distance: 3040 },
+        actors: [authorityActor(poseOnlyHost, 480)]
+      }
     }), true);
-    const progressedScene = await progressedSceneSeen;
-    assert.equal(progressedScene.payload.authority, 'server');
     const latePoseSeen = waitFor((done) => {
       lateClient.on('remote-pet-pose', (remotePose) => {
         if (remotePose.petId === poseOnlyHost.identity.petId) done(remotePose);
@@ -264,8 +364,7 @@ async function main() {
     const lateSceneStateSeen = waitFor((done) => {
       lateClient.on('game-event', (event) => {
         if (event.sessionId === 'late-session' &&
-            event.kind === 'state' &&
-            event.payload?.scope === 'scene') done(event);
+            event.kind === 'checkpoint') done(event);
       });
     });
     lateClient.connect(`ws://127.0.0.1:${poseOnlyHost.serverPort}`);
@@ -274,32 +373,32 @@ async function main() {
     const lateSceneState = await lateSceneStateSeen;
     assert.equal(latePose.asset.hash, asset.hash);
     assert.equal(latePose.assetHash, asset.hash);
-    assert.ok(latePose.asset.profile.animations['move-up']);
+    assert.deepEqual(
+      latePose.asset.profile.states['move-up'].animation.frames,
+      profile.states['move-up'].animation.frames
+    );
     assert.equal(lateSession.kind, 'session.start');
     assert.equal(lateSession.payload.seed, 20260729);
-    assert.equal(lateSceneState.payload.authority, 'server');
-    assert.equal(lateSceneState.payload.sceneTick > 0, true);
-    assert.equal(lateSceneState.payload.snapshot.distance > 0, true);
+    assert.equal(
+      lateSceneState.payload.authorityPetId,
+      poseOnlyHost.identity.petId
+    );
+    assert.equal(lateSceneState.payload.sceneTick, 480);
+    assert.equal(lateSceneState.payload.world.distance, 3040);
+    assert.equal(
+      lateSceneState.payload.actors[0].state.respawnCameraVelocity,
+      300
+    );
     assert.equal(poseOnlyHost.activeSceneStates.size, 1);
     assert.equal(lateClient.sendGameEvent({
       gameId: 'ski-adventure',
       sessionId: 'late-session',
       seq: 1,
       kind: 'session.join',
-      payload: { creatorPetId: poseOnlyHost.identity.petId }
+      payload: {}
     }), true);
-    await waitUntil(() => poseOnlyHost.relayServer.sceneCoordinator.hasParticipant(
-      'ski-adventure',
-      'late-session',
-      lateClient.identity.petId
-    ));
-    const continuedStateSeen = waitFor((done) => {
-      lateClient.on('game-event', (event) => {
-        if (event.sessionId === 'late-session' &&
-            event.kind === 'state' &&
-            event.payload?.sceneTick > lateSceneState.payload.sceneTick) done(event);
-      });
-    });
+    await waitUntil(() => poseOnlyHost.relayServer.gameSessionParticipants
+      .get('ski-adventure')?.has(lateClient.identity.petId));
     assert.equal(poseOnlyHost.sendGameEvent({
       gameId: 'ski-adventure',
       sessionId: 'late-session',
@@ -307,18 +406,10 @@ async function main() {
       kind: 'session.end',
       payload: { reason: 'creator-left' }
     }), true);
-    assert.equal((await continuedStateSeen).payload.authority, 'server');
     assert.equal(
       poseOnlyHost.relayServer.activeGameSessions.has('ski-adventure'),
       true
     );
-    const serverEndSeen = waitFor((done) => {
-      lateClient.on('game-event', (event) => {
-        if (event.sessionId === 'late-session' &&
-            event.kind === 'session.end' &&
-            event.actorPetId.startsWith('server:')) done(event);
-      });
-    });
     assert.equal(lateClient.sendGameEvent({
       gameId: 'ski-adventure',
       sessionId: 'late-session',
@@ -326,7 +417,7 @@ async function main() {
       kind: 'session.end',
       payload: { reason: 'last-player-left' }
     }), true);
-    await serverEndSeen;
+    await waitUntil(() => !poseOnlyHost.relayServer.activeGameSessions.has('ski-adventure'));
     assert.equal(poseOnlyHost.relayServer.activeGameSessions.size, 0);
     assert.equal(poseOnlyHost.relayServer.activeSceneStates.size, 0);
 
