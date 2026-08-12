@@ -263,10 +263,24 @@
       });
     }
 
-    drawLocalUpdatePrompt(latestVersion, x, y, renderHeight = this.petHeight) {
-      const version = String(latestVersion || '').trim();
+    drawLocalUpdatePrompt(status, x, y, renderHeight = this.petHeight) {
+      const version = String(status?.latestVersion || '').trim();
       if (!version) return null;
-      return this.drawBadge(`发现新版本 v${version} · 点击更新`, x, y - renderHeight / 2 - 41, {
+      let label = `发现新版本 v${version} · 点击更新`;
+      if (status.installing) {
+        if (status.phase === 'downloading') {
+          label = Number.isFinite(status.percent)
+            ? `正在下载更新 · ${status.percent}%`
+            : '正在下载更新…';
+        } else if (status.phase === 'verifying' || status.phase === 'ready') {
+          label = '正在校验更新…';
+        } else if (status.phase === 'launching') {
+          label = '正在启动安装…';
+        } else {
+          label = '正在准备更新…';
+        }
+      }
+      return this.drawBadge(label, x, y - renderHeight / 2 - 41, {
         background: 'rgba(174, 65, 31, 0.94)',
         foreground: '#fff7e8'
       });

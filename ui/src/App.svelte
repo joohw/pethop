@@ -25,7 +25,9 @@
   let updateStatus = $state<DesktopUpdateStatus>({
     available: false,
     latestVersion: null,
-    installing: false
+    installing: false,
+    phase: null,
+    percent: null
   });
   let updateDialogOpen = $state(false);
   let pageBody: HTMLDivElement;
@@ -158,8 +160,19 @@
     updateDialogOpen = true;
   }
 
+  function updateProgressLabel(status: DesktopUpdateStatus, compact = false) {
+    if (!status.installing) return `更新 v${status.latestVersion}`;
+    if (status.phase === 'downloading') {
+      return status.percent === null
+        ? '下载中…'
+        : compact ? `下载 ${status.percent}%` : `正在下载更新 · ${status.percent}%`;
+    }
+    if (status.phase === 'verifying' || status.phase === 'ready') return compact ? '校验中…' : '正在校验更新…';
+    if (status.phase === 'launching') return compact ? '启动安装…' : '正在启动安装…';
+    return compact ? '准备更新…' : '正在准备更新…';
+  }
+
   async function confirmInstallUpdate() {
-    updateDialogOpen = false;
     const result = await window.pethopAdmin.installDesktopUpdate();
     if (!result.ok) showToast(result.error || '无法开始下载安装更新', 'error');
   }
@@ -249,11 +262,13 @@
         <button
           class="sidebar-update"
           disabled={updateStatus.installing}
-          title={`更新到 v${updateStatus.latestVersion}`}
+          title={updateStatus.installing
+            ? updateProgressLabel(updateStatus)
+            : `更新到 v${updateStatus.latestVersion}`}
           onclick={installUpdate}
         >
           <DownloadSimpleIcon size={13} weight="bold" aria-hidden="true" />
-          {updateStatus.installing ? '下载中…' : `更新 v${updateStatus.latestVersion}`}
+          {updateProgressLabel(updateStatus, true)}
         </button>
       {/if}
     </div>
@@ -354,7 +369,9 @@
         <div>
           <Dialog.Title>更新 pethop</Dialog.Title>
           <Dialog.Description>
-            发现新版本 v{updateStatus.latestVersion || '—'}。是否现在开始下载并自动安装？
+            {updateStatus.installing
+              ? `正在更新到 v${updateStatus.latestVersion || '—'}。`
+              : `发现新版本 v${updateStatus.latestVersion || '—'}。是否现在开始下载并自动安装？`}
           </Dialog.Description>
         </div>
         <Dialog.Close
@@ -367,8 +384,18 @@
       </div>
       <div class="dialog-form">
         <p class="dialog-note">
-          安装包会先进行 SHA-256 校验；校验成功后应用将退出并自动完成安装。
+          {updateStatus.installing
+            ? updateProgressLabel(updateStatus)
+            : '安装包会先进行 SHA-256 校验；校验成功后应用将退出并自动完成安装。'}
         </p>
+        {#if updateStatus.installing && updateStatus.phase === 'downloading'}
+          <progress
+            class="update-progress"
+            max="100"
+            value={updateStatus.percent ?? 0}
+            aria-label="更新下载进度"
+          ></progress>
+        {/if}
         <div class="dialog-actions">
           <Dialog.Close class="button" type="button" disabled={updateStatus.installing}>
             稍后
@@ -379,7 +406,7 @@
             disabled={updateStatus.installing || !updateStatus.available}
             onclick={() => void confirmInstallUpdate()}
           >
-            {updateStatus.installing ? '下载中…' : '下载并安装'}
+            {updateStatus.installing ? updateProgressLabel(updateStatus, true) : '下载并安装'}
           </button>
         </div>
       </div>

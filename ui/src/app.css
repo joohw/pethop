@@ -719,6 +719,27 @@ input:disabled {
   line-height: 1.65;
 }
 
+.update-progress {
+  width: 100%;
+  height: 8px;
+  margin-top: 14px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  accent-color: var(--accent);
+}
+
+.update-progress::-webkit-progress-bar {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.update-progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #f5c078);
+}
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -862,6 +883,46 @@ input:disabled {
 
 .pet-section {
   margin-top: 24px;
+}
+
+.pet-package-dropzone {
+  display: grid;
+  width: 100%;
+  min-height: 92px;
+  margin-bottom: 12px;
+  place-content: center;
+  gap: 7px;
+  border: 1px dashed rgba(255, 196, 126, 0.32);
+  border-radius: 14px;
+  background: rgba(31, 22, 16, 0.56);
+  color: var(--text);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+
+.pet-package-dropzone:hover:not(:disabled),
+.pet-package-dropzone.drag-active {
+  border-color: var(--orange);
+  background: rgba(243, 154, 64, 0.12);
+}
+
+.pet-package-dropzone.drag-active {
+  transform: scale(1.01);
+}
+
+.pet-package-dropzone:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.pet-package-dropzone strong {
+  font-size: 13px;
+}
+
+.pet-package-dropzone span {
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .section-heading {

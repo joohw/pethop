@@ -702,13 +702,45 @@ test('canvas renderer draws a clickable local update prompt above the display na
   };
   const renderer = new PetCanvasRenderer({ context, petSize: 88 });
 
-  const bounds = renderer.drawLocalUpdatePrompt('2.0.126', 120, 180);
+  const bounds = renderer.drawLocalUpdatePrompt({
+    available: true,
+    latestVersion: '2.0.126',
+    installing: false,
+    phase: 'available',
+    percent: null
+  }, 120, 180);
+  renderer.drawLocalUpdatePrompt({
+    available: true,
+    latestVersion: '2.0.126',
+    installing: true,
+    phase: 'downloading',
+    percent: 42
+  }, 120, 180);
+  renderer.drawLocalUpdatePrompt({
+    available: true,
+    latestVersion: '2.0.126',
+    installing: true,
+    phase: 'verifying',
+    percent: 100
+  }, 120, 180);
+  renderer.drawLocalUpdatePrompt({
+    available: true,
+    latestVersion: '2.0.126',
+    installing: true,
+    phase: 'launching',
+    percent: 100
+  }, 120, 180);
 
-  assert.deepEqual(labels, ['发现新版本 v2.0.126 · 点击更新']);
+  assert.deepEqual(labels, [
+    '发现新版本 v2.0.126 · 点击更新',
+    '正在下载更新 · 42%',
+    '正在校验更新…',
+    '正在启动安装…'
+  ]);
   assert.equal(bounds.y, 84);
   assert.equal(bounds.height, 22);
   assert.equal(bounds.x + bounds.width / 2, 120);
-  assert.equal(renderer.drawLocalUpdatePrompt('', 120, 180), null);
+  assert.equal(renderer.drawLocalUpdatePrompt({ latestVersion: '' }, 120, 180), null);
 });
 
 test('canvas renderer draws the active collision ellipse only in development mode', () => {

@@ -11,7 +11,7 @@ from pet_frame_tools import (
     FRAME_SIZE, GRID_ANCHOR, collider_from_image, contain_ratio,
     normalize_pose, save_lossless,
 )
-from validate_v5_pet import DIRECTIONS, MIRRORS, validate_manifest
+from validate_v5_pet import DIRECTION_SETS, MIRRORS, validate_manifest
 
 IMAGE_SUFFIXES = {".png", ".webp", ".jpg", ".jpeg"}
 ACTION_CONFIG = {
@@ -26,7 +26,7 @@ def paths_in(directory):
 
 
 def source_names(direction_count, derive):
-    directions = DIRECTIONS[direction_count]
+    directions = DIRECTION_SETS[direction_count]
     mirrored = {target for target, source in MIRRORS if target in directions} if derive else set()
     return tuple(direction for direction in directions if direction not in mirrored)
 
@@ -50,24 +50,43 @@ def prepare_images(paths, normalize_grid):
             for path, image in images.items()}
 
 
-def emit_animation(frames_dir, source_name, source_images, target_root, output_name, fps, playback):
+def register_shape(shapes, shape_indexes, shape):
+    key = json.dumps(shape, sort_keys=True, separators=(",", ":"))
+    if key in shape_indexes:
+        return shape_indexes[key]
+    name = f"shape-{len(shapes) + 1}"
+    shapes[name] = shape
+    shape_indexes[key] = name
+    return name
+
+
+def emit_animation(frames_dir, source_name, source_images, target_root, output_name,
+                   fps, playback, shapes, shape_indexes):
     paths = paths_in(frames_dir / source_name)
-    if len(paths) < 2:
-        raise ValueError(f"{source_name} needs at least two drawn frames")
+    minimum = 4 if source_name.startswith(("walk-", "run-")) else 3
+    if len(paths) < minimum:
+        raise ValueError(f"{source_name} needs at least {minimum} genuinely drawn frames")
     target = target_root / "actions" / output_name
     target.mkdir(parents=True, exist_ok=True)
     frames = []
+    collision_track = []
     for index, source in enumerate(paths):
         image = source_images[source]
         if image.size != FRAME_SIZE:
             raise ValueError(f"{source} was not normalized to the shared 192x208 grid")
         destination = target / f"{index:03d}.webp"
         save_lossless(image, destination)
-        frames.append({
-            "image": f"./actions/{output_name}/{index:03d}.webp",
-            "collider": collider_from_image(image),
-        })
-    return {"frames": frames, "fps": fps, "playback": playback}
+        frames.append({"image": f"./actions/{output_name}/{index:03d}.webp"})
+        shape_name = register_shape(
+            shapes, shape_indexes, collider_from_image(image)
+        )
+        collision_track.append({"time": index / fps, "shape": shape_name})
+    return {
+        "frames": frames,
+        "collisionTrack": collision_track,
+        "fps": fps,
+        "playback": playback,
+    }
 
 
 def hatch(args):
@@ -88,15 +107,18 @@ def hatch(args):
     source_images = prepare_images(all_paths, args.normalize_grid)
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    collision_shapes = {}
+    shape_indexes = {}
     actions = {
-        "idle": {"directions": {"right": emit_animation(args.frames_dir, "idle", source_images, output, "idle", 6, "loop")}},
+        "idle": {"directions": {"right": emit_animation(args.frames_dir, "idle", source_images, output, "idle", 6, "loop", collision_shapes, shape_indexes)}},
         "walk": {"directions": {}},
-        "jump": {"directions": {"right": emit_animation(args.frames_dir, "jump", source_images, output, "jump", 10, "once-hold")}},
+        "jump": {"directions": {"right": emit_animation(args.frames_dir, "jump", source_images, output, "jump", 10, "once-hold", collision_shapes, shape_indexes)}},
     }
     for direction in sources:
         name = f"walk-{direction}"
         actions["walk"]["directions"][direction] = emit_animation(
-            args.frames_dir, name, source_images, output, name, args.walk_fps, "loop"
+            args.frames_dir, name, source_images, output, name, args.walk_fps, "loop",
+            collision_shapes, shape_indexes
         )
     run_sources = [f"run-{direction}" for direction in sources]
     has_run = any((args.frames_dir / name).is_dir() for name in run_sources)
@@ -104,13 +126,15 @@ def hatch(args):
         actions["run"] = {"directions": {}}
         for direction, name in zip(sources, run_sources):
             actions["run"]["directions"][direction] = emit_animation(
-                args.frames_dir, name, source_images, output, name, args.run_fps, "loop"
+                args.frames_dir, name, source_images, output, name, args.run_fps, "loop",
+                collision_shapes, shape_indexes
             )
     for name in ("hit", "dizzy", "sleep", "interact"):
         if (args.frames_dir / name).is_dir():
             fps, playback = ACTION_CONFIG[name]
             actions[name] = {"directions": {"right": emit_animation(
-                args.frames_dir, name, source_images, output, name, fps, playback
+                args.frames_dir, name, source_images, output, name, fps, playback,
+                collision_shapes, shape_indexes
             )}}
     manifest = {
         "formatVersion": 5,
@@ -125,6 +149,7 @@ def hatch(args):
             },
         },
         "actions": actions,
+        "collisionShapes": collision_shapes,
     }
     manifest_path = output / f"{args.id}.pet.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

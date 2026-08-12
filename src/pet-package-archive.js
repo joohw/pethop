@@ -30,7 +30,7 @@ function normalizeEntryName(value) {
 
 function entrySize(entry) {
   const size = Number(entry?.header?.size);
-  if (!Number.isSafeInteger(size) || size < 0) throw new Error('ZIP 文件大小信息无效');
+  if (!Number.isSafeInteger(size) || size < 0) throw new Error('.pethop 文件大小信息无效');
   return size;
 }
 
@@ -130,18 +130,21 @@ function packageFromFiles(manifest, sourceFiles) {
 }
 
 function readPetArchive(archivePath) {
+  if (path.extname(archivePath).toLowerCase() !== '.pethop') {
+    throw new Error('宠物包必须使用 .pethop 扩展名');
+  }
   const stat = fs.statSync(archivePath);
   if (!stat.isFile() || stat.size > MAX_ARCHIVE_BYTES) {
-    throw new Error('宠物 ZIP 不能超过 10 MiB');
+    throw new Error('宠物包不能超过 10 MiB');
   }
   let entries;
   try {
     entries = new AdmZip(archivePath).getEntries();
   } catch {
-    throw new Error('无法读取宠物 ZIP');
+    throw new Error('无法读取 .pethop 宠物包；文件必须使用 ZIP 容器');
   }
   if (entries.length < 1 || entries.length > MAX_ARCHIVE_ENTRIES) {
-    throw new Error('宠物 ZIP 文件数量无效');
+    throw new Error('宠物包文件数量无效');
   }
   const archiveFiles = new Map();
   let total = 0;
@@ -149,12 +152,12 @@ function readPetArchive(archivePath) {
     const name = normalizeEntryName(entry.entryName);
     if (entry.isDirectory) continue;
     total += entrySize(entry);
-    if (total > MAX_UNCOMPRESSED_BYTES) throw new Error('宠物 ZIP 解压后不能超过 10 MiB');
-    if (archiveFiles.has(name)) throw new Error(`宠物 ZIP 包含重复文件：${name}`);
+    if (total > MAX_UNCOMPRESSED_BYTES) throw new Error('宠物包解压后不能超过 10 MiB');
+    if (archiveFiles.has(name)) throw new Error(`宠物包包含重复文件：${name}`);
     archiveFiles.set(name, entry.getData());
   }
   const manifests = [...archiveFiles.keys()].filter((name) => name.toLowerCase().endsWith('.pet.json'));
-  if (manifests.length !== 1) throw new Error('宠物 ZIP 必须且只能包含一个 .pet.json');
+  if (manifests.length !== 1) throw new Error('宠物包必须且只能包含一个 .pet.json');
   const manifestName = manifests[0];
   const manifestData = archiveFiles.get(manifestName);
   if (manifestData.length > MAX_MANIFEST_BYTES) throw new Error('宠物 manifest 不能超过 128 KB');
@@ -162,7 +165,7 @@ function readPetArchive(archivePath) {
   try {
     manifest = JSON.parse(manifestData.toString('utf8'));
   } catch {
-    throw new Error('宠物 ZIP 中的 manifest 不是有效 JSON');
+    throw new Error('宠物包中的 manifest 不是有效 JSON');
   }
   const base = path.posix.dirname(manifestName);
   const resolvedManifest = JSON.parse(JSON.stringify(manifest));
@@ -253,10 +256,6 @@ function installPetArchive(archivePath, installRoot, validateManifest) {
   return installPetPackage(readPetArchive(archivePath), installRoot, validateManifest);
 }
 
-function installPetManifest(manifestPath, installRoot, validateManifest) {
-  return installPetPackage(readPetManifest(manifestPath), installRoot, validateManifest);
-}
-
 function bundlePetPackage(petPackage) {
   const zip = new AdmZip();
   const fixedTime = new Date('2000-01-01T00:00:00.000Z');
@@ -273,7 +272,6 @@ module.exports = {
   MAX_ATLAS_BYTES,
   bundlePetPackage,
   installPetArchive,
-  installPetManifest,
   readPetArchive,
   readPetManifest
 };

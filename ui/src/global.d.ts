@@ -62,6 +62,7 @@ declare global {
       onNavigate(callback: (payload: NavigatePayload) => void): () => void;
       listPets(): Promise<PetEntry[]>;
       importPet(): Promise<Result>;
+      importPetFile(file: File): Promise<Result>;
       activatePet(kind: PetKind, id: string): Promise<Result>;
       removePet(id: string): Promise<Result>;
       onPetsChanged(callback: (pets: PetEntry[]) => void): () => void;

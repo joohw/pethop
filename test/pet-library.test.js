@@ -53,6 +53,9 @@ test('installed pet library lists registered pets and replaces an existing id', 
     pets.map((pet) => [pet.id, pet.profile.name]),
     [['other-pet', 'Other'], ['test-pet', 'Version 2']]
   );
+  assert.equal(fs.existsSync(path.dirname(first)), false);
+  assert.equal(fs.existsSync(path.dirname(updated)), true);
+  assert.equal(fs.existsSync(path.dirname(other)), true);
 });
 
 test('installed pet library rejects entries outside local pet storage', (t) => {

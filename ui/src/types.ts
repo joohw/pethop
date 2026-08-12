@@ -80,6 +80,8 @@ export interface DesktopUpdateStatus {
   available: boolean;
   latestVersion: string | null;
   installing: boolean;
+  phase: 'available' | 'downloading' | 'verifying' | 'ready' | 'launching' | null;
+  percent: number | null;
 }
 
 export interface AppSettings {

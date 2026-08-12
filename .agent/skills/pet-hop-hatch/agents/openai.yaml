@@ -1,4 +1,4 @@
 interface:
   display_name: "pethop Hatch"
-  short_description: "Build grid-aligned pethop v5 animation"
-  default_prompt: "Use $pet-hop-hatch to create or edit a pethop v5 pet on one logical grid with aligned subject references, anchors, colliders, directional locomotion, jump, and true foot-contact animation."
+  short_description: "Build pose-constrained pethop v5 animation"
+  default_prompt: "Use $pet-hop-hatch to create or edit a pethop v5 pet with explicit start/middle/end pose contracts, stable grid anchors, collision tracks, directional locomotion, jump, and true foot-contact animation."

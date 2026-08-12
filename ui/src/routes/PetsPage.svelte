@@ -11,6 +11,7 @@
   let pets = $state<PetEntry[]>([]);
   let loading = $state(true);
   let importing = $state(false);
+  let dragActive = $state(false);
   let pendingKey = $state('');
   let hoveredKey = $state('');
 
@@ -49,6 +50,10 @@
   async function importPet() {
     importing = true;
     const result = await window.pethopAdmin.importPet();
+    finishImport(result);
+  }
+
+  function finishImport(result: Awaited<ReturnType<typeof window.pethopAdmin.importPet>>) {
     importing = false;
     if (result.canceled) return;
     if (!result.ok) {
@@ -57,6 +62,33 @@
     }
     if (result.pets) pets = result.pets;
     showToast('导入成功');
+  }
+
+  function supportedPetFile(file: File) {
+    return file.name.toLowerCase().endsWith('.pethop');
+  }
+
+  function handleDragOver(event: DragEvent) {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    dragActive = true;
+  }
+
+  async function handleDrop(event: DragEvent) {
+    event.preventDefault();
+    dragActive = false;
+    if (importing) return;
+    const files = Array.from(event.dataTransfer?.files || []);
+    if (files.length !== 1) {
+      showToast('请一次拖入一个宠物包', 'error');
+      return;
+    }
+    if (!supportedPetFile(files[0])) {
+      showToast('仅支持 .pethop 宠物包', 'error');
+      return;
+    }
+    importing = true;
+    finishImport(await window.pethopAdmin.importPetFile(files[0]));
   }
 
   async function activate(pet: PetEntry) {
@@ -135,9 +167,21 @@
       <h2>已安装宠物</h2>
       <span>{installedPets.length}</span>
     </div>
+    <button
+      class="pet-package-dropzone"
+      class:drag-active={dragActive}
+      disabled={importing}
+      onclick={() => void importPet()}
+      ondragover={handleDragOver}
+      ondragleave={() => dragActive = false}
+      ondrop={(event) => void handleDrop(event)}
+    >
+      <strong>{dragActive ? '松开即可安装' : '拖入宠物包安装'}</strong>
+      <span>仅支持 `.pethop` 宠物包</span>
+    </button>
     {#if installedPets.length === 0}
       <div class="empty-state large">
-        尚未导入宠物包。目前仅支持 `.zip` 格式。
+        尚未安装宠物包。
       </div>
     {:else}
       <div class="pet-grid">
