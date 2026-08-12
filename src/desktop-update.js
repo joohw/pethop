@@ -195,6 +195,10 @@ function resolveMacAppPath(execPath = process.execPath) {
   return contents.endsWith('.app') ? contents : '';
 }
 
+function windowsInstallerArguments() {
+  return ['/S', '--updated', '--force-run'];
+}
+
 function macUpdateScript() {
   return `#!/bin/sh
 set -u
@@ -215,7 +219,7 @@ rm -rf "$TARGET" && mv "$STAGING" "$TARGET" && open "$TARGET" || open "$DMG"
 
 async function launchInstaller(installerPath, platform = process.platform, execPath = process.execPath) {
   if (platform === 'win32') {
-    spawn(installerPath, ['/S'], { detached: true, stdio: 'ignore' }).unref();
+    spawn(installerPath, windowsInstallerArguments(), { detached: true, stdio: 'ignore' }).unref();
     return { mode: 'nsis' };
   }
   if (platform === 'darwin') {
@@ -249,6 +253,7 @@ module.exports = {
   installerDownloadUrl,
   installerChecksumUrl,
   parseChecksumDigest,
+  windowsInstallerArguments,
   fetchLatestDesktopVersion,
   checkDesktopUpdate,
   downloadVerifiedInstaller,

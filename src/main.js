@@ -2036,11 +2036,19 @@ ipcMain.handle('app:set-avoid-system-bars', (_event, enabled) => {
   }
 });
 ipcMain.handle('update:get-status', () => desktopUpdateStatus());
-ipcMain.handle('update:install', async (_event, options) => {
+ipcMain.handle('update:install', (event, options) => {
+  if (!managementWindow || managementWindow.isDestroyed() || event.sender !== managementWindow.webContents) {
+    return { ok: false, error: '更新请求来源无效' };
+  }
   if (!availableDesktopUpdate) {
     return { ok: false, error: '当前没有可用更新' };
   }
-  await installAvailableDesktopUpdate({ confirmed: options?.confirmed === true });
+  if (desktopUpdateDialogOpen || desktopUpdateInstallInProgress) {
+    return { ok: true, alreadyStarted: true };
+  }
+  void installAvailableDesktopUpdate({ confirmed: options?.confirmed === true }).catch((error) => {
+    console.error(`UPDATE_INSTALL_FAILED ${error.message}`);
+  });
   return { ok: true };
 });
 ipcMain.handle('pets:list', () => petManagementEntries());

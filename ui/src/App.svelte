@@ -173,6 +173,7 @@
   }
 
   async function confirmInstallUpdate() {
+    updateDialogOpen = false;
     const result = await window.pethopAdmin.installDesktopUpdate();
     if (!result.ok) showToast(result.error || '无法开始下载安装更新', 'error');
   }
@@ -362,8 +363,8 @@
     <Dialog.Overlay class="dialog-overlay" />
     <Dialog.Content
       class="dialog-content"
-      escapeKeydownBehavior={updateStatus.installing ? 'ignore' : 'close'}
-      interactOutsideBehavior={updateStatus.installing ? 'ignore' : 'close'}
+      escapeKeydownBehavior="close"
+      interactOutsideBehavior="close"
     >
       <div class="dialog-heading">
         <div>
@@ -377,7 +378,6 @@
         <Dialog.Close
           class="dialog-close"
           aria-label="关闭更新确认弹窗"
-          disabled={updateStatus.installing}
         >
           <XIcon size={17} weight="bold" aria-hidden="true" />
         </Dialog.Close>
@@ -397,8 +397,8 @@
           ></progress>
         {/if}
         <div class="dialog-actions">
-          <Dialog.Close class="button" type="button" disabled={updateStatus.installing}>
-            稍后
+          <Dialog.Close class="button" type="button">
+            {updateStatus.installing ? '关闭' : '稍后'}
           </Dialog.Close>
           <button
             class="button primary"

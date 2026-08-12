@@ -1,7 +1,9 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const http = require('node:http');
+const path = require('node:path');
 const test = require('node:test');
 
 const {
@@ -11,8 +13,15 @@ const {
   installerFileName,
   installerDownloadUrl,
   parseChecksumDigest,
+  windowsInstallerArguments,
   downloadVerifiedInstaller,
 } = require('../src/desktop-update');
+
+const root = path.resolve(__dirname, '..');
+const mainSource = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
+const managementSource = fs.readFileSync(path.join(root, 'ui', 'src', 'App.svelte'), 'utf8');
+const packageManifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const installerInclude = fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8');
 
 test('normalizes and compares release versions', () => {
   assert.equal(normalizeVersion(' v2.0.2\n'), '2.0.2');
@@ -35,6 +44,21 @@ test('accepts sha256 sidecars in standard checksum format only', () => {
   const digest = 'a'.repeat(64);
   assert.equal(parseChecksumDigest(`${digest}  pethop-2.0.2-setup.exe`), digest);
   assert.equal(parseChecksumDigest('not-a-checksum'), '');
+});
+
+test('silent Windows updates force the installed app to restart', () => {
+  assert.deepEqual(windowsInstallerArguments(), ['/S', '--updated', '--force-run']);
+  assert.equal(packageManifest.build.nsis.include, 'build/installer.nsh');
+  assert.match(installerInclude, /\$\{If\} \$\{Silent\}[\s\S]*\$\{AndIfNot\} \$\{isForceRun\}[\s\S]*StdUtils\.ExecShellAsUser/);
+});
+
+test('management update requests return immediately and never lock the dialog', () => {
+  assert.match(mainSource, /ipcMain\.handle\('update:install', \(event, options\) =>/);
+  assert.match(mainSource, /void installAvailableDesktopUpdate/);
+  assert.match(mainSource, /event\.sender !== managementWindow\.webContents/);
+  assert.match(managementSource, /updateDialogOpen = false;\s+const result = await window\.pethopAdmin\.installDesktopUpdate/);
+  assert.doesNotMatch(managementSource, /escapeKeydownBehavior=\{updateStatus\.installing/);
+  assert.doesNotMatch(managementSource, /disabled=\{updateStatus\.installing\}>\s+稍后/);
 });
 
 test('reports download percentage and verification phases', async () => {
