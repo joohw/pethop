@@ -52,8 +52,9 @@ const {
 const { gameLabel, isNetworkGame } = require('./game-catalog');
 const {
   MAX_ATLAS_BYTES,
+  bundlePetPackage,
   installPetArchive,
-  installPetManifest
+  readPetManifest
 } = require('./pet-package-archive');
 const {
   loadInstalledPets,
@@ -109,6 +110,7 @@ let isQuitting = false;
 let availableDesktopUpdate = null;
 let desktopUpdateDialogOpen = false;
 let desktopUpdateInstallInProgress = false;
+let desktopUpdateInstallProgress = null;
 let desktopUpdateCheckInProgress = false;
 let desktopUpdateInitialTimer = null;
 let desktopUpdateIntervalTimer = null;
@@ -281,7 +283,13 @@ function desktopUpdateStatus() {
   return {
     available: Boolean(availableDesktopUpdate),
     latestVersion: availableDesktopUpdate?.latestVersion || null,
-    installing: desktopUpdateInstallInProgress
+    installing: desktopUpdateInstallInProgress,
+    phase: desktopUpdateInstallInProgress
+      ? desktopUpdateInstallProgress?.phase || 'downloading'
+      : (availableDesktopUpdate ? 'available' : null),
+    percent: desktopUpdateInstallInProgress && Number.isFinite(desktopUpdateInstallProgress?.percent)
+      ? desktopUpdateInstallProgress.percent
+      : null
   };
 }
 
@@ -809,23 +817,75 @@ function loadPetProfileFromPath(filePath) {
 }
 
 function importPetProfileFromPath(filePath) {
-  const imported = path.extname(filePath).toLowerCase() === '.zip'
-    ? installPetArchive(
-      filePath,
-      installedPetDirectory(),
-      loadPetProfileFromPath
-    )
-    : installPetManifest(
-      filePath,
-      installedPetDirectory(),
-      loadPetProfileFromPath
-    );
+  if (!filePath.toLowerCase().endsWith('.pethop')) {
+    throw new Error('请选择 .pethop 宠物包');
+  }
+  const imported = installPetArchive(
+    filePath,
+    installedPetDirectory(),
+    loadPetProfileFromPath
+  );
   registerInstalledPet(
     petLibraryPath(),
     installedPetDirectory(),
     { id: imported.profile.id, manifestPath: imported.manifestPath }
   );
   return imported;
+}
+
+function setDesktopUpdateInstallProgress(progress) {
+  if (!desktopUpdateInstallInProgress || !progress || typeof progress !== 'object') return;
+  const allowedPhases = new Set(['downloading', 'verifying', 'ready', 'launching']);
+  const phase = allowedPhases.has(progress.phase)
+    ? progress.phase
+    : desktopUpdateInstallProgress?.phase || 'downloading';
+  const percent = Number.isFinite(progress.percent)
+    ? Math.max(0, Math.min(100, Math.round(progress.percent)))
+    : desktopUpdateInstallProgress?.percent ?? null;
+  if (desktopUpdateInstallProgress?.phase === phase && desktopUpdateInstallProgress?.percent === percent) return;
+  desktopUpdateInstallProgress = { phase, percent };
+  refreshTrayMenu();
+  sendDesktopUpdateStatus();
+}
+
+function importPetProfileResult(filePath) {
+  try {
+    if (typeof filePath !== 'string' || !filePath || filePath.length > 4096 ||
+        !path.isAbsolute(filePath)) {
+      throw new Error('宠物包路径无效');
+    }
+    const lowerPath = filePath.toLowerCase();
+    if (!lowerPath.endsWith('.pethop')) {
+      throw new Error('请选择 .pethop 宠物包');
+    }
+    const imported = importPetProfileFromPath(filePath);
+    refreshTrayMenu();
+    const pets = petManagementEntries();
+    sendPetLibraryChanged();
+    return {
+      ok: true,
+      pets,
+      pet: pets.find((pet) =>
+        pet.kind === 'installed' && pet.id === imported.profile.id
+      )
+    };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+function replacePetProfileResult(filePath) {
+  try {
+    if (typeof filePath !== 'string' || !filePath || filePath.length > 4096 ||
+        !path.isAbsolute(filePath) || !filePath.toLowerCase().endsWith('.pethop')) {
+      throw new Error('请选择 .pethop 宠物包');
+    }
+    const imported = importPetProfileFromPath(filePath);
+    activateManagedPet('installed', imported.profile.id);
+    return { ok: true, id: imported.profile.id, name: imported.profile.name };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
 }
 
 function profileNetworkAsset(profile = petProfile) {
@@ -916,7 +976,7 @@ async function importPetProfile() {
     title: '导入宠物包',
     properties: ['openFile'],
     filters: [
-      { name: 'pethop 宠物包', extensions: ['zip', 'pet.json', 'json'] }
+      { name: 'pethop 宠物包', extensions: ['pethop'] }
     ]
   });
   if (result.canceled || !result.filePaths[0]) return;
@@ -1356,7 +1416,20 @@ function createOverlay() {
           const petBeforeImport = petProfile.id;
           const importFixture = BUILT_IN_PETS
             .find((pet) => pet.id !== DEFAULT_BUILT_IN_PET_ID) || BUILT_IN_PETS[0];
-          const importedFixture = importPetProfileFromPath(importFixture.manifestPath);
+          const importFixturePath = path.join(
+            app.getPath('temp'),
+            `pethop-self-test-${process.pid}.pethop`
+          );
+          fs.writeFileSync(
+            importFixturePath,
+            bundlePetPackage(readPetManifest(importFixture.manifestPath))
+          );
+          let importedFixture;
+          try {
+            importedFixture = importPetProfileFromPath(importFixturePath);
+          } finally {
+            fs.rmSync(importFixturePath, { force: true });
+          }
           if (petProfile.id !== petBeforeImport ||
               importedFixture.profile.id !== importFixture.id) {
             throw new Error('Importing a pet unexpectedly changed the active pet');
@@ -1438,11 +1511,13 @@ function createOverlay() {
             throw new Error('Tray update action is missing for an available update');
           }
           desktopUpdateInstallInProgress = true;
+          desktopUpdateInstallProgress = { phase: 'downloading', percent: 42 };
           const downloadingItem = desktopUpdateMenuItem();
-          if (downloadingItem?.label !== '正在下载更新 v9.9.9…' || downloadingItem.enabled !== false) {
+          if (downloadingItem?.label !== '正在下载更新 v9.9.9 · 42%' || downloadingItem.enabled !== false) {
             throw new Error('Tray update action does not show download progress');
           }
           desktopUpdateInstallInProgress = false;
+          desktopUpdateInstallProgress = null;
           availableDesktopUpdate = null;
           state.desktopUpdateTrayPassed = true;
           availableDesktopUpdate = {
@@ -1656,10 +1731,15 @@ async function installAvailableDesktopUpdate({ confirmed = false } = {}) {
     }
 
     desktopUpdateInstallInProgress = true;
+    desktopUpdateInstallProgress = { phase: 'downloading', percent: 0 };
     refreshTrayMenu();
     sendDesktopUpdateStatus();
+    let installerLaunched = false;
     try {
-      await downloadAndLaunchDesktopUpdate(update.latestTag);
+      await downloadAndLaunchDesktopUpdate(update.latestTag, {
+        onProgress: setDesktopUpdateInstallProgress
+      });
+      installerLaunched = true;
       isQuitting = true;
       app.quit();
     } catch (error) {
@@ -1671,9 +1751,12 @@ async function installAvailableDesktopUpdate({ confirmed = false } = {}) {
         detail: error.message,
       });
     } finally {
-      desktopUpdateInstallInProgress = false;
-      refreshTrayMenu();
-      sendDesktopUpdateStatus();
+      if (!installerLaunched) {
+        desktopUpdateInstallInProgress = false;
+        desktopUpdateInstallProgress = null;
+        refreshTrayMenu();
+        sendDesktopUpdateStatus();
+      }
     }
   } finally {
     desktopUpdateDialogOpen = false;
@@ -1749,9 +1832,19 @@ function desktopPetVisibilityMenuItem() {
 function desktopUpdateMenuItem() {
   if (!availableDesktopUpdate) return null;
   const version = availableDesktopUpdate.latestVersion;
+  let installingLabel = `正在准备更新 v${version}…`;
+  if (desktopUpdateInstallProgress?.phase === 'downloading') {
+    installingLabel = Number.isFinite(desktopUpdateInstallProgress.percent)
+      ? `正在下载更新 v${version} · ${desktopUpdateInstallProgress.percent}%`
+      : `正在下载更新 v${version}…`;
+  } else if (desktopUpdateInstallProgress?.phase === 'verifying' || desktopUpdateInstallProgress?.phase === 'ready') {
+    installingLabel = `正在校验更新 v${version}…`;
+  } else if (desktopUpdateInstallProgress?.phase === 'launching') {
+    installingLabel = `正在启动安装 v${version}…`;
+  }
   return {
     label: desktopUpdateInstallInProgress
-      ? `正在下载更新 v${version}…`
+      ? installingLabel
       : `更新到 v${version}…`,
     enabled: !desktopUpdateInstallInProgress,
     click: () => {
@@ -1943,11 +2036,19 @@ ipcMain.handle('app:set-avoid-system-bars', (_event, enabled) => {
   }
 });
 ipcMain.handle('update:get-status', () => desktopUpdateStatus());
-ipcMain.handle('update:install', async (_event, options) => {
+ipcMain.handle('update:install', (event, options) => {
+  if (!managementWindow || managementWindow.isDestroyed() || event.sender !== managementWindow.webContents) {
+    return { ok: false, error: '更新请求来源无效' };
+  }
   if (!availableDesktopUpdate) {
     return { ok: false, error: '当前没有可用更新' };
   }
-  await installAvailableDesktopUpdate({ confirmed: options?.confirmed === true });
+  if (desktopUpdateDialogOpen || desktopUpdateInstallInProgress) {
+    return { ok: true, alreadyStarted: true };
+  }
+  void installAvailableDesktopUpdate({ confirmed: options?.confirmed === true }).catch((error) => {
+    console.error(`UPDATE_INSTALL_FAILED ${error.message}`);
+  });
   return { ok: true };
 });
 ipcMain.handle('pets:list', () => petManagementEntries());
@@ -1956,7 +2057,7 @@ ipcMain.handle('pets:import', async () => {
     title: '导入宠物包',
     properties: ['openFile'],
     filters: [
-      { name: 'pethop 宠物包', extensions: ['zip', 'pet.json', 'json'] }
+      { name: 'pethop 宠物包', extensions: ['pethop'] }
     ]
   };
   const result = managementWindow && !managementWindow.isDestroyed()
@@ -1965,21 +2066,14 @@ ipcMain.handle('pets:import', async () => {
   if (result.canceled || !result.filePaths[0]) {
     return { ok: true, canceled: true, pets: petManagementEntries() };
   }
-  try {
-    const imported = importPetProfileFromPath(result.filePaths[0]);
-    refreshTrayMenu();
-    const pets = petManagementEntries();
-    sendPetLibraryChanged();
-    return {
-      ok: true,
-      pets,
-      pet: pets.find((pet) =>
-        pet.kind === 'installed' && pet.id === imported.profile.id
-      )
-    };
-  } catch (error) {
-    return { ok: false, error: error.message };
+  return importPetProfileResult(result.filePaths[0]);
+});
+ipcMain.handle('pets:import-path', (_event, filePath) => importPetProfileResult(filePath));
+ipcMain.handle('pets:replace-from-path', (event, filePath) => {
+  if (!overlay || overlay.isDestroyed() || event.sender !== overlay.webContents) {
+    return { ok: false, error: '宠物替换请求来源无效' };
   }
+  return replacePetProfileResult(filePath);
 });
 ipcMain.handle('pets:activate', (_event, payload) => {
   try {

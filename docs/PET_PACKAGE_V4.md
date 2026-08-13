@@ -142,10 +142,10 @@ heart           → interact
 
 运行时把归一化数值转换为 DIP，并叠加旋转、缩放、翻转和 bob transform。polygon/ellipse 组合通过 SAT 求解；ellipse 在 SAT 中使用固定分段的凸近似。碰撞体 overlay 仅在开发模式显示，生产构建不会暴露调试开关。显示器切换与网络 `u/v` 仍使用全部姿态透明轮廓的合并外包络，不会因逐帧碰撞体变化而跳动。
 
-## 导入、ZIP 与联网
+## `.pethop` 安装与联网
 
-- 可直接选择 `*.pet.json`；应用会复制 manifest 及其引用的所有帧。
-- 也可把整个目录压成 ZIP；ZIP 必须且只能包含一个 `*.pet.json`。
+- 应用安装入口只接受 `.pethop`；独立 `*.pet.json` 与 `.zip` 不再支持安装。
+- `.pethop` 使用 ZIP 容器，必须且只能包含一个 `*.pet.json`。
 - manifest 最大 128 KiB；ZIP 和解压后总大小均最大 10 MiB；最多 256 个条目。
 - 资源路径必须留在 manifest 目录或 ZIP 根目录内，禁止绝对路径、盘符、反斜杠和路径穿越。
 - 导入只安装被 manifest 引用的图片，忽略并且不执行脚本等额外文件。

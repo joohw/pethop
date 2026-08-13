@@ -109,32 +109,112 @@ def clip_to_rect(image, rect):
     return clipped
 
 
+def detected_subject_frames(source, expected_count, alpha_threshold=32):
+    """Extract large disconnected subjects without trusting a generated sheet grid."""
+    rgba = source.convert("RGBA")
+    alpha = rgba.getchannel("A").tobytes()
+    width, height = rgba.size
+    visited = bytearray(width * height)
+    components = []
+    minimum_pixels = max(64, round(width * height * 0.0005))
+    for start, value in enumerate(alpha):
+        if visited[start] or value < alpha_threshold:
+            continue
+        visited[start] = 1
+        pending = deque([start])
+        pixels = []
+        while pending:
+            index = pending.popleft()
+            pixels.append(index)
+            x, y = index % width, index // width
+            for neighbor in (
+                index - 1 if x > 0 else -1,
+                index + 1 if x + 1 < width else -1,
+                index - width if y > 0 else -1,
+                index + width if y + 1 < height else -1,
+            ):
+                if neighbor >= 0 and not visited[neighbor] and alpha[neighbor] >= alpha_threshold:
+                    visited[neighbor] = 1
+                    pending.append(neighbor)
+        if len(pixels) < minimum_pixels:
+            continue
+        xs = [index % width for index in pixels]
+        ys = [index // width for index in pixels]
+        components.append({
+            "pixels": pixels,
+            "box": (min(xs), min(ys), max(xs) + 1, max(ys) + 1),
+            "centerX": (min(xs) + max(xs) + 1) / 2,
+            "centerY": (min(ys) + max(ys) + 1) / 2,
+        })
+    if len(components) != expected_count:
+        raise ValueError(
+            f"detected {len(components)} large subjects; expected {expected_count}. "
+            "Remove the background first and ensure each pose is one connected subject."
+        )
+    return components, rgba
+
+
+def subjects_row_major(source, columns, rows):
+    components, rgba = detected_subject_frames(source, columns * rows)
+    source_alpha = rgba.getchannel("A")
+    by_y = sorted(components, key=lambda item: (item["centerY"], item["centerX"]))
+    ordered = []
+    for start in range(0, len(by_y), columns):
+        ordered.extend(sorted(by_y[start:start + columns], key=lambda item: item["centerX"]))
+    frames = []
+    for component in ordered:
+        mask = Image.new("L", rgba.size, 0)
+        mask_pixels = mask.load()
+        for index in component["pixels"]:
+            mask_pixels[index % rgba.width, index // rgba.width] = source_alpha.getpixel(
+                (index % rgba.width, index // rgba.width)
+            )
+        subject = rgba.copy()
+        subject.putalpha(mask)
+        frames.append(subject.crop(component["box"]))
+    return frames
+
+
 def split_sheet(args):
     source = Image.open(args.sheet).convert("RGBA")
+    if args.detect_subjects:
+        if args.chroma_key or args.flood_neutral_background:
+            raise ValueError("--detect-subjects expects a sheet whose background is already transparent")
+        frames = subjects_row_major(source, args.columns, args.rows)
+    else:
+        frames = []
     cell_width = source.width // args.columns
     cell_height = source.height // args.rows
-    frames = []
-    for row in range(args.rows):
-        for column in range(args.columns):
-            right = source.width if column == args.columns - 1 else (column + 1) * cell_width
-            bottom = source.height if row == args.rows - 1 else (row + 1) * cell_height
-            frame = source.crop((column * cell_width, row * cell_height, right, bottom))
-            if args.chroma_key:
-                frame = remove_chroma(
-                    frame, args.chroma_key,
-                    transparent_distance=args.chroma_distance,
-                    feather_distance=args.chroma_feather,
-                )
-            if args.flood_neutral_background:
-                frame = clear_connected_neutral_background(frame)
-            frame = clear_low_alpha(frame, args.alpha_cutoff)
-            if args.prune_thin_artifacts:
-                frame = prune_thin_artifacts(frame)
-            if args.drop_detached_effects:
-                frame = extract_subject(frame)
-            if args.flip_x:
-                frame = frame.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-            frames.append(frame)
+    if not args.detect_subjects:
+        for row in range(args.rows):
+            for column in range(args.columns):
+                right = source.width if column == args.columns - 1 else (column + 1) * cell_width
+                bottom = source.height if row == args.rows - 1 else (row + 1) * cell_height
+                frame = source.crop((column * cell_width, row * cell_height, right, bottom))
+                if args.chroma_key:
+                    frame = remove_chroma(
+                        frame, args.chroma_key,
+                        transparent_distance=args.chroma_distance,
+                        feather_distance=args.chroma_feather,
+                    )
+                if args.flood_neutral_background:
+                    frame = clear_connected_neutral_background(frame)
+                frame = clear_low_alpha(frame, args.alpha_cutoff)
+                if args.prune_thin_artifacts:
+                    frame = prune_thin_artifacts(frame)
+                if args.drop_detached_effects:
+                    frame = extract_subject(frame)
+                if args.flip_x:
+                    frame = frame.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                frames.append(frame)
+    else:
+        frames = [clear_low_alpha(frame, args.alpha_cutoff) for frame in frames]
+        if args.prune_thin_artifacts:
+            frames = [prune_thin_artifacts(frame) for frame in frames]
+        if args.drop_detached_effects:
+            frames = [extract_subject(frame) for frame in frames]
+        if args.flip_x:
+            frames = [frame.transpose(Image.Transpose.FLIP_LEFT_RIGHT) for frame in frames]
     if args.normalize_shared:
         frames = normalize_shared_layout(frames, args.target_width, args.target_height)
     elif args.normalize:
@@ -163,6 +243,10 @@ def main():
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--columns", type=int, default=2)
     parser.add_argument("--rows", type=int, default=2)
+    parser.add_argument(
+        "--detect-subjects", action="store_true",
+        help="extract row-major connected subjects from an already transparent sheet instead of equal grid cells",
+    )
     parser.add_argument("--chroma-key", type=color)
     parser.add_argument("--chroma-distance", type=int, default=48,
                         help="RGB distance made fully transparent by chroma removal")

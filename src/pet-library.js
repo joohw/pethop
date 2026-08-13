@@ -30,7 +30,8 @@ function registerInstalledPet(libraryPath, installRoot, installed) {
       !pathIsInside(installRoot, installed.manifestPath)) {
     throw new Error('本地宠物登记信息无效');
   }
-  const pets = readEntries(libraryPath)
+  const previousEntries = readEntries(libraryPath);
+  const pets = previousEntries
     .filter((entry) => entry?.id !== installed.id);
   pets.push({
     id: installed.id,
@@ -43,6 +44,20 @@ function registerInstalledPet(libraryPath, installRoot, installed) {
     JSON.stringify({ version: LIBRARY_VERSION, pets }, null, 2),
     'utf8'
   );
+  const installedManifest = path.resolve(installed.manifestPath);
+  for (const entry of previousEntries) {
+    if (entry?.id !== installed.id || typeof entry.manifestPath !== 'string' ||
+        path.resolve(entry.manifestPath) === installedManifest ||
+        !pathIsInside(installRoot, entry.manifestPath)) continue;
+    const previousDirectory = path.dirname(entry.manifestPath);
+    if (pathIsInside(installRoot, previousDirectory)) {
+      try {
+        fs.rmSync(previousDirectory, { recursive: true, force: true });
+      } catch (error) {
+        console.error(`PET_LIBRARY_OLD_PACKAGE_CLEANUP_FAILED ${installed.id} ${error.message}`);
+      }
+    }
+  }
 }
 
 function removeInstalledPet(libraryPath, installRoot, id) {

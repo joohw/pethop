@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('desktopPet', {
   setInteractive: (value) => ipcRenderer.send('pointer-mode', Boolean(value)),
@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('desktopPet', {
   getDesktopUpdateStatus: () => ipcRenderer.invoke('update:get-status'),
   openDesktopUpdate: () => ipcRenderer.send('update:open-management'),
   showMenu: () => ipcRenderer.send('show-pet-menu'),
+  replacePetFromFile: (file) =>
+    ipcRenderer.invoke('pets:replace-from-path', webUtils.getPathForFile(file)),
   showRemoteMenu: (target) => ipcRenderer.send('show-remote-pet-menu', target),
   publishSnapshot: (snapshot) => ipcRenderer.send('network:pet-snapshot', snapshot),
   publishPose: (pose) => ipcRenderer.send('network:pet-pose', pose),

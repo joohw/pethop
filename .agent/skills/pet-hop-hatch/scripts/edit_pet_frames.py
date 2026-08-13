@@ -30,6 +30,36 @@ def frame_indexes(expression, frame_count):
     return sorted(indexes)
 
 
+def register_v5_shape(manifest, shape):
+    shapes = manifest.setdefault("collisionShapes", {})
+    encoded = json.dumps(shape, sort_keys=True, separators=(",", ":"))
+    for name, candidate in shapes.items():
+        if json.dumps(candidate, sort_keys=True, separators=(",", ":")) == encoded:
+            return name
+    if len(shapes) >= 128:
+        raise ValueError("collisionShapes cannot exceed 128 entries")
+    suffix = 1
+    while f"edited-shape-{suffix}" in shapes:
+        suffix += 1
+    name = f"edited-shape-{suffix}"
+    shapes[name] = shape
+    return name
+
+
+def set_v5_frame_shape(manifest, animation, index, shape):
+    shape_name = register_v5_shape(manifest, shape)
+    time = index / float(animation["fps"])
+    keyframe = {"time": time, "shape": shape_name}
+    track = animation["collisionTrack"]
+    for position, current in enumerate(track):
+        if abs(float(current["time"]) - time) < 1e-9:
+            track[position] = keyframe
+            break
+    else:
+        track.append(keyframe)
+        track.sort(key=lambda item: float(item["time"]))
+
+
 def edit(args):
     raw = json.loads(args.manifest.read_text(encoding="utf-8"))
     validator = validate_v5 if raw.get("formatVersion") == 5 else validate_v4
@@ -59,7 +89,11 @@ def edit(args):
             scale_x=args.scale_x, scale_y=args.scale_y, pivot=args.pivot,
         )
         save_lossless(edited, path)
-        frame["collider"] = collider_from_image(edited)
+        collider = collider_from_image(edited)
+        if manifest["formatVersion"] == 5:
+            set_v5_frame_shape(manifest, animations[args.animation], index, collider)
+        else:
+            frame["collider"] = collider
     args.manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     validator(args.manifest)
     print(f"OK {args.animation}: edited {len(indexes)} frame(s)")

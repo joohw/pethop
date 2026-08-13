@@ -8,7 +8,6 @@ const {
   MAX_ATLAS_BYTES,
   bundlePetPackage,
   installPetArchive,
-  installPetManifest,
   readPetArchive,
   readPetManifest
 } = require('../src/pet-package-archive');
@@ -99,9 +98,9 @@ function v5Manifest() {
   };
 }
 
-test('ZIP import installs only the manifest and referenced atlas into local storage', (t) => {
+test('.pethop import installs only the manifest and referenced atlas into local storage', (t) => {
   const root = tempDirectory(t);
-  const archivePath = path.join(root, 'pet.zip');
+  const archivePath = path.join(root, 'pet.pethop');
   const zip = new AdmZip();
   zip.addFile(
     'package/test-pet.pet.json',
@@ -131,27 +130,27 @@ test('ZIP import installs only the manifest and referenced atlas into local stor
   assert.ok(fs.existsSync(installed.manifestPath));
 });
 
-test('JSON import copies the manifest and atlas into local storage', (t) => {
+test('.pethop import uses the ZIP container and installs normally', (t) => {
   const root = tempDirectory(t);
-  const source = path.join(root, 'source');
-  fs.mkdirSync(source);
-  const sourceManifest = path.join(source, 'test-pet.pet.json');
-  fs.writeFileSync(sourceManifest, JSON.stringify(manifest()));
-  fs.writeFileSync(path.join(source, 'spritesheet.webp'), Buffer.from('fake-webp'));
+  const archivePath = path.join(root, 'test-pet.pethop');
+  const zip = new AdmZip();
+  zip.addFile('test-pet.pet.json', Buffer.from(JSON.stringify(manifest())));
+  zip.addFile('spritesheet.webp', Buffer.from('fake-webp'));
+  zip.writeZip(archivePath);
 
-  const installed = installPetManifest(
-    sourceManifest,
-    path.join(root, 'installed'),
-    (manifestPath) => JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-  );
-  fs.rmSync(source, { recursive: true, force: true });
-
-  assert.equal(installed.profile.id, 'test-pet');
-  assert.ok(fs.existsSync(installed.manifestPath));
-  assert.ok(fs.existsSync(path.join(path.dirname(installed.manifestPath), 'spritesheet.webp')));
+  const petPackage = readPetArchive(archivePath);
+  assert.equal(petPackage.id, 'test-pet');
+  assert.equal(petPackage.files.get('spritesheet.webp').toString(), 'fake-webp');
 });
 
-test('v4 JSON import copies every referenced frame and creates a bundle', (t) => {
+test('archive reader rejects the legacy .zip extension', (t) => {
+  const root = tempDirectory(t);
+  const archivePath = path.join(root, 'pet.zip');
+  fs.writeFileSync(archivePath, Buffer.from('zip'));
+  assert.throws(() => readPetArchive(archivePath), /必须使用 \.pethop/);
+});
+
+test('v4 manifest source collects every referenced frame for .pethop bundling', (t) => {
   const root = tempDirectory(t);
   const source = path.join(root, 'source');
   const states = path.join(source, 'states');
@@ -171,16 +170,9 @@ test('v4 JSON import copies every referenced frame and creates a bundle', (t) =>
   assert.equal(packagedManifest.states.idle.animation.frames[0].collider.type, 'polygon');
   const bundle = bundlePetPackage(petPackage);
   assert.ok(bundle.length > 0);
-  const installed = installPetManifest(
-    sourceManifest,
-    path.join(root, 'installed'),
-    (installedManifest) => JSON.parse(fs.readFileSync(installedManifest, 'utf8'))
-  );
-  assert.equal(installed.profile.formatVersion, 4);
-  assert.ok(fs.existsSync(path.join(path.dirname(installed.manifestPath), 'states', 'idle', '000.webp')));
 });
 
-test('v5 JSON import bundles only explicit frames while directions derive at runtime', (t) => {
+test('v5 manifest source bundles only explicit frames while directions derive at runtime', (t) => {
   const root = tempDirectory(t);
   const source = path.join(root, 'source');
   fs.mkdirSync(source, { recursive: true });
@@ -203,9 +195,9 @@ test('v5 JSON import bundles only explicit frames while directions derive at run
   assert.ok(bundlePetPackage(petPackage).length > 0);
 });
 
-test('ZIP import rejects multiple manifests', (t) => {
+test('.pethop import rejects multiple manifests', (t) => {
   const root = tempDirectory(t);
-  const archivePath = path.join(root, 'pet.zip');
+  const archivePath = path.join(root, 'pet.pethop');
   const zip = new AdmZip();
   zip.addFile('one.pet.json', Buffer.from(JSON.stringify(manifest())));
   zip.addFile('two.pet.json', Buffer.from(JSON.stringify(manifest())));
@@ -218,9 +210,9 @@ test('ZIP import rejects multiple manifests', (t) => {
   );
 });
 
-test('ZIP import rejects an atlas path outside the archive root', (t) => {
+test('.pethop import rejects an atlas path outside the archive root', (t) => {
   const root = tempDirectory(t);
-  const archivePath = path.join(root, 'pet.zip');
+  const archivePath = path.join(root, 'pet.pethop');
   const zip = new AdmZip();
   zip.addFile(
     'test-pet.pet.json',
@@ -235,9 +227,9 @@ test('ZIP import rejects an atlas path outside the archive root', (t) => {
   );
 });
 
-test('ZIP import rejects an atlas larger than the runtime limit', (t) => {
+test('.pethop import rejects an atlas larger than the runtime limit', (t) => {
   const root = tempDirectory(t);
-  const archivePath = path.join(root, 'pet.zip');
+  const archivePath = path.join(root, 'pet.pethop');
   const zip = new AdmZip();
   zip.addFile('test-pet.pet.json', Buffer.from(JSON.stringify(manifest())));
   zip.addFile('spritesheet.webp', Buffer.alloc(MAX_ATLAS_BYTES + 1));
@@ -249,9 +241,9 @@ test('ZIP import rejects an atlas larger than the runtime limit', (t) => {
   );
 });
 
-test('ZIP import accepts an atlas above the previous 900 KB limit', (t) => {
+test('.pethop import accepts an atlas above the previous 900 KB limit', (t) => {
   const root = tempDirectory(t);
-  const archivePath = path.join(root, 'pet.zip');
+  const archivePath = path.join(root, 'pet.pethop');
   const zip = new AdmZip();
   zip.addFile('test-pet.pet.json', Buffer.from(JSON.stringify(manifest())));
   zip.addFile('spritesheet.webp', Buffer.alloc(1200000));

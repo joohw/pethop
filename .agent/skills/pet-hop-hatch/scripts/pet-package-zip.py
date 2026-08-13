@@ -16,14 +16,15 @@ from PIL import Image
 
 from validate_v4_pet import (
     IMAGE_EXTENSIONS,
-    MAX_ENTRIES,
     MAX_MANIFEST_BYTES,
     MAX_PACKAGE_BYTES,
     PackageError,
     relative_path,
     validate_manifest as validate_v4_manifest,
 )
-from validate_v5_pet import animation_entries, validate_manifest as validate_v5_manifest
+from validate_v5_pet import (
+    MAX_V5_ENTRIES, animation_entries, validate_manifest as validate_v5_manifest,
+)
 
 
 FIXED_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
@@ -44,8 +45,8 @@ def pack(manifest_path, output_path):
     manifest = result["manifest"]
     manifest_data = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     output_path = output_path.resolve()
-    if output_path.suffix.lower() != ".zip":
-        raise PackageError("output filename must end with .zip")
+    if output_path.suffix.lower() != ".pethop":
+        raise PackageError("output filename must end with .pethop")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.tmp")
     try:
@@ -54,26 +55,28 @@ def pack(manifest_path, output_path):
             for resource, source in sorted(result["resources"].items()):
                 archive.writestr(archive_info(resource), source.read_bytes())
         if temporary.stat().st_size > MAX_PACKAGE_BYTES:
-            raise PackageError("pet ZIP must not exceed 10 MiB")
-        validate_archive(temporary)
+            raise PackageError(".pethop package must not exceed 10 MiB")
+        validate_archive(temporary, require_extension=False)
         os.replace(temporary, output_path)
     finally:
         temporary.unlink(missing_ok=True)
     return result["id"], output_path
 
 
-def validate_archive(archive_path):
+def validate_archive(archive_path, require_extension=True):
     archive_path = archive_path.resolve()
+    if require_extension and archive_path.suffix.lower() != ".pethop":
+        raise PackageError("package filename must end with .pethop")
     if not archive_path.is_file() or archive_path.stat().st_size > MAX_PACKAGE_BYTES:
-        raise PackageError("pet ZIP must exist and not exceed 10 MiB")
+        raise PackageError(".pethop package must exist and not exceed 10 MiB")
     try:
         archive = zipfile.ZipFile(archive_path, "r")
     except (OSError, zipfile.BadZipFile) as error:
-        raise PackageError(f"cannot read pet ZIP: {error}") from error
+        raise PackageError(f"cannot read .pethop ZIP container: {error}") from error
     with archive:
         entries = archive.infolist()
-        if not 1 <= len(entries) <= MAX_ENTRIES:
-            raise PackageError("pet ZIP must contain 1-64 entries")
+        if not 1 <= len(entries) <= MAX_V5_ENTRIES:
+            raise PackageError(".pethop package must contain 1-256 entries")
         files = {}
         total = 0
         for entry in entries:
@@ -88,30 +91,30 @@ def validate_archive(archive_path):
                 raise PackageError(f"duplicate entry: {name}")
             total += entry.file_size
             if total > MAX_PACKAGE_BYTES:
-                raise PackageError("pet ZIP exceeds 10 MiB extracted")
+                raise PackageError(".pethop package exceeds 10 MiB extracted")
             files[name] = entry
         manifests = [(name, entry) for name, entry in files.items() if name.lower().endswith(".pet.json")]
         if len(manifests) != 1:
-            raise PackageError("pet ZIP must contain exactly one .pet.json")
+            raise PackageError(".pethop package must contain exactly one .pet.json")
         manifest_name, manifest_entry = manifests[0]
         if manifest_entry.file_size > MAX_MANIFEST_BYTES:
             raise PackageError("manifest exceeds 128 KiB")
         try:
             manifest = json.loads(archive.read(manifest_entry).decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise PackageError(f"ZIP manifest must be UTF-8 JSON: {error}") from error
+            raise PackageError(f".pethop manifest must be UTF-8 JSON: {error}") from error
         if manifest.get("formatVersion") not in (4, 5):
-            raise PackageError("ZIP manifest formatVersion must be 4 or 5")
+            raise PackageError(".pethop manifest formatVersion must be 4 or 5")
         pet_id = str(manifest.get("id") or "")
         if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", pet_id):
-            raise PackageError("ZIP manifest id must use lowercase kebab-case")
+            raise PackageError(".pethop manifest id must use lowercase kebab-case")
         references = []
         if manifest.get("formatVersion") == 5:
             definitions = [animation for _, animation in animation_entries(manifest)]
         else:
             states = manifest.get("states")
             if not isinstance(states, dict):
-                raise PackageError("ZIP manifest states are required")
+                raise PackageError(".pethop manifest states are required")
             definitions = [state.get("animation", {}) for state in states.values() if isinstance(state, dict)]
         for animation in definitions:
             frames = animation.get("frames", [])
@@ -121,19 +124,19 @@ def validate_archive(archive_path):
                     raise PackageError(f"unsupported frame extension: {reference}")
                 entry = files.get(reference)
                 if entry is None:
-                    raise PackageError(f"ZIP is missing frame: {reference}")
+                    raise PackageError(f".pethop package is missing frame: {reference}")
                 with Image.open(io.BytesIO(archive.read(entry))) as image:
                     if image.size != (192, 208):
-                        raise PackageError(f"ZIP frame must be 192x208: {reference}")
+                        raise PackageError(f".pethop frame must be 192x208: {reference}")
                 references.append(reference)
         extras = set(files) - {manifest_name} - set(references)
         if extras:
-            raise PackageError(f"ZIP contains unreferenced files: {', '.join(sorted(extras))}")
+            raise PackageError(f".pethop package contains unreferenced files: {', '.join(sorted(extras))}")
         return {"id": pet_id, "manifest": manifest_name, "frames": len(set(references)), "entries": len(entries)}
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Pack and validate deterministic pethop v4/v5 ZIP packages.")
+    parser = argparse.ArgumentParser(description="Pack and validate deterministic .pethop v4/v5 packages.")
     commands = parser.add_subparsers(dest="command", required=True)
     pack_parser = commands.add_parser("pack")
     pack_parser.add_argument("manifest", type=Path)

@@ -2,21 +2,32 @@
 
 import argparse
 import json
+import math
 import re
 from pathlib import Path
 
 from PIL import Image
 
 from validate_v4_pet import (
-    IMAGE_EXTENSIONS, MAX_ENTRIES, MAX_IMAGE_BYTES, MAX_MANIFEST_BYTES,
+    IMAGE_EXTENSIONS, MAX_IMAGE_BYTES, MAX_MANIFEST_BYTES,
     MAX_PACKAGE_BYTES, PLAYBACK, PackageError, finite, relative_path,
-    validate_collider,
 )
 
 DIRECTIONS = ("right", "left", "up", "down", "up-right", "up-left", "down-right", "down-left")
+DIRECTION_SETS = {
+    2: DIRECTIONS[:2],
+    4: DIRECTIONS[:4],
+    8: DIRECTIONS,
+}
+MIRRORS = (
+    ("left", "right"),
+    ("up-left", "up-right"),
+    ("down-left", "down-right"),
+)
 ACTION_NAMES = ("idle", "walk", "run", "jump", "hit", "dizzy", "sleep", "interact")
 GRID_SIZE = (192, 208)
 GRID_ANCHOR = (96, 198)
+MAX_V5_ENTRIES = 256
 
 
 def validate_grid(grid):
@@ -36,14 +47,90 @@ def validate_grid(grid):
     return {"width": GRID_SIZE[0], "height": GRID_SIZE[1], "anchor": {"x": x, "y": y}}
 
 
-def validate_collider_in_grid(collider, label):
-    if collider["type"] == "ellipse":
-        left = collider.get("offsetX", 0) - collider["radiusX"]
-        right = collider.get("offsetX", 0) + collider["radiusX"]
-        top = collider.get("offsetY", 0) - collider["radiusY"]
-        bottom = collider.get("offsetY", 0) + collider["radiusY"]
+def finite_in_range(value, minimum, maximum, label):
+    if not finite(value) or not minimum <= value <= maximum:
+        raise PackageError(f"{label} must be within {minimum}-{maximum}")
+    return float(value)
+
+
+def validate_shape(value, label):
+    if not isinstance(value, dict):
+        raise PackageError(f"{label} must be a Shape2D object")
+    if value.get("type") == "ellipse":
+        shape = {
+            "type": "ellipse",
+            "radiusX": finite_in_range(value.get("radiusX"), 0.01, 0.5, f"{label}.radiusX"),
+            "radiusY": finite_in_range(value.get("radiusY"), 0.01, 0.5, f"{label}.radiusY"),
+            "offsetX": finite_in_range(value.get("offsetX", 0), -0.5, 0.5, f"{label}.offsetX"),
+            "offsetY": finite_in_range(value.get("offsetY", 0), -0.5, 0.5, f"{label}.offsetY"),
+        }
+        left = shape["offsetX"] - shape["radiusX"]
+        right = shape["offsetX"] + shape["radiusX"]
+        top = shape["offsetY"] - shape["radiusY"]
+        bottom = shape["offsetY"] + shape["radiusY"]
         if min(left, top) < -0.5 or max(right, bottom) > 0.5:
-            raise PackageError(f"{label}.collider escapes the shared grid")
+            raise PackageError(f"{label} escapes the shared grid")
+        return shape
+    points = value.get("points")
+    if value.get("type") != "polygon" or not isinstance(points, list) or not 3 <= len(points) <= 16:
+        raise PackageError(f"{label} must be an ellipse or a polygon with 3-16 points")
+    normalized = []
+    for index, point in enumerate(points):
+        if not isinstance(point, dict):
+            raise PackageError(f"{label}.points[{index}] must contain x/y")
+        normalized.append({
+            "x": finite_in_range(point.get("x"), -0.5, 0.5, f"{label}.points[{index}].x"),
+            "y": finite_in_range(point.get("y"), -0.5, 0.5, f"{label}.points[{index}].y"),
+        })
+    winding = 0
+    for index, first in enumerate(normalized):
+        second = normalized[(index + 1) % len(normalized)]
+        third = normalized[(index + 2) % len(normalized)]
+        cross = ((second["x"] - first["x"]) * (third["y"] - second["y"]) -
+                 (second["y"] - first["y"]) * (third["x"] - second["x"]))
+        if math.isclose(cross, 0, abs_tol=1e-6):
+            raise PackageError(f"{label} must be strictly convex")
+        direction = 1 if cross > 0 else -1
+        if winding and direction != winding:
+            raise PackageError(f"{label} must be convex")
+        winding = direction
+    return {"type": "polygon", "points": normalized}
+
+
+def validate_collision_shapes(value):
+    if not isinstance(value, dict) or not 1 <= len(value) <= 128:
+        raise PackageError("collisionShapes must contain 1-128 named shapes")
+    shapes = {}
+    for name, shape in value.items():
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+            raise PackageError(f"invalid collision shape name: {name}")
+        shapes[name] = validate_shape(shape, f"collisionShapes.{name}")
+    return shapes
+
+
+def validate_collision_track(value, label, shapes):
+    if not isinstance(value, list) or not 1 <= len(value) <= 64:
+        raise PackageError(f"{label}.collisionTrack must contain 1-64 keyframes")
+    previous = -1
+    normalized = []
+    for index, keyframe in enumerate(value):
+        key_label = f"{label}.collisionTrack[{index}]"
+        if not isinstance(keyframe, dict):
+            raise PackageError(f"{key_label} must be an object")
+        time = finite_in_range(keyframe.get("time"), 0, 120, f"{key_label}.time")
+        if index == 0 and time != 0:
+            raise PackageError(f"{label}.collisionTrack must start at time 0")
+        if time <= previous:
+            raise PackageError(f"{label}.collisionTrack times must strictly increase")
+        previous = time
+        if keyframe.get("enabled") is False:
+            normalized.append({"time": time, "enabled": False})
+            continue
+        shape = str(keyframe.get("shape") or "").strip()
+        if shape not in shapes:
+            raise PackageError(f"{key_label}.shape must reference collisionShapes")
+        normalized.append({"time": time, "shape": shape})
+    return normalized
 
 
 def animation_entries(manifest):
@@ -53,7 +140,7 @@ def animation_entries(manifest):
             yield f"{name}-{direction}", animation
 
 
-def validate_animation(animation, label, manifest_path, resources):
+def validate_animation(animation, label, manifest_path, resources, shapes):
     if not isinstance(animation, dict):
         raise PackageError(f"{label} must be an object")
     frames = animation.get("frames")
@@ -63,15 +150,16 @@ def validate_animation(animation, label, manifest_path, resources):
         raise PackageError(f"{label}.fps must be within 0-30")
     if animation.get("playback") not in PLAYBACK:
         raise PackageError(f"{label}.playback is invalid")
+    validate_collision_track(animation.get("collisionTrack"), label, shapes)
     for index, frame in enumerate(frames):
         frame_label = f"{label}.frames[{index}]"
         if not isinstance(frame, dict):
             raise PackageError(f"{frame_label} must be an object")
+        if set(frame) != {"image"}:
+            raise PackageError(f"{frame_label} may only contain image; use collisionTrack for collision")
         resource = relative_path(frame.get("image"))
         if Path(resource).suffix.lower() not in IMAGE_EXTENSIONS:
             raise PackageError(f"{frame_label}.image must be PNG, JPEG, or WebP")
-        validate_collider(frame.get("collider"), frame_label)
-        validate_collider_in_grid(frame["collider"], frame_label)
         resolved = (manifest_path.parent / Path(*resource.split("/"))).resolve()
         try:
             resolved.relative_to(manifest_path.parent.resolve())
@@ -106,6 +194,7 @@ def validate_manifest(manifest_path):
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 60:
         raise PackageError("name must contain 1-60 characters")
     grid = validate_grid(manifest.get("grid"))
+    shapes = validate_collision_shapes(manifest.get("collisionShapes"))
     actions = manifest.get("actions")
     allowed = set(ACTION_NAMES)
     if not isinstance(actions, dict) or not {"idle", "walk", "jump"} <= set(actions):
@@ -122,13 +211,14 @@ def validate_manifest(manifest_path):
             raise PackageError(f"{name}.directions must provide right")
     resources = {}
     for label, animation in animation_entries(manifest):
-        validate_animation(animation, label, manifest_path, resources)
+        validate_animation(animation, label, manifest_path, resources, shapes)
     package_bytes = len(raw) + sum(path.stat().st_size for path in resources.values())
-    if len(resources) + 1 > MAX_ENTRIES:
-        raise PackageError("package must not exceed 64 entries")
+    if len(resources) + 1 > MAX_V5_ENTRIES:
+        raise PackageError("package must not exceed 256 entries")
     if package_bytes > MAX_PACKAGE_BYTES:
         raise PackageError("package must not exceed 10 MiB extracted")
-    return {"id": pet_id, "manifest": manifest, "grid": grid, "resources": resources}
+    return {"id": pet_id, "manifest": manifest, "grid": grid,
+            "collisionShapes": shapes, "resources": resources}
 
 
 def main():

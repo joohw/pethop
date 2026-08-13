@@ -9,7 +9,13 @@
   const remoteFallbackSprite = createRemotePlaceholder();
   let localDisplayName = '我的宠物';
   let localPetId = 'local';
-  let desktopUpdateStatus = { available: false, latestVersion: null, installing: false };
+  let desktopUpdateStatus = {
+    available: false,
+    latestVersion: null,
+    installing: false,
+    phase: null,
+    percent: null
+  };
   let updatePromptBounds = null;
   let localAnimations = new Map();
   let localPetStates = {};
@@ -137,6 +143,8 @@
   };
   let dpr = Math.max(1, window.devicePixelRatio || 1);
   let interactive = false;
+  let petPackageDragActive = false;
+  let petPackageInstallPending = false;
   let pointerMode = null;
   let dragOffset = { x: 0, y: 0 };
   let previousPointer = { x: 0, y: 0 };
@@ -1551,6 +1559,44 @@
     ) <= 1;
   }
 
+  function fileDrag(event) {
+    return Array.from(event.dataTransfer?.types || []).includes('Files');
+  }
+
+  function setPetPackageDragActive(active) {
+    const next = Boolean(active);
+    if (petPackageDragActive === next) return;
+    petPackageDragActive = next;
+    if (next) showHint('松开以安装并替换当前宠物');
+  }
+
+  async function replacePetFromDrop(event) {
+    event.preventDefault();
+    setPetPackageDragActive(false);
+    if (petPackageInstallPending) return;
+    if (!petHitTest(event.clientX, event.clientY)) {
+      showHint('请把 .pethop 拖到本机宠物身上');
+      return;
+    }
+    const files = Array.from(event.dataTransfer?.files || []);
+    if (files.length !== 1 || !files[0].name.toLowerCase().endsWith('.pethop')) {
+      showHint('一次只能替换一个 .pethop 宠物包');
+      return;
+    }
+    petPackageInstallPending = true;
+    showHint('正在安装并替换宠物…', 10_000);
+    try {
+      const result = await window.desktopPet.replacePetFromFile(files[0]);
+      showHint(result.ok
+        ? `已替换为“${result.name || '新宠物'}”`
+        : result.error || '宠物替换失败');
+    } catch (error) {
+      showHint(error?.message || '宠物替换失败');
+    } finally {
+      petPackageInstallPending = false;
+    }
+  }
+
   function hitTest(x, y) {
     if (isSpecialSceneActive()) return Boolean(remotePetAt(x, y));
     return updatePromptHitTest(x, y) || petHitTest(x, y) || Boolean(remotePetAt(x, y));
@@ -1558,7 +1604,7 @@
 
   function updatePromptHitTest(x, y) {
     const bounds = updatePromptBounds;
-    return Boolean(bounds &&
+    return Boolean(!desktopUpdateStatus.installing && bounds &&
       x >= bounds.x && x <= bounds.x + bounds.width &&
       y >= bounds.y && y <= bounds.y + bounds.height);
   }
@@ -1965,6 +2011,24 @@
     if (pointerMode) updatePointer(event);
     else setInteractive(updatePromptHovered || petHovered || Boolean(remoteHovered));
     syncPetCursor();
+  });
+
+  window.addEventListener('dragover', (event) => {
+    if (!fileDrag(event)) return;
+    event.preventDefault();
+    const overPet = petHitTest(event.clientX, event.clientY);
+    if (event.dataTransfer) event.dataTransfer.dropEffect = overPet ? 'copy' : 'none';
+    setPetPackageDragActive(overPet);
+    if (overPet) setInteractive(true);
+  });
+
+  window.addEventListener('dragleave', (event) => {
+    if (event.relatedTarget === null) setPetPackageDragActive(false);
+  });
+
+  window.addEventListener('drop', (event) => {
+    if (!fileDrag(event)) return;
+    void replacePetFromDrop(event);
   });
 
   window.addEventListener('mousedown', (event) => {
@@ -2606,7 +2670,7 @@
     petCanvasRenderer.drawLocalDisplayName(localDisplayName, x, y, renderHeight);
     updatePromptBounds = desktopUpdateStatus.available
       ? petCanvasRenderer.drawLocalUpdatePrompt(
-          desktopUpdateStatus.latestVersion,
+          desktopUpdateStatus,
           x,
           y,
           renderHeight
@@ -2634,7 +2698,7 @@
     if (gameRuntime.active?.gameId === 'default') {
       updatePromptBounds = desktopUpdateStatus.available
         ? petCanvasRenderer.drawLocalUpdatePrompt(
-            desktopUpdateStatus.latestVersion,
+            desktopUpdateStatus,
             pet.x,
             pet.y + pose.bob
           )

@@ -121,9 +121,15 @@ function downloadFile(url, outPath, onProgress = () => {}, timeoutMs = 30 * 60_0
       const total = Number.parseInt(String(response.headers['content-length'] || ''), 10) || 0;
       let received = 0;
       const file = fs.createWriteStream(outPath);
+      onProgress({ phase: 'downloading', receivedBytes: 0, totalBytes: total, percent: 0 });
       response.on('data', (chunk) => {
         received += chunk.length;
-        onProgress({ receivedBytes: received, totalBytes: total, percent: total ? Math.round((received / total) * 100) : 0 });
+        onProgress({
+          phase: 'downloading',
+          receivedBytes: received,
+          totalBytes: total,
+          percent: total ? Math.round((received / total) * 100) : 0
+        });
       });
       response.on('error', reject);
       file.on('error', (error) => fsp.rm(outPath, { force: true }).finally(() => reject(error)));
@@ -163,7 +169,13 @@ async function checkDesktopUpdate(currentVersion, platform = process.platform) {
 async function downloadVerifiedInstaller(versionTag, platform = process.platform, onProgress = () => {}) {
   const name = installerFileName(platform, versionTag);
   const output = path.join(os.tmpdir(), `pethop-${normalizeVersion(versionTag)}-${Date.now()}-${name}`);
-  await downloadFile(installerDownloadUrl(versionTag, platform), output, onProgress);
+  let latestProgress = { receivedBytes: 0, totalBytes: 0, percent: 0 };
+  const reportProgress = (progress) => {
+    latestProgress = { ...latestProgress, ...progress };
+    onProgress(latestProgress);
+  };
+  await downloadFile(installerDownloadUrl(versionTag, platform), output, reportProgress);
+  reportProgress({ phase: 'verifying', percent: 100 });
   const expected = parseChecksumDigest(await fetchText(installerChecksumUrl(versionTag, platform)));
   if (!expected) {
     await fsp.rm(output, { force: true });
@@ -174,12 +186,17 @@ async function downloadVerifiedInstaller(versionTag, platform = process.platform
     await fsp.rm(output, { force: true });
     throw new Error('Installer checksum mismatch; refusing to install.');
   }
+  reportProgress({ phase: 'ready', percent: 100 });
   return output;
 }
 
 function resolveMacAppPath(execPath = process.execPath) {
   const contents = path.dirname(path.dirname(path.dirname(execPath)));
   return contents.endsWith('.app') ? contents : '';
+}
+
+function windowsInstallerArguments() {
+  return ['/S', '--updated', '--force-run'];
 }
 
 function macUpdateScript() {
@@ -202,7 +219,7 @@ rm -rf "$TARGET" && mv "$STAGING" "$TARGET" && open "$TARGET" || open "$DMG"
 
 async function launchInstaller(installerPath, platform = process.platform, execPath = process.execPath) {
   if (platform === 'win32') {
-    spawn(installerPath, ['/S'], { detached: true, stdio: 'ignore' }).unref();
+    spawn(installerPath, windowsInstallerArguments(), { detached: true, stdio: 'ignore' }).unref();
     return { mode: 'nsis' };
   }
   if (platform === 'darwin') {
@@ -216,7 +233,14 @@ async function launchInstaller(installerPath, platform = process.platform, execP
 
 async function downloadAndLaunchDesktopUpdate(versionTag, options = {}) {
   const platform = options.platform || process.platform;
-  const installerPath = await downloadVerifiedInstaller(versionTag, platform, options.onProgress || (() => {}));
+  const onProgress = options.onProgress || (() => {});
+  let latestProgress = { receivedBytes: 0, totalBytes: 0, percent: 0 };
+  const reportProgress = (progress) => {
+    latestProgress = { ...latestProgress, ...progress };
+    onProgress(latestProgress);
+  };
+  const installerPath = await downloadVerifiedInstaller(versionTag, platform, reportProgress);
+  reportProgress({ phase: 'launching', percent: 100 });
   return { installerPath, ...(await launchInstaller(installerPath, platform, options.execPath || process.execPath)) };
 }
 
@@ -229,6 +253,7 @@ module.exports = {
   installerDownloadUrl,
   installerChecksumUrl,
   parseChecksumDigest,
+  windowsInstallerArguments,
   fetchLatestDesktopVersion,
   checkDesktopUpdate,
   downloadVerifiedInstaller,

@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 function subscribe(channel, callback) {
   const listener = (_event, payload) => callback(payload);
@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('pethopAdmin', {
   onNavigate: (callback) => subscribe('management:navigate', callback),
   listPets: () => ipcRenderer.invoke('pets:list'),
   importPet: () => ipcRenderer.invoke('pets:import'),
+  importPetFile: (file) => ipcRenderer.invoke('pets:import-path', webUtils.getPathForFile(file)),
   activatePet: (kind, id) => ipcRenderer.invoke('pets:activate', { kind, id }),
   removePet: (id) => ipcRenderer.invoke('pets:remove', id),
   onPetsChanged: (callback) => subscribe('pets:changed', callback)
