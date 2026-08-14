@@ -26,18 +26,21 @@
   const MAX_SKI_SPEED = 710;
   const MAX_BOOSTED_SKI_SPEED = 890;
   const TERRAIN_BASE_RATIO = 0.25;
-  const LANDING_TOLERANCE = 0.92;
-  const PERFECT_LANDING_TOLERANCE = 0.32;
-  const BACKFLIP_HOLD_DELAY = 0.22;
-  const BACKFLIP_RAMP_SECONDS = 0.24;
-  const BACKFLIP_ROTATION_SPEED = -10.2;
+  const LANDING_TOLERANCE = 1.08;
+  const PERFECT_LANDING_TOLERANCE = 0.38;
+  const BACKFLIP_HOLD_DELAY = 0.24;
+  const BACKFLIP_RAMP_SECONDS = 0.28;
+  const BACKFLIP_ROTATION_SPEED = -9.1;
+  const SHORT_HOP_RELEASE_SECONDS = 0.18;
+  const SHORT_HOP_VELOCITY_SCALE = 0.52;
+  const SHORT_HOP_MAX_UPWARD_SPEED = 310;
   const COYOTE_TIME = 0.1;
   const JUMP_BUFFER_TIME = 0.12;
-  const SKI_APEX_GRAVITY = 1120;
-  const SKI_RISE_GRAVITY = 1420;
-  const SKI_FALL_GRAVITY = 1680;
-  const SKI_JUMP_SPEED = 705;
-  const SLOPE_JUMP_BOOST = 160;
+  const SKI_APEX_GRAVITY = 1260;
+  const SKI_RISE_GRAVITY = 1540;
+  const SKI_FALL_GRAVITY = 1800;
+  const SKI_JUMP_SPEED = 640;
+  const SLOPE_JUMP_BOOST = 110;
   const LANDING_COMPRESSION_SECONDS = 0.16;
   const CRASH_RECOVERY_SECONDS = 1.65;
   const POST_CRASH_GRACE_SECONDS = 0.72;
@@ -56,7 +59,7 @@
     if (typeof globalThis !== 'undefined' && globalThis.PetGamePhysics) {
       return globalThis.PetGamePhysics;
     }
-    if (typeof require === 'function') return require('./physics');
+    if (typeof require === 'function') return require('../engine/game/physics');
     throw new Error('Game physics runtime is unavailable');
   }
 
@@ -219,6 +222,133 @@
     ctx.restore();
   }
 
+  function mountPassengerKind(kind) {
+    return kind === 'penguin' || kind === 'yeti' ? kind : null;
+  }
+
+  function sledPassengerSlotLayout(passengers = [], index = 0, type = 'penguin') {
+    const normalizedPassengers = (Array.isArray(passengers) ? passengers : [])
+      .map(mountPassengerKind)
+      .filter(Boolean);
+    const passengerCount = Math.max(1, normalizedPassengers.length);
+    const passengerKind = mountPassengerKind(type) || 'penguin';
+    const single = passengerCount === 1;
+    const side = single ? -1 : index === 0 ? -1 : 1;
+    const scale = passengerKind === 'yeti'
+      ? single ? 0.26 : 0.28
+      : single ? 0.3 : 0.32;
+    return {
+      x: side * (single ? 72 : 66),
+      y: passengerKind === 'yeti' ? single ? 5 : 2 : single ? 4 : 1,
+      scale,
+      depth: 'rear',
+      kind: passengerKind,
+      pose: 'passenger',
+      form: passengerKind === 'yeti' ? 'seated' : undefined
+    };
+  }
+
+  function skiMountLayout(mount, options = {}) {
+    const layout = {
+      group: { x: 0, y: 0, rotation: 0 },
+      root: null,
+      passengers: [],
+      player: { x: 0, y: 0 }
+    };
+    if (!mount || typeof mount.type !== 'string') return layout;
+
+    const phase = Number(options.phase) || 0;
+    const elapsed = Number(options.elapsed) || 0;
+    const speedRatio = clamp(Number(options.speedRatio) || 0, 0, 1);
+    const grounded = options.grounded !== false;
+    layout.phase = phase;
+    layout.speedRatio = speedRatio;
+    layout.grounded = grounded;
+    const stride = grounded ? Math.sin(phase) : 0;
+    const bounce = grounded ? stride * 1.2 : Math.sin(elapsed * 4.2) * 0.55;
+    const popTimer = Math.max(0, Number(options.popTimer) || 0);
+    const pop = popTimer > 0 ? Math.sin(popTimer * 38) * popTimer * 0.05 : 0;
+    const vy = Number(options.vy) || 0;
+    const airLean = grounded ? 0 : clamp(vy / 1500, -0.06, 0.08);
+    const gaitLean = grounded ? Math.cos(phase) * 0.01 : 0;
+
+    let baseY = 44;
+    if (mount.type === 'sled') {
+      baseY = 46;
+      layout.player.y = -19;
+      layout.root = {
+        kind: 'sled',
+        x: 0,
+        y: 8,
+        scale: 1,
+        options: { loaded: true }
+      };
+      const passengers = (Array.isArray(mount.passengers) ? mount.passengers : [])
+        .map(mountPassengerKind)
+        .filter(Boolean)
+        .slice(0, 2);
+      layout.passengers = passengers.map((kind, index) => ({
+        ...sledPassengerSlotLayout(passengers, index, kind),
+        phaseOffset: index * 1.1
+      }));
+    } else if (mount.type === 'penguin') {
+      baseY = 48;
+      layout.player.y = -18;
+      layout.root = {
+        kind: 'penguin',
+        x: -8,
+        y: 2,
+        scale: 0.82,
+        pose: 'mount'
+      };
+    } else if (mount.type === 'yeti') {
+      if (mount.form === 'standing') {
+        baseY = 44;
+        layout.player.y = -24;
+        layout.root = {
+          kind: 'yeti',
+          form: 'standing',
+          x: -28,
+          y: 3,
+          scale: 0.55,
+          options: { mounted: true }
+        };
+      } else {
+        baseY = 46;
+        layout.player.y = -20;
+        layout.root = {
+          kind: 'yeti',
+          form: 'sliding',
+          x: -4,
+          y: 2,
+          scale: 0.66,
+          options: { mounted: true }
+        };
+        if (mount.passenger === 'penguin') {
+          layout.passengers.push({
+            kind: 'penguin',
+            x: 64,
+            y: 4,
+            scale: 0.32,
+            depth: 'rear',
+            pose: 'passenger',
+            phaseOffset: 1.4
+          });
+        }
+      }
+    }
+
+    if (!layout.root) return {
+      group: { x: 0, y: 0, rotation: 0 },
+      root: null,
+      passengers: [],
+      player: { x: 0, y: 0 }
+    };
+    layout.group.y = baseY + bounce;
+    layout.group.rotation = pop + airLean + gaitLean;
+    return layout;
+  }
+
   class SkiAdventureGame {
     constructor({
       seed,
@@ -247,6 +377,7 @@
       this.nextObstacleX = 720;
       this.obstacleSerial = 0;
       this.obstacles = [];
+      this.jumpHeld = false;
       this.backflipHeld = false;
       this.jumpHoldTime = 0;
       this.flipDirection = 0;
@@ -344,7 +475,7 @@
 
     rules() {
       return {
-        version: 8,
+        version: 9,
         fixedHz: 120,
         gravity: 1500,
         jumpSpeed: SKI_JUMP_SPEED,
@@ -446,6 +577,7 @@
       this.coyoteTimer = COYOTE_TIME;
       this.jumpBufferTimer = 0;
       this.jumpBufferHeld = false;
+      this.jumpHeld = false;
       this.backflipHeld = false;
       this.jumpHoldTime = 0;
       this.flipDirection = 0;
@@ -463,6 +595,17 @@
       }
       if (input.control !== 'jump') return false;
       if (input.phase === 'stop') {
+        if (this.jumpHeld &&
+            !this.player.grounded &&
+            this.player.vy < -SHORT_HOP_MAX_UPWARD_SPEED &&
+            this.jumpHoldTime <= SHORT_HOP_RELEASE_SECONDS) {
+          this.player.vy = Math.max(
+            this.player.vy * SHORT_HOP_VELOCITY_SCALE,
+            -SHORT_HOP_MAX_UPWARD_SPEED
+          );
+          this.syncPhysicsFromPlayer();
+        }
+        this.jumpHeld = false;
         this.jumpBufferHeld = false;
         this.backflipHeld = false;
         return true;
@@ -552,6 +695,7 @@
     beginJump(held = false) {
       const takeoffSlope = this.terrainSlope(this.player.x);
       const slopeBoost = clamp(Math.sin(takeoffSlope), 0, 0.72);
+      this.jumpHeld = held;
       this.backflipHeld = held && this.canBackflip();
       this.jumpHoldTime = 0;
       this.jumpBufferTimer = 0;
@@ -592,6 +736,9 @@
       this.nextObstacleX = 720;
       this.obstacleSerial = 0;
       this.obstacles = [];
+      this.jumpHeld = false;
+      this.backflipHeld = false;
+      this.jumpHoldTime = 0;
       this.flipDirection = 0;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
@@ -719,6 +866,9 @@
         }
         if (this.tumbleTimer === 0) {
           this.player.grounded = true;
+          this.jumpHeld = false;
+          this.backflipHeld = false;
+          this.jumpHoldTime = 0;
           this.playerState = PlayerState.SKI;
           this.player.rotation = this.terrainSlope(this.player.x);
         }
@@ -728,7 +878,7 @@
           this.physics.setGravity(this.skiAirGravity());
           this.physics.step(dt);
           this.syncPlayerFromPhysics();
-          if (this.backflipHeld) this.jumpHoldTime += dt;
+          if (this.jumpHeld) this.jumpHoldTime += dt;
           const backflipRamp = this.backflipHeld && this.canBackflip()
             ? clamp((this.jumpHoldTime - BACKFLIP_HOLD_DELAY) / BACKFLIP_RAMP_SECONDS, 0, 1)
             : 0;
@@ -748,11 +898,14 @@
             const landingError = Math.abs(angleDifference(this.player.rotation, slope));
             const impactSpeed = this.player.vy;
             if (landingError <= LANDING_TOLERANCE) {
-              this.player.rotation += angleDifference(slope, this.player.rotation) * 0.45;
+              this.player.rotation += angleDifference(slope, this.player.rotation) * 0.72;
             }
             this.player.y = groundTop;
             this.player.vy = 0;
             this.player.grounded = true;
+            this.jumpHeld = false;
+            this.backflipHeld = false;
+            this.jumpHoldTime = 0;
             this.landingCompression = clamp((impactSpeed - 260) / 900, 0.08, 0.24);
             this.landingCompressionTimer = LANDING_COMPRESSION_SECONDS;
             this.syncPhysicsFromPlayer();
@@ -1083,6 +1236,9 @@
       this.playerState = PlayerState.TUMBLE;
       this.player.vy = -90;
       this.player.grounded = false;
+      this.jumpHeld = false;
+      this.backflipHeld = false;
+      this.jumpHoldTime = 0;
       this.flipDirection = 0;
       this.physics.setGravity(1550);
       this.syncPhysicsFromPlayer();
@@ -1128,6 +1284,9 @@
       this.playerState = PlayerState.HIT;
       this.player.vy = -150;
       this.player.grounded = false;
+      this.jumpHeld = false;
+      this.backflipHeld = false;
+      this.jumpHoldTime = 0;
       this.flipDirection = 0;
       this.physics.setGravity(1500);
       this.syncPhysicsFromPlayer();
@@ -1159,6 +1318,9 @@
       this.player.y = groundTop;
       this.player.vy = 0;
       this.player.grounded = true;
+      this.jumpHeld = false;
+      this.backflipHeld = false;
+      this.jumpHoldTime = 0;
       this.player.rotation = this.terrainSlope(this.player.x);
       this.playerState = PlayerState.SKI;
       this.invincibleTimer = POST_CRASH_GRACE_SECONDS;
@@ -1579,6 +1741,10 @@
           actorContext.translate(0, player.height * 0.12 * compression);
           actorContext.scale(1 + compression * 0.16, 1 - compression * 0.22);
         },
+        imageTransform: (actorContext) => {
+          const lift = this.mountPlayerVisualLift();
+          if (lift) actorContext.translate(0, lift);
+        },
         beforeImage: (actorContext) => {
           if (this.mount) this.drawRideMount(actorContext);
           else {
@@ -1695,148 +1861,395 @@
       });
     }
 
+    currentMountLayout() {
+      const speedRatio = clamp(
+        (this.speed - MIN_SKI_SPEED) / Math.max(1, MAX_BOOSTED_SKI_SPEED - MIN_SKI_SPEED),
+        0,
+        1
+      );
+      return skiMountLayout(this.mount, {
+        phase: this.elapsed * (7.2 + speedRatio * 6.4),
+        elapsed: this.elapsed,
+        speedRatio,
+        grounded: this.player.grounded && this.deathTimer === 0 && this.tumbleTimer === 0,
+        popTimer: this.mountPopTimer,
+        vy: this.player.vy
+      });
+    }
+
+    mountPlayerVisualLift() {
+      return this.currentMountLayout().player.y;
+    }
+
+    sledPassengerSlot(passengers = [], index = 0, type = 'penguin') {
+      return sledPassengerSlotLayout(passengers, index, type);
+    }
+
     drawRideMount(ctx) {
+      if (!this.mount) return;
+      const layout = this.currentMountLayout();
+      if (!layout.root) return;
       ctx.save();
-      const pop = this.mountPopTimer > 0
-        ? Math.sin(this.mountPopTimer * 38) * this.mountPopTimer * 0.05
-        : 0;
-      ctx.translate(0, 35);
-      ctx.rotate(pop);
-      if (this.mount.type === 'sled') {
-        this.drawSledBody(ctx, 0, 4, 1);
-        const passengers = this.mount.passengers || [];
-        passengers.forEach((type, index) => {
-          const x = passengers.length === 1 ? 0 : index === 0 ? -18 : 18;
-          if (type === 'yeti') {
-            this.drawYeti(ctx, x, -26, 0.45, 'seated');
-          }
-          else this.drawPenguin(ctx, x, -22, 0.55);
-        });
-      } else if (this.mount.type === 'yeti') {
-        if (this.mount.form === 'standing') {
-          this.drawYeti(ctx, -4, -24, 0.74, 'standing');
-        } else {
-          this.drawYeti(ctx, -2, -4, 0.72, 'sliding');
-          if (this.mount.passenger === 'penguin') {
-            this.drawPenguin(ctx, 22, -22, 0.5);
-          }
+      const phase = layout.phase;
+      const speedRatio = layout.speedRatio;
+      ctx.translate(layout.group.x, layout.group.y);
+      ctx.rotate(layout.group.rotation);
+
+      const rootOptions = {
+        phase,
+        speedRatio,
+        ...(layout.root.options || {})
+      };
+      if (layout.root.kind === 'sled') {
+        this.drawSledBody(
+          ctx,
+          layout.root.x,
+          layout.root.y,
+          layout.root.scale,
+          rootOptions
+        );
+      } else if (layout.root.kind === 'yeti') {
+        this.drawYeti(
+          ctx,
+          layout.root.x,
+          layout.root.y,
+          layout.root.scale,
+          layout.root.form,
+          rootOptions
+        );
+      } else if (layout.root.kind === 'penguin') {
+        this.drawPenguin(
+          ctx,
+          layout.root.x,
+          layout.root.y,
+          layout.root.scale,
+          { phase, speedRatio, pose: layout.root.pose || 'mount' }
+        );
+      }
+
+      for (const passenger of layout.passengers) {
+        const passengerPhase = phase + (Number(passenger.phaseOffset) || 0);
+        const passengerBob = this.player.grounded && this.deathTimer === 0 && this.tumbleTimer === 0
+          ? Math.sin(passengerPhase + 0.5) * 0.6
+          : 0;
+        if (passenger.kind === 'yeti') {
+          this.drawYeti(
+            ctx,
+            passenger.x,
+            passenger.y + passengerBob,
+            passenger.scale,
+            passenger.form || 'seated',
+            { phase: passengerPhase, speedRatio }
+          );
+        } else if (passenger.kind === 'penguin') {
+          this.drawPenguin(ctx, passenger.x, passenger.y + passengerBob, passenger.scale, {
+            phase: passengerPhase,
+            speedRatio,
+            pose: passenger.pose || 'passenger'
+          });
         }
-      } else {
-        this.drawPenguin(ctx, 0, -7, 0.88);
       }
       ctx.restore();
     }
 
-    drawSledBody(ctx, x, y, scale = 1) {
+    drawSledBody(ctx, x, y, scale = 1, options = {}) {
+      const phase = Number(options.phase) || 0;
+      const speedRatio = clamp(Number(options.speedRatio) || 0, 0, 1);
+      const runnerFlex = Math.sin(phase) * speedRatio * 1.2;
       ctx.save();
       ctx.translate(x, y);
       ctx.scale(scale, scale);
-      ctx.fillStyle = '#b54535';
+      ctx.fillStyle = 'rgba(20, 43, 54, 0.16)';
       ctx.beginPath();
-      ctx.roundRect(-50, -18, 100, 24, 10);
+      ctx.ellipse(0, 20, 58, 7, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#f2c56d';
-      ctx.beginPath();
-      ctx.roundRect(-38, -23, 72, 8, 4);
-      ctx.fill();
-      ctx.strokeStyle = '#733223';
+      ctx.strokeStyle = '#6e3025';
       ctx.lineWidth = 4;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-48, 7);
-      ctx.quadraticCurveTo(-54, 16, -40, 18);
-      ctx.lineTo(43, 18);
-      ctx.quadraticCurveTo(57, 16, 49, 7);
+      ctx.moveTo(-53, 8 + runnerFlex);
+      ctx.quadraticCurveTo(-63, 18, -42, 20);
+      ctx.lineTo(40, 20);
+      ctx.quadraticCurveTo(60, 18, 49, 5 - runnerFlex);
+      ctx.stroke();
+      ctx.strokeStyle = '#8f4a32';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-45, 12);
+      ctx.lineTo(43, 12);
+      ctx.stroke();
+      ctx.fillStyle = '#b94335';
+      ctx.beginPath();
+      ctx.roundRect(-50, -20, 100, 25, 12);
+      ctx.fill();
+      ctx.fillStyle = '#d85e48';
+      ctx.beginPath();
+      ctx.roundRect(-44, -25, 88, 13, 7);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 222, 174, 0.82)';
+      ctx.beginPath();
+      ctx.roundRect(-38, -24, 20, 9, 4);
+      ctx.roundRect(-10, -25, 20, 10, 4);
+      ctx.roundRect(18, -24, 20, 9, 4);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(96, 42, 30, 0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-41, -7);
+      ctx.lineTo(42, -7);
+      ctx.moveTo(-35, 4);
+      ctx.lineTo(34, 4);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 232, 189, 0.75)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-34, -17);
+      ctx.lineTo(31, -17);
       ctx.stroke();
       ctx.restore();
     }
 
-    drawPenguin(ctx, x, y, scale = 1) {
+    drawPenguin(ctx, x, y, scale = 1, options = {}) {
+      const phase = Number(options.phase) || 0;
+      const speedRatio = clamp(Number(options.speedRatio) || 0, 0, 1);
+      const pose = options.pose || 'idle';
+      const waddleScale = pose === 'passenger' ? 0.35 : 1;
+      const waddle = Math.sin(phase) * 0.075 * waddleScale;
+      const flap = Math.sin(phase + 0.7) * (0.14 + speedRatio * 0.08) * waddleScale;
+      const step = Math.sin(phase) * (pose === 'passenger' ? 0.7 : 1.6);
       ctx.save();
       ctx.translate(x, y);
       ctx.scale(scale, scale);
-      ctx.fillStyle = '#22313f';
+      if (pose === 'mount') {
+        ctx.rotate(-0.08 + waddle * 0.32);
+        ctx.fillStyle = 'rgba(20, 43, 54, 0.15)';
+        ctx.beginPath();
+        ctx.ellipse(-1, 16, 34, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ef8f2e';
+        ctx.beginPath();
+        ctx.ellipse(-18, 8 + step * 0.42, 10, 4, -0.18, 0, Math.PI * 2);
+        ctx.ellipse(8, 12 - step * 0.42, 10, 4, 0.16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1f303d';
+        ctx.beginPath();
+        ctx.ellipse(-7, -2, 34, 20, -0.06, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f3fbff';
+        ctx.beginPath();
+        ctx.ellipse(-2, 0, 21, 13, -0.04, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#22313f';
+        ctx.beginPath();
+        ctx.ellipse(21, -15, 15, 13, 0.12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f5fbff';
+        ctx.beginPath();
+        ctx.ellipse(25, -14, 8, 7, 0.08, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f6a33b';
+        ctx.beginPath();
+        ctx.moveTo(34, -13);
+        ctx.lineTo(48, -9);
+        ctx.lineTo(35, -5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#101820';
+        ctx.beginPath();
+        ctx.arc(27, -17, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#71c7df';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-18, -12);
+        ctx.quadraticCurveTo(-3, -19, 17, -17);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+      ctx.rotate(waddle);
+      ctx.fillStyle = 'rgba(20, 43, 54, 0.14)';
+      ctx.beginPath();
+      ctx.ellipse(0, 13, 24, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ef8f2e';
+      ctx.beginPath();
+      ctx.ellipse(-9, 9 + step, 10, 4, -0.16, 0, Math.PI * 2);
+      ctx.ellipse(11, 9 - step, 10, 4, 0.16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1b2935';
+      ctx.beginPath();
+      ctx.ellipse(-18, -16, 6, 18, -0.44 - flap, 0, Math.PI * 2);
+      ctx.ellipse(20, -16, 6, 18, 0.5 + flap, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = pose === 'passenger' ? '#273a48' : '#22313f';
       ctx.beginPath();
       ctx.ellipse(0, -20, 22, 30, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#f3fbff';
       ctx.beginPath();
-      ctx.ellipse(2, -15, 14, 21, 0, 0, Math.PI * 2);
+      ctx.ellipse(3, -14, 14, 21, 0.06, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#22313f';
+      ctx.beginPath();
+      ctx.ellipse(2, -41, 17, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f5fbff';
+      ctx.beginPath();
+      ctx.ellipse(6, -39, 9, 9, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#f6a33b';
       ctx.beginPath();
-      ctx.moveTo(17, -25);
-      ctx.lineTo(31, -20);
-      ctx.lineTo(17, -16);
+      ctx.moveTo(18, -38);
+      ctx.lineTo(33, -34);
+      ctx.lineTo(18, -30);
       ctx.closePath();
       ctx.fill();
       ctx.fillStyle = '#101820';
       ctx.beginPath();
-      ctx.arc(7, -29, 2.8, 0, Math.PI * 2);
+      ctx.arc(8, -42, 2.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ef8f2e';
-      ctx.beginPath();
-      ctx.ellipse(-8, 9, 10, 4, -0.12, 0, Math.PI * 2);
-      ctx.ellipse(11, 9, 10, 4, 0.12, 0, Math.PI * 2);
-      ctx.fill();
+      if (pose === 'mount' || pose === 'passenger') {
+        ctx.strokeStyle = '#71c7df';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-11, -28);
+        ctx.quadraticCurveTo(1, -23, 15, -27);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
-    drawYeti(ctx, x, y, scale = 1, form = 'standing') {
+    drawYeti(ctx, x, y, scale = 1, form = 'standing', options = {}) {
+      const phase = Number(options.phase) || 0;
+      const speedRatio = clamp(Number(options.speedRatio) || 0, 0, 1);
+      const armSwing = Math.sin(phase) * (0.12 + speedRatio * 0.08);
+      const sway = Math.sin(phase * 0.72) * 0.035;
       ctx.save();
       ctx.translate(x, y);
       ctx.scale(scale, scale);
       if (form === 'sliding') {
-        ctx.rotate(-0.08);
-        ctx.fillStyle = '#e9f7fb';
+        ctx.rotate(-0.11 + Math.sin(phase) * 0.022);
+        ctx.fillStyle = 'rgba(20, 43, 54, 0.14)';
         ctx.beginPath();
-        ctx.roundRect(-42, -22, 84, 34, 16);
+        ctx.ellipse(0, 16, 50, 6, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#b6d9e6';
+        ctx.fillStyle = '#ecf8fb';
         ctx.beginPath();
-        ctx.roundRect(-28, -12, 46, 14, 7);
+        ctx.roundRect(-48, -25, 96, 38, 18);
+        ctx.fill();
+        ctx.fillStyle = '#c4e2eb';
+        ctx.beginPath();
+        ctx.roundRect(6, -22, 30, 17, 8);
         ctx.fill();
         ctx.fillStyle = '#2f5263';
         ctx.beginPath();
-        ctx.arc(18, -12, 3, 0, Math.PI * 2);
+        ctx.arc(18, -16, 2.6, 0, Math.PI * 2);
+        ctx.arc(29, -16, 2.6, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#d7eef5';
-        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#d9eef5';
+        ctx.lineWidth = 7;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(-34, 10);
-        ctx.lineTo(28, 13);
+        ctx.moveTo(-37, -4);
+        ctx.lineTo(-52, 8);
+        ctx.moveTo(-20, 11);
+        ctx.lineTo(34, 14);
         ctx.stroke();
+        ctx.fillStyle = '#a7ceda';
+        ctx.beginPath();
+        ctx.ellipse(-31, -24, 10, 6, -0.12, 0, Math.PI * 2);
+        ctx.ellipse(-8, -26, 10, 6, 0.08, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
         return;
       }
-      ctx.fillStyle = '#eef9fd';
+      if (form === 'seated') {
+        ctx.rotate(sway * 0.65);
+        ctx.fillStyle = '#8db7c5';
+        ctx.beginPath();
+        ctx.roundRect(-23, -6, 15, 17, 7);
+        ctx.roundRect(8, -6, 15, 17, 7);
+        ctx.fill();
+        ctx.fillStyle = '#edf8fb';
+        ctx.beginPath();
+        ctx.roundRect(-30, -44, 60, 43, 20);
+        ctx.fill();
+        ctx.fillStyle = '#c1dde7';
+        ctx.beginPath();
+        ctx.roundRect(-17, -35, 34, 18, 9);
+        ctx.fill();
+        ctx.strokeStyle = '#e0f3f8';
+        ctx.lineWidth = 8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-24, -27);
+        ctx.lineTo(-38, -12);
+        ctx.moveTo(23, -27);
+        ctx.lineTo(38, -13);
+        ctx.stroke();
+        ctx.fillStyle = '#2f5263';
+        ctx.beginPath();
+        ctx.arc(-7, -31, 2.5, 0, Math.PI * 2);
+        ctx.arc(7, -31, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
+      ctx.rotate(sway);
+      ctx.fillStyle = 'rgba(20, 43, 54, 0.13)';
       ctx.beginPath();
-      ctx.ellipse(0, -30, 25, 34, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#c6e1ea';
-      ctx.beginPath();
-      ctx.ellipse(0, -25, 15, 19, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#e3f5fa';
-      ctx.lineWidth = 10;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-20, -24);
-      ctx.lineTo(-34, -8);
-      ctx.moveTo(20, -24);
-      ctx.lineTo(35, -10);
-      ctx.stroke();
-      ctx.fillStyle = '#2f5263';
-      ctx.beginPath();
-      ctx.arc(-7, -35, 2.7, 0, Math.PI * 2);
-      ctx.arc(7, -35, 2.7, 0, Math.PI * 2);
+      ctx.ellipse(0, 20, 31, 6, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#8db7c5';
       ctx.beginPath();
-      ctx.roundRect(-14, 0, 11, 20, 5);
-      ctx.roundRect(3, 0, 11, 20, 5);
+      ctx.roundRect(-17, 0 + Math.max(0, armSwing * 5), 13, 21, 6);
+      ctx.roundRect(4, 0 + Math.max(0, -armSwing * 5), 13, 21, 6);
       ctx.fill();
+      ctx.strokeStyle = '#e0f4f8';
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-20, -25);
+      ctx.lineTo(-36, -10 + armSwing * 7);
+      ctx.moveTo(20, -25);
+      ctx.lineTo(36, -10 - armSwing * 7);
+      ctx.stroke();
+      ctx.fillStyle = '#eef9fd';
+      ctx.beginPath();
+      ctx.ellipse(0, -31, 26, 36, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#c6e1ea';
+      ctx.beginPath();
+      ctx.ellipse(0, -28, 15, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#eef9fd';
+      ctx.beginPath();
+      ctx.ellipse(0, -60, 19, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#d5edf4';
+      ctx.beginPath();
+      ctx.moveTo(-14, -69);
+      ctx.lineTo(-5, -76);
+      ctx.lineTo(0, -66);
+      ctx.lineTo(7, -76);
+      ctx.lineTo(15, -68);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#2f5263';
+      ctx.beginPath();
+      ctx.arc(-7, -61, 2.6, 0, Math.PI * 2);
+      ctx.arc(7, -61, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#79a9ba';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-6, -52);
+      ctx.quadraticCurveTo(0, -49, 7, -52);
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -1946,21 +2359,33 @@
       ctx.translate(x + width * 0.5, ground + 1);
       ctx.rotate(slope);
       const left = -width * 0.5;
+      const ridePhase = this.elapsed * (5.4 + this.speed / 210) + variant * 1.17;
+      const rideSpeedRatio = clamp((this.speed - MIN_SKI_SPEED) / 360, 0, 1);
 
       if (obstacle.kind === 'penguin') {
-        this.drawPenguin(ctx, 0, 0, 0.78);
+        this.drawPenguin(ctx, 0, -3, 0.78, {
+          phase: ridePhase,
+          speedRatio: rideSpeedRatio,
+          pose: 'rideable'
+        });
         ctx.restore();
         return;
       }
 
       if (obstacle.kind === 'yeti') {
-        this.drawYeti(ctx, 0, 4, 0.7, 'standing');
+        this.drawYeti(ctx, 0, 5, 0.7, 'standing', {
+          phase: ridePhase,
+          speedRatio: rideSpeedRatio
+        });
         ctx.restore();
         return;
       }
 
       if (obstacle.kind === 'sled') {
-        this.drawSledBody(ctx, 0, -2, 0.86);
+        this.drawSledBody(ctx, 0, -2, 0.86, {
+          phase: ridePhase,
+          speedRatio: rideSpeedRatio
+        });
         ctx.restore();
         return;
       }
@@ -2120,6 +2545,9 @@
         coyoteTimer: this.coyoteTimer,
         jumpBufferTimer: this.jumpBufferTimer,
         jumpBufferHeld: this.jumpBufferHeld,
+        jumpHeld: this.jumpHeld,
+        backflipHeld: this.backflipHeld,
+        jumpHoldTime: this.jumpHoldTime,
         trickRotation: this.trickRotation,
         lastAirRotation: this.lastAirRotation,
         completedFlips: this.completedFlips,
@@ -2156,13 +2584,15 @@
       for (const key of [
         'deathTimer', 'tumbleTimer', 'invincibleTimer', 'deathCount',
         'flipDirection', 'coyoteTimer', 'jumpBufferTimer', 'trickRotation',
-        'lastAirRotation', 'completedFlips', 'combo', 'trickScore',
+        'jumpHoldTime', 'lastAirRotation', 'completedFlips', 'combo', 'trickScore',
         'landingCompressionTimer', 'landingCompression'
       ]) {
         this[key] = Number(state[key]) || 0;
       }
       this.trickInputUsed = Boolean(state.trickInputUsed);
       this.jumpBufferHeld = Boolean(state.jumpBufferHeld);
+      this.jumpHeld = Boolean(state.jumpHeld);
+      this.backflipHeld = Boolean(state.backflipHeld);
       this.sceneGrab = state.sceneGrab &&
           typeof state.sceneGrab.grabId === 'string' &&
           Number.isFinite(state.sceneGrab.x) && Number.isFinite(state.sceneGrab.y) &&
@@ -2296,6 +2726,7 @@
     PlayerState,
     SkiAdventureGame,
     drawSkiBoard,
+    skiMountLayout,
     seededRandom,
     terrainNoise,
     DOWNHILL_GRADE,

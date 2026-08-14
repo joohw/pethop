@@ -1,0 +1,169 @@
+name: Deploy petnet control plane
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Docker image tag (default: latest)"
+        required: false
+        default: latest
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-petnet-control
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: petnet-control
+    env:
+      DOCKER_REGISTRY: ${{ secrets.DOCKER_REGISTRY }}
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+      SSH_USERNAME: ${{ secrets.SSH_USERNAME }}
+      SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+      SSH_HOST: ${{ vars.PETNET_CONTROL_SSH_HOST || vars.PETNET_SSH_HOST }}
+      SSH_PORT: ${{ vars.PETNET_CONTROL_SSH_PORT || '22' }}
+      CONTROL_HOST_PORT: ${{ vars.PETNET_CONTROL_HOST_PORT || '17000' }}
+      ROOM_PUBLIC_IP: ${{ vars.PETNET_ROOM_PUBLIC_IP || vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST || vars.PETNET_CONTROL_SSH_HOST }}
+      ROOM_PUBLIC_PORT: ${{ vars.PETNET_ROOM_PUBLIC_PORT || vars.PETNET_ROOM_HOST_PORT || '17001' }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+      PETNET_CONTROL_PUBLIC_URL: ${{ vars.PETNET_CONTROL_PUBLIC_URL || 'https://api.pet-hop.online' }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Validate control plane deployment configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f server/Dockerfile
+          test -f server/main-server/main.js
+          for name in DOCKER_REGISTRY DOCKER_USERNAME DOCKER_PASSWORD SSH_USERNAME SSH_PASSWORD SSH_HOST CONTROL_HOST_PORT ROOM_PUBLIC_IP ROOM_PUBLIC_PORT R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET R2_PUBLIC_BASE_URL PETNET_CONTROL_PUBLIC_URL; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing required deployment configuration: ${name}"
+              exit 1
+            fi
+          done
+          for value in "$CONTROL_HOST_PORT" "$ROOM_PUBLIC_PORT"; do
+            if [[ ! "$value" =~ ^[0-9]+$ ]] || (( value < 1 || value > 65535 )); then
+              echo "::error::Petnet ports must be between 1 and 65535"
+              exit 1
+            fi
+          done
+          if [[ ! "$ROOM_PUBLIC_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+            echo "::error::PETNET_ROOM_PUBLIC_IP must be an IPv4 address without a scheme, port, or path"
+            exit 1
+          fi
+          IFS='.' read -r -a room_ip_octets <<< "$ROOM_PUBLIC_IP"
+          for octet in "${room_ip_octets[@]}"; do
+            if (( 10#$octet > 255 )); then
+              echo "::error::PETNET_ROOM_PUBLIC_IP contains an invalid IPv4 octet"
+              exit 1
+            fi
+          done
+
+      - name: Check server code
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run check
+          npm test
+          npm run test:network
+
+      - name: Build and push the linux/amd64 petnet image
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE="${DOCKER_REGISTRY}/pethop-petnet:${IMAGE_TAG:-latest}"
+          printf '%s' "$DOCKER_PASSWORD" | docker login "$DOCKER_REGISTRY" -u "$DOCKER_USERNAME" --password-stdin
+          docker buildx build --platform linux/amd64 --push -f server/Dockerfile -t "$IMAGE" .
+
+      - name: Restart the public control plane
+        uses: appleboy/ssh-action@v1.2.2
+        env:
+          DOCKER_REGISTRY: ${{ secrets.DOCKER_REGISTRY }}
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          CONTROL_HOST_PORT: ${{ vars.PETNET_CONTROL_HOST_PORT || '17000' }}
+          ROOM_PUBLIC_IP: ${{ vars.PETNET_ROOM_PUBLIC_IP || vars.PETNET_ROOM_SSH_HOST || vars.PETNET_SSH_HOST || vars.PETNET_CONTROL_SSH_HOST }}
+          ROOM_PUBLIC_PORT: ${{ vars.PETNET_ROOM_PUBLIC_PORT || vars.PETNET_ROOM_HOST_PORT || '17001' }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+        with:
+          host: ${{ vars.PETNET_CONTROL_SSH_HOST || vars.PETNET_SSH_HOST }}
+          port: ${{ vars.PETNET_CONTROL_SSH_PORT || '22' }}
+          username: ${{ secrets.SSH_USERNAME }}
+          password: ${{ secrets.SSH_PASSWORD }}
+          envs: DOCKER_REGISTRY,DOCKER_USERNAME,DOCKER_PASSWORD,IMAGE_TAG,CONTROL_HOST_PORT,ROOM_PUBLIC_IP,ROOM_PUBLIC_PORT,R2_ACCOUNT_ID,R2_ACCESS_KEY_ID,R2_SECRET_ACCESS_KEY,R2_BUCKET,R2_PUBLIC_BASE_URL
+          command_timeout: 20m
+          script: |
+            set -eu
+            IMAGE="${DOCKER_REGISTRY}/pethop-petnet:${IMAGE_TAG:-latest}"
+            ROOM_SERVER_URL="http://${ROOM_PUBLIC_IP}:${ROOM_PUBLIC_PORT}"
+            printf '%s' "$DOCKER_PASSWORD" | docker login "$DOCKER_REGISTRY" -u "$DOCKER_USERNAME" --password-stdin
+            pull_succeeded=0
+            for attempt in 1 2 3; do
+              if timeout 6m docker pull "$IMAGE"; then
+                pull_succeeded=1
+                break
+              fi
+              echo "docker pull attempt ${attempt}/3 failed" >&2
+              sleep $((attempt * 5))
+            done
+            if [ "$pull_succeeded" -ne 1 ]; then
+              echo "unable to pull petnet image after 3 attempts" >&2
+              exit 1
+            fi
+
+            if ! curl -fsS "${ROOM_SERVER_URL}/healthz" >/dev/null; then
+              echo "room server is not reachable at ${ROOM_SERVER_URL}" >&2
+              exit 1
+            fi
+
+            docker rm -f pethop-control-server >/dev/null 2>&1 || true
+            docker run -d --name pethop-control-server --restart unless-stopped \
+              -p "${CONTROL_HOST_PORT}:17000" \
+              -e PETHOP_SERVER_HOST=0.0.0.0 \
+              -e PETHOP_SERVER_PORT=17000 \
+              -e PETHOP_ROOM_SERVER_URLS="$ROOM_SERVER_URL" \
+              -e PETHOP_R2_ACCOUNT_ID="$R2_ACCOUNT_ID" \
+              -e PETHOP_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
+              -e PETHOP_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+              -e PETHOP_R2_BUCKET="$R2_BUCKET" \
+              -e PETHOP_R2_PUBLIC_BASE_URL="$R2_PUBLIC_BASE_URL" \
+              "$IMAGE" npm run server >/dev/null
+
+            for attempt in $(seq 1 30); do
+              health=$(curl -fsS "http://127.0.0.1:${CONTROL_HOST_PORT}/healthz" || true)
+              if printf '%s' "$health" | grep -q '"healthyRoomServerCount":1' && \
+                 printf '%s' "$health" | grep -q '"assetStorageConfigured":true'; then
+                docker image prune -af --filter "until=168h" >/dev/null 2>&1 || true
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "control plane did not discover the room server" >&2
+            docker logs --tail 100 pethop-control-server >&2 || true
+            exit 1
+
+      - name: Publish built-in pet assets by content hash
+        shell: bash
+        env:
+          PETHOP_PETNET_CONTROL_SERVER_URL: ${{ env.PETNET_CONTROL_PUBLIC_URL }}
+        run: |
+          set -euo pipefail
+          npm run seed:built-in-assets

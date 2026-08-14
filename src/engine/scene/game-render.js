@@ -12,7 +12,8 @@
     offsetY = 0,
     opacity = 1,
     transform,
-    beforeImage
+    beforeImage,
+    imageTransform
   }) {
     if (!entity) return false;
     ctx.save();
@@ -28,6 +29,8 @@
     beforeImage?.(ctx, entity);
     ctx.imageSmoothingEnabled = false;
     if (image?.naturalWidth || image?.width) {
+      ctx.save();
+      imageTransform?.(ctx, entity);
       ctx.drawImage(
         image,
         -entity.width / 2,
@@ -35,6 +38,7 @@
         entity.width,
         entity.height
       );
+      ctx.restore();
     }
     ctx.restore();
     return true;

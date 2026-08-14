@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
@@ -31,6 +32,7 @@ const {
   GameState: SkiGameState,
   SkiAdventureGame,
   drawSkiBoard,
+  skiMountLayout,
   terrainNoise
 } = require('../src/game/ski-adventure');
 
@@ -55,6 +57,19 @@ function localInput(game, control, phase = 'trigger') {
 function scenePose(game) {
   return game.sceneAvatar.snapshot();
 }
+
+test('game modules instantiate with their own physics fallback', () => {
+  childProcess.execFileSync(process.execPath, ['-e', `
+    const { RunnerGame } = require('./src/game/runner');
+    const { SkiAdventureGame } = require('./src/game/ski-adventure');
+    const viewport = () => ({ x: 0, y: 0, width: 1200, height: 700 });
+    new RunnerGame({ seed: 1, sessionId: 'runner-fallback', viewport }).start();
+    new SkiAdventureGame({ seed: 1, sessionId: 'ski-fallback', viewport }).start();
+  `], {
+    cwd: path.join(__dirname, '..'),
+    stdio: 'pipe'
+  });
+});
 
 test('registry creates isolated game implementations', () => {
   const registry = new GameRegistry();
@@ -215,6 +230,101 @@ test('ski adventure exposes the same locally derived board for remote pets', () 
   drawSkiBoard(context, { playerWidth: 66, playerHeight: 68 });
   assert.deepEqual(shapes[0], [-36, -4, 72, 8, 4]);
   assert.equal(shapes.length, 3);
+});
+
+test('ski rideable artwork draws every mount pose', () => {
+  const ops = [];
+  const record = (name) => () => ops.push(name);
+  const context = {
+    save: record('save'),
+    restore: record('restore'),
+    translate: record('translate'),
+    scale: record('scale'),
+    rotate: record('rotate'),
+    beginPath: record('beginPath'),
+    closePath: record('closePath'),
+    ellipse: record('ellipse'),
+    arc: record('arc'),
+    roundRect: record('roundRect'),
+    moveTo: record('moveTo'),
+    lineTo: record('lineTo'),
+    quadraticCurveTo: record('quadraticCurveTo'),
+    fill: record('fill'),
+    stroke: record('stroke')
+  };
+  const game = new SkiAdventureGame({
+    seed: 9,
+    sessionId: 'ski-artwork',
+    viewport: () => ({ x: 0, y: 0, width: 1200, height: 700 })
+  });
+
+  game.drawPenguin(context, 0, 0, 1, { phase: 1, speedRatio: 0.5, pose: 'mount' });
+  game.drawSledBody(context, 0, 0, 1, { phase: 1, speedRatio: 0.5 });
+  game.drawYeti(context, 0, 0, 1, 'standing', { phase: 1, speedRatio: 0.5 });
+  game.drawYeti(context, 0, 0, 1, 'seated', { phase: 1, speedRatio: 0.5 });
+  game.drawYeti(context, 0, 0, 1, 'sliding', { phase: 1, speedRatio: 0.5 });
+  game.mount = { type: 'sled', passengers: ['penguin', 'yeti'] };
+  game.drawRideMount(context);
+
+  assert.ok(ops.includes('roundRect'));
+  assert.ok(ops.includes('ellipse'));
+  assert.ok(ops.includes('quadraticCurveTo'));
+});
+
+test('ski sled single-passenger slot stays clear of the player center', () => {
+  const game = new SkiAdventureGame({
+    seed: 9,
+    sessionId: 'ski-sled-slot',
+    viewport: () => ({ x: 0, y: 0, width: 1200, height: 700 })
+  });
+
+  const singlePenguin = game.sledPassengerSlot(['penguin'], 0, 'penguin');
+  const singleYeti = game.sledPassengerSlot(['yeti'], 0, 'yeti');
+  const leftPair = game.sledPassengerSlot(['penguin', 'yeti'], 0, 'penguin');
+  const rightPair = game.sledPassengerSlot(['penguin', 'yeti'], 1, 'yeti');
+
+  assert.ok(singlePenguin.x < -48);
+  assert.ok(singleYeti.x < -48);
+  assert.ok(singlePenguin.scale < 0.38);
+  assert.ok(singleYeti.scale < 0.32);
+  assert.ok(leftPair.x < -50);
+  assert.ok(rightPair.x > 50);
+});
+
+test('ski mount layout keeps passengers behind the pet visual', () => {
+  const playerHalfWidth = 33;
+  const playerBottom = (layout) => 34 + layout.player.y;
+  const penguinTop = (layout, passenger) => layout.group.y + passenger.y - 42 * passenger.scale;
+  const seatedYetiTop = (layout, passenger) => layout.group.y + passenger.y - 44 * passenger.scale;
+
+  const singlePenguin = skiMountLayout(
+    { type: 'sled', passengers: ['penguin'] },
+    { phase: 1, speedRatio: 0.4, grounded: true }
+  );
+  assert.equal(singlePenguin.root.kind, 'sled');
+  assert.ok(singlePenguin.player.y <= -18);
+  assert.ok(singlePenguin.passengers[0].x + 34 * singlePenguin.passengers[0].scale < -playerHalfWidth);
+  assert.ok(penguinTop(singlePenguin, singlePenguin.passengers[0]) > playerBottom(singlePenguin));
+
+  const singleYeti = skiMountLayout(
+    { type: 'sled', passengers: ['yeti'] },
+    { phase: 1, speedRatio: 0.4, grounded: true }
+  );
+  assert.ok(singleYeti.passengers[0].x + 38 * singleYeti.passengers[0].scale < -playerHalfWidth);
+  assert.ok(seatedYetiTop(singleYeti, singleYeti.passengers[0]) > playerBottom(singleYeti));
+
+  const mixedPair = skiMountLayout(
+    { type: 'sled', passengers: ['penguin', 'yeti'] },
+    { phase: 1, speedRatio: 0.4, grounded: true }
+  );
+  assert.equal(mixedPair.passengers.length, 2);
+  assert.ok(mixedPair.passengers[0].x < -60);
+  assert.ok(mixedPair.passengers[1].x > 60);
+
+  const standingYeti = skiMountLayout({ type: 'yeti', form: 'standing' });
+  const slidingYeti = skiMountLayout({ type: 'yeti', form: 'sliding', passenger: 'penguin' });
+  assert.ok(standingYeti.player.y < slidingYeti.player.y);
+  assert.equal(slidingYeti.passengers[0].kind, 'penguin');
 });
 
 test('runtime emits ordered session and input events', () => {
@@ -1896,7 +2006,7 @@ test('ski uses one-button space hold for backward flips and ignores rotate input
   let maxFlips = 0;
   let minY = Infinity;
   for (let index = 0; index < 300; index += 1) {
-    if (index === 125) localInput(game, 'jump', 'stop');
+    if (index === 155) localInput(game, 'jump', 'stop');
     game.step(1 / 120);
     minY = Math.min(minY, game.player.y);
     maxFlips = Math.max(maxFlips, game.completedFlips);
@@ -1985,7 +2095,7 @@ test('ski slope takeoff adds pop and landing compression feedback', () => {
   assert.ok(takeoffSlope > 0.2);
 
   assert.equal(localInput(game, 'jump', 'trigger'), true);
-  assert.ok(game.player.vy < -790);
+  assert.ok(game.player.vy < -game.rules().jumpSpeed);
   assert.ok(game.speedPulse > 0);
 
   for (let index = 0; index < 360; index += 1) {
@@ -2019,10 +2129,10 @@ test('ski terrain exposes deterministic jump-drop and scene feature rules', () =
     viewport: () => ({ x: 0, y: 0, width: 1200, height: 700 })
   });
   const rules = game.rules();
-  assert.equal(rules.version, 8);
+  assert.equal(rules.version, 9);
   assert.equal(rules.terrainVersion, 4);
-  assert.equal(rules.slopeJumpBoost, 160);
-  assert.equal(rules.gravityProfile.apex, 1120);
+  assert.equal(rules.slopeJumpBoost, 110);
+  assert.equal(rules.gravityProfile.apex, 1260);
   assert.ok(rules.features.includes('jump-drop'));
   assert.ok(rules.features.includes('cave'));
   assert.ok(rules.features.includes('bridge'));

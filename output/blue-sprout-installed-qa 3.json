@@ -1,0 +1,365 @@
+{
+  "id": "blue-sprout",
+  "errors": [],
+  "warnings": [],
+  "referencePoint": {
+    "target": [
+      96.0,
+      198
+    ],
+    "stateStartXRange": 1.0,
+    "stateStartYRange": 0,
+    "states": {
+      "idle": [
+        96.5,
+        198
+      ],
+      "move-right": [
+        96.0,
+        198
+      ],
+      "move-left": [
+        96.0,
+        198
+      ],
+      "move-up": [
+        96.5,
+        198
+      ],
+      "move-down": [
+        96.0,
+        198
+      ],
+      "hit": [
+        96.0,
+        198
+      ],
+      "dizzy": [
+        96.5,
+        198
+      ],
+      "sleep": [
+        95.5,
+        198
+      ],
+      "interact": [
+        95.5,
+        198
+      ]
+    },
+    "groundedStateStartOccupancyRange": 0.15,
+    "groundedStateStartOccupancy": {
+      "idle": 0.817,
+      "move-right": 0.885,
+      "move-left": 0.885,
+      "dizzy": 0.828,
+      "sleep": 0.734,
+      "interact": 0.851
+    }
+  },
+  "states": {
+    "idle": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.0226,
+      "minimumMotion": 0.018,
+      "maxCenterXError": 0.5,
+      "centerXJitter": 0.5,
+      "centerYRange": 0.5,
+      "referenceXRange": 0.5,
+      "referenceYRange": 0,
+      "subjectWidthRange": [
+        135,
+        137
+      ],
+      "subjectHeightRange": [
+        169,
+        170
+      ],
+      "subjectOccupancyRange": [
+        0.812,
+        0.817
+      ],
+      "maxColliderCenterError": 0.01,
+      "colliderCoverageX": [
+        0.86,
+        0.86
+      ],
+      "colliderCoverageY": [
+        0.8,
+        0.8
+      ],
+      "minimumMargin": 9
+    },
+    "move-right": {
+      "frames": 8,
+      "uniqueFrames": 8,
+      "meanMotion": 0.089,
+      "minimumMotion": 0.04,
+      "maxCenterXError": 0.5,
+      "centerXJitter": 0.5,
+      "centerYRange": 2.0,
+      "referenceXRange": 0.5,
+      "referenceYRange": 0,
+      "subjectWidthRange": [
+        132,
+        148
+      ],
+      "subjectHeightRange": [
+        184,
+        188
+      ],
+      "subjectOccupancyRange": [
+        0.885,
+        0.904
+      ],
+      "maxColliderCenterError": 0.0,
+      "colliderCoverageX": [
+        0.86,
+        0.86
+      ],
+      "colliderCoverageY": [
+        0.8,
+        0.8
+      ],
+      "minimumMargin": 10,
+      "upperBodyMotion": 0.0572,
+      "lowerBodyMotion": 0.1378,
+      "oppositeContactMotion": 0.076
+    },
+    "move-left": {
+      "frames": 8,
+      "uniqueFrames": 8,
+      "meanMotion": 0.0904,
+      "minimumMotion": 0.04,
+      "maxCenterXError": 1.0,
+      "centerXJitter": 1.0,
+      "centerYRange": 2.0,
+      "referenceXRange": 1.0,
+      "referenceYRange": 0,
+      "subjectWidthRange": [
+        132,
+        148
+      ],
+      "subjectHeightRange": [
+        184,
+        188
+      ],
+      "subjectOccupancyRange": [
+        0.885,
+        0.904
+      ],
+      "maxColliderCenterError": 0.0,
+      "colliderCoverageX": [
+        0.86,
+        0.86
+      ],
+      "colliderCoverageY": [
+        0.8,
+        0.8
+      ],
+      "minimumMargin": 10,
+      "upperBodyMotion": 0.0592,
+      "lowerBodyMotion": 0.1385,
+      "oppositeContactMotion": 0.0763
+    },
+    "move-up": {
+      "frames": 8,
+      "uniqueFrames": 8,
+      "meanMotion": 0.0999,
+      "minimumMotion": 0.05,
+      "maxCenterXError": 1.5,
+      "centerXJitter": 2.0,
+      "centerYRange": 31.0,
+      "referenceXRange": 1.5,
+      "referenceYRange": 0,
+      "subjectWidthRange": [
+        132,
+        149
+      ],
+      "subjectHeightRange": [
+        126,
+        188
+      ],
+      "subjectOccupancyRange": [
+        0.774,
+        0.904
+      ],
+      "maxColliderCenterError": 0.01,
+      "colliderCoverageX": [
+        0.86,
+        0.86
+      ],
+      "colliderCoverageY": [
+        0.8,
+        0.8
+      ],
+      "minimumMargin": 10
+    },
+    "move-down": {
+      "frames": 5,
+      "uniqueFrames": 5,
+      "meanMotion": 0.0971,
+      "minimumMotion": 0.048,
+      "maxCenterXError": 0.5,
+      "centerXJitter": 0.5,
+      "centerYRange": 38.0,
+      "referenceXRange": 0.5,
+      "referenceYRange": 0,
+      "subjectWidthRange": [
+        123,
+        168
+      ],
+      "subjectHeightRange": [
+        87,
+        163
+      ],
+      "subjectOccupancyRange": [
+        0.667,
+        0.875
+      ],
+      "maxColliderCenterError": 0.0,
+      "colliderCoverageX": [
+        0.86,
+        0.86
+      ],
+      "colliderCoverageY": [
+        0.8,
+        0.8
+      ],
+      "minimumMargin": 10
+    },
+    "hit": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.0988,
+      "minimumMotion": 0.045,
+      "maxCenterXError": 0.5,
+      "centerXJitter": 0.5,
+      "centerYRange": 12.5,
+      "referenceXRange": 0.5,
+      "referenceYRange": 0,
+      "subjectWidthRange": [
+        110,
+        165
+      ],
+      "subjectHeightRange": [
+        115,
+        140
+      ],
+      "subjectOccupancyRange": [
+        0.673,
+        0.859
+      ],
+      "maxColliderCenterError": 0.01,
+      "colliderCoverageX": [
+        0.86,
+        0.86
+      ],
+      "colliderCoverageY": [
+        0.8,
+        0.8
+      ],
+      "minimumMargin": 10
+    },
+    "dizzy": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.1188,
+      "minimumMotion": 0.045,
+      "maxCenterXError": 0.5,
+      "centerXJitter": 1.0,
+      "centerYRange": 20.0,
+      "referenceXRange": 1.0,
+      "referenceYRange": 1,
+      "subjectWidthRange": [
+        141,
+        168
+      ],
+      "subjectHeightRange": [
+        127,
+        167
+      ],
+      "subjectOccupancyRange": [
+        0.75,
+        0.875
+      ],
+      "maxColliderCenterError": 0.01,
+      "colliderCoverageX": [
+        0.86,
+        0.86
+      ],
+      "colliderCoverageY": [
+        0.8,
+        0.8
+      ],
+      "minimumMargin": 9
+    },
+    "sleep": {
+      "frames": 4,
+      "uniqueFrames": 4,
+      "meanMotion": 0.0296,
+      "minimumMotion": 0.01,
+      "maxCenterXError": 0.5,
+      "centerXJitter": 1.0,
+      "centerYRange": 0.0,
+      "referenceXRange": 1.0,
+      "referenceYRange": 0,
+      "subjectWidthRange": [
+        141,
+        145
+      ],
+      "subjectHeightRange": [
+        107,
+        107
+      ],
+      "subjectOccupancyRange": [
+        0.734,
+        0.755
+      ],
+      "maxColliderCenterError": 0.0,
+      "colliderCoverageX": [
+        0.86,
+        0.86
+      ],
+      "colliderCoverageY": [
+        0.8,
+        0.8
+      ],
+      "minimumMargin": 10
+    },
+    "interact": {
+      "frames": 6,
+      "uniqueFrames": 6,
+      "meanMotion": 0.0957,
+      "minimumMotion": 0.045,
+      "maxCenterXError": 1.0,
+      "centerXJitter": 1.5,
+      "centerYRange": 18.5,
+      "referenceXRange": 1.5,
+      "referenceYRange": 1,
+      "subjectWidthRange": [
+        141,
+        167
+      ],
+      "subjectHeightRange": [
+        139,
+        177
+      ],
+      "subjectOccupancyRange": [
+        0.771,
+        0.87
+      ],
+      "maxColliderCenterError": 0.01,
+      "colliderCoverageX": [
+        0.86,
+        0.86
+      ],
+      "colliderCoverageY": [
+        0.8,
+        0.8
+      ],
+      "minimumMargin": 9
+    }
+  }
+}

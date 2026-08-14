@@ -1,0 +1,71 @@
+{
+  "formatVersion": 3,
+  "id": "hardhat-chibi",
+  "name": "安全帽小Q",
+  "sprite": {
+    "image": "./spritesheet.png",
+    "cellWidth": 192,
+    "cellHeight": 208,
+    "columns": 8,
+    "anchor": {
+      "x": 0.5,
+      "y": 0.9
+    }
+  },
+  "animations": {
+    "idle": {
+      "row": 0,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "fps": 4,
+      "playback": "loop"
+    },
+    "move-right": {
+      "row": 1,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "fps": 10,
+      "playback": "loop"
+    },
+    "move-left": {
+      "row": 2,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "fps": 10,
+      "playback": "loop"
+    },
+    "move-up": {
+      "row": 3,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "fps": 10,
+      "playback": "loop"
+    },
+    "move-down": {
+      "row": 4,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "fps": 10,
+      "playback": "loop"
+    },
+    "hit": {
+      "row": 5,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "fps": 14,
+      "playback": "once-hold"
+    },
+    "dizzy": {
+      "row": 6,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "fps": 7,
+      "playback": "loop"
+    },
+    "sleep": {
+      "row": 7,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "fps": 3,
+      "playback": "loop"
+    },
+    "interact": {
+      "row": 8,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "fps": 8,
+      "playback": "once"
+    }
+  }
+}

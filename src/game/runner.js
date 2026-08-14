@@ -52,7 +52,7 @@
     if (typeof globalThis !== 'undefined' && globalThis.PetGamePhysics) {
       return globalThis.PetGamePhysics;
     }
-    if (typeof require === 'function') return require('./physics');
+    if (typeof require === 'function') return require('../engine/game/physics');
     throw new Error('Game physics runtime is unavailable');
   }
 
