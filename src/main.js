@@ -115,11 +115,27 @@ let desktopUpdateCheckInProgress = false;
 let desktopUpdateInitialTimer = null;
 let desktopUpdateIntervalTimer = null;
 let pendingRoomInvite = null;
+let desktopMockConnectedLogged = false;
+let desktopMockPublishingLogged = false;
 const smokeTest = process.argv.includes('--smoke-test');
+const desktopMock = process.argv.includes('--desktop-mock');
+const desktopMockIdArgument = process.argv.find((value) => value.startsWith('--mock-id='));
+const desktopMockConnectArgument = process.argv.find((value) => value.startsWith('--mock-connect='));
+const desktopMockId = String(desktopMockIdArgument?.slice('--mock-id='.length) || 'default')
+  .replace(/[^a-z0-9_-]/gi, '-')
+  .slice(0, 40) || 'default';
+const desktopMockConnectUrl = String(
+  desktopMockConnectArgument?.slice('--mock-connect='.length) || 'ws://127.0.0.1:17654'
+);
 if (smokeTest) {
   app.setPath('userData', path.join(app.getPath('temp'), 'pethop-smoke'));
+} else if (desktopMock) {
+  app.setPath(
+    'userData',
+    path.join(app.getPath('temp'), `pethop-desktop-mock-${desktopMockId}`)
+  );
 }
-if (!smokeTest) {
+if (!smokeTest && !desktopMock) {
   if (process.defaultApp && process.argv[1]) {
     app.setAsDefaultProtocolClient(
       ROOM_DEEP_LINK_SCHEME,
@@ -134,6 +150,7 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 
 function showPrimaryInstance() {
+  if (desktopMock) return;
   if (!app.isReady()) return;
   if (managementWindow && !managementWindow.isDestroyed()) {
     managementWindow.show();
@@ -330,7 +347,13 @@ function loadNetworkIdentity() {
   const identityPath = networkIdentityPath();
   try {
     const saved = JSON.parse(fs.readFileSync(identityPath, 'utf8'));
-    if (typeof saved.userId === 'string' && typeof saved.petId === 'string') return saved;
+    if (typeof saved.userId === 'string' && typeof saved.petId === 'string') {
+      if (desktopMock) {
+        saved.displayName = `Mock ${desktopMockId}`;
+        saveNetworkIdentity(saved);
+      }
+      return saved;
+    }
   } catch {
     // Create a stable local identity below.
   }
@@ -338,7 +361,7 @@ function loadNetworkIdentity() {
   const identity = {
     userId,
     petId: `pet-${userId}`,
-    displayName: os.hostname().slice(0, 40)
+    displayName: desktopMock ? `Mock ${desktopMockId}` : os.hostname().slice(0, 40)
   };
   saveNetworkIdentity(identity);
   return identity;
@@ -1133,6 +1156,10 @@ function createNetworkManager() {
     }
   };
   networkManager.on('remote-pet-snapshot', (pet) => {
+    if (desktopMock && !desktopMockConnectedLogged) {
+      desktopMockConnectedLogged = true;
+      console.log(`DESKTOP_MOCK_CONNECTED ${desktopMockId} ${pet.petId}`);
+    }
     forwardRemotePet('network:remote-pet', pet);
   });
   networkManager.on('remote-pet-pose', (pose) => {
@@ -1258,7 +1285,8 @@ function createOverlay() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: false
+      backgroundThrottling: false,
+      additionalArguments: desktopMock ? ['--pethop-desktop-mock'] : []
     }
   });
 
@@ -1274,9 +1302,12 @@ function createOverlay() {
       width: bounds.width,
       height: bounds.height
     });
-    overlay.showInactive();
+    if (!desktopMock) overlay.showInactive();
   });
   overlay.webContents.on('did-finish-load', () => {
+    if (desktopMock) {
+      console.log(`DESKTOP_MOCK_RENDERER_READY ${desktopMockId} hidden=${!overlay.isVisible()}`);
+    }
     sendDesktopBounds();
     sendPetProfile();
     sendDesktopUpdateStatus();
@@ -1363,13 +1394,13 @@ function createOverlay() {
               state.skillPromptPresent) {
             throw new Error('Renderer did not initialize the desktop pet');
           }
-          const directSlingshotItem = slingshotMenuItem();
           const games = gameMenuItems();
-          if (directSlingshotItem.label !== '弹弓' ||
-              typeof directSlingshotItem.click !== 'function' ||
-              games.length !== 2 ||
+          if (games.length !== 2 ||
               games.some((item) => item.label.includes('弹弓'))) {
-            throw new Error('Slingshot is not separated from the game submenu');
+            throw new Error('Slingshot leaked into the game submenu');
+          }
+          if (petContextMenuItems().some((item) => item.label === '弹弓')) {
+            throw new Error('Slingshot should be selected as a desktop interaction');
           }
           state.slingshotMenuPlacementPassed = true;
           const settingsItem = petContextMenuItems()
@@ -1855,13 +1886,6 @@ function desktopUpdateMenuItem() {
   };
 }
 
-function slingshotMenuItem() {
-  return {
-    label: '弹弓',
-    click: () => overlay.webContents.send('pet-command', 'default:slingshot:start')
-  };
-}
-
 function gameMenuItems() {
   return [
     {
@@ -1886,7 +1910,6 @@ function exitRoomMenuItem(manager = networkManager) {
 function petContextMenuItems() {
   const exitRoomItem = exitRoomMenuItem();
   return [
-    slingshotMenuItem(),
     {
       label: '小游戏',
       submenu: gameMenuItems()
@@ -2003,6 +2026,10 @@ ipcMain.on('show-remote-pet-menu', (_event, target) => {
 });
 
 ipcMain.on('network:pet-snapshot', (_event, snapshot) => {
+  if (desktopMock && !desktopMockPublishingLogged) {
+    desktopMockPublishingLogged = true;
+    console.log(`DESKTOP_MOCK_PUBLISHING ${desktopMockId} ${snapshot?.petId || 'unknown'}`);
+  }
   networkManager?.updateLocalPet(snapshot);
 });
 
@@ -2655,10 +2682,10 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   petProfile = loadPetProfile();
   createNetworkManager();
   createOverlay();
-  if (!smokeTest) createTray();
-  maybeOfferDesktopUpdate();
+  if (!smokeTest && !desktopMock) createTray();
+  if (!desktopMock) maybeOfferDesktopUpdate();
   if (pendingRoomInvite) showManagementWindow('/petnet');
-  if (!smokeTest) {
+  if (!smokeTest && !desktopMock) {
     try {
       await networkManager.startServer();
     } catch (error) {
@@ -2670,6 +2697,19 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
       } catch (error) {
         console.error(`DISCOVERY_START_FAILED ${error.message}`);
       }
+    }
+  } else if (desktopMock) {
+    try {
+      networkManager.connectRemoteServer(desktopMockConnectUrl, {
+        networkMode: 'lan',
+        refreshUrl: () => desktopMockConnectUrl
+      });
+      console.log(
+        `DESKTOP_MOCK_CONNECTING ${desktopMockId} ${desktopMockConnectUrl} ` +
+        `${networkManager.identity.petId}`
+      );
+    } catch (error) {
+      console.error(`DESKTOP_MOCK_CONNECT_FAILED ${error.message}`);
     }
   }
   const handleDisplayChange = () => {
@@ -2683,6 +2723,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
 
 if (hasSingleInstanceLock) app.on('window-all-closed', () => {
   // Tray application: remain alive until the explicit Quit action.
+  if (desktopMock) app.quit();
 });
 
 if (hasSingleInstanceLock) app.on('before-quit', () => {
@@ -2695,5 +2736,5 @@ if (hasSingleInstanceLock) app.on('before-quit', () => {
 });
 
 if (hasSingleInstanceLock) app.on('activate', () => {
-  if (overlay) overlay.showInactive();
+  if (overlay && !desktopMock) overlay.showInactive();
 });

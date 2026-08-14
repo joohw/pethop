@@ -12,7 +12,7 @@ const {
   normalizePetStates
 } = require('./pet-state-profile');
 
-const PROTOCOL_VERSION = 20;
+const PROTOCOL_VERSION = 21;
 const NETWORK_PORT = 17654;
 const DISCOVERY_PORT = 17655;
 const DISCOVERY_GROUP = '239.255.176.54';
@@ -34,7 +34,7 @@ const WEBSOCKET_COMPRESSION = Object.freeze({
   serverNoContextTakeover: true
 });
 const MAX_ASSET_DATA_URL_LENGTH = Math.ceil(MAX_NETWORK_ASSET_BYTES / 3) * 4 + 64;
-const ALLOWED_INTERACTIONS = new Set(['punch', 'heart', 'grab']);
+const ALLOWED_INTERACTIONS = new Set(['punch', 'heart', 'grab', 'slingshot']);
 const ALLOWED_GAME_EVENTS = new Set([
   'session.start',
   'session.join',
@@ -272,7 +272,7 @@ function validInteraction(event) {
     typeof event.targetPetId !== 'string' ||
     typeof event.actorPetId !== 'string' ||
     typeof event.actorOwnerId !== 'string') return false;
-  if (event.action !== 'grab') return true;
+  if (event.action !== 'grab' && event.action !== 'slingshot') return true;
   if (typeof event.grabId !== 'string' || event.grabId.length < 1 ||
       event.grabId.length > 100 ||
       !['start', 'change', 'stop'].includes(event.phase)) return false;
@@ -2046,7 +2046,7 @@ class PetNetworkManager extends EventEmitter {
       actorPetId: this.identity.petId,
       actorOwnerId: this.identity.userId,
       sentAt: Date.now(),
-      ...(action === 'grab'
+      ...(action === 'grab' || action === 'slingshot'
         ? {
             grabId: payload?.grabId,
             phase: payload?.phase,
@@ -2056,16 +2056,10 @@ class PetNetworkManager extends EventEmitter {
     };
     if (!this.validInteraction(event)) return false;
     this.seenInteractions.add(event.eventId);
-    const route = this.remoteRoutes.get(targetPetId);
-    if (route?.kind === 'outbound' && isOpen(route.socket)) {
-      this.send(route.socket, { type: 'pet.interaction', event });
-      this.emit('pet-interaction', event);
-    } else {
-      for (const socket of this.outbound.values()) {
-        this.send(socket, { type: 'pet.interaction', event });
-      }
-      this.emit('pet-interaction', event);
+    for (const socket of this.outbound.values()) {
+      this.send(socket, { type: 'pet.interaction', event });
     }
+    this.emit('pet-interaction', event);
     this.trimSeenInteractions();
     return true;
   }

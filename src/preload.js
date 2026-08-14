@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('desktopPet', {
+  isDesktopMock: process.argv.includes('--pethop-desktop-mock'),
   setInteractive: (value) => ipcRenderer.send('pointer-mode', Boolean(value)),
   setGameInputMode: (value) => ipcRenderer.send('game-input-mode', Boolean(value)),
   getDesktopUpdateStatus: () => ipcRenderer.invoke('update:get-status'),

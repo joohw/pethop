@@ -484,6 +484,33 @@ function manager(userId = 'device-a') {
   });
 }
 
+test('interactions are published to every connected server even with a known target route', () => {
+  const network = manager('device-a');
+  const roomMessages = [];
+  const lanMessages = [];
+  const roomSocket = {
+    readyState: 1,
+    send: (value) => roomMessages.push(JSON.parse(value))
+  };
+  const lanSocket = {
+    readyState: 1,
+    send: (value) => lanMessages.push(JSON.parse(value))
+  };
+  network.outbound.set('wss://room.example', roomSocket);
+  network.outbound.set('ws://lan.example', lanSocket);
+  network.remoteRoutes.set('pet-device-b', { kind: 'outbound', socket: roomSocket });
+
+  assert.equal(network.sendInteraction('pet-device-b', 'grab', {
+    grabId: 'broadcast-grab',
+    phase: 'start',
+    space: { u: 0.4, v: 0.6 }
+  }), true);
+  assert.equal(roomMessages.length, 1);
+  assert.equal(lanMessages.length, 1);
+  assert.equal(roomMessages[0].event.eventId, lanMessages[0].event.eventId);
+  assert.equal(roomMessages[0].event.targetPetId, 'pet-device-b');
+});
+
 test('desktop coordinates use the sole travel-rectangle semantics without a version', () => {
   const network = manager();
   assert.equal(network.validInteraction({
@@ -495,6 +522,16 @@ test('desktop coordinates use the sole travel-rectangle semantics without a vers
     grabId: 'grab-a',
     phase: 'stop',
     space: { u: 0.4, v: 0.6 }
+  }), true);
+  assert.equal(network.validInteraction({
+    eventId: 'slingshot-without-version',
+    action: 'slingshot',
+    targetPetId: 'pet-device-b',
+    actorPetId: 'pet-device-a',
+    actorOwnerId: 'device-a',
+    grabId: 'sling-a',
+    phase: 'change',
+    space: { u: 0.3, v: 0.7 }
   }), true);
 });
 

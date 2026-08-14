@@ -25,6 +25,12 @@ body {
   image-rendering: pixelated;
 }
 
+html.pet-cursor-default,
+html.pet-cursor-default body,
+html.pet-cursor-default #world {
+  cursor: default;
+}
+
 html.pet-cursor-hover,
 html.pet-cursor-hover body,
 html.pet-cursor-hover #world {
@@ -35,6 +41,24 @@ html.pet-cursor-grabbing,
 html.pet-cursor-grabbing body,
 html.pet-cursor-grabbing #world {
   cursor: url("../assets/cursors/pet-grabbing.png") 24 20, grabbing;
+}
+
+html.pet-cursor-punch,
+html.pet-cursor-punch body,
+html.pet-cursor-punch #world {
+  cursor: url("../assets/cursors/pet-punch.png") 10 9, crosshair;
+}
+
+html.pet-cursor-heart,
+html.pet-cursor-heart body,
+html.pet-cursor-heart #world {
+  cursor: url("../assets/cursors/pet-heart.png") 22 12, pointer;
+}
+
+html.pet-cursor-slingshot,
+html.pet-cursor-slingshot body,
+html.pet-cursor-slingshot #world {
+  cursor: url("../assets/cursors/pet-slingshot.png") 10 10, crosshair;
 }
 
 #hint {

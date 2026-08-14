@@ -1,9 +1,13 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
+  SLINGSHOT_CONFIG,
   CanvasPhysicsEngine,
   FixedStepClock,
+  advanceSlingshotFlight,
+  advanceSlingshotReturn,
   collisionBetweenShapes,
+  slingshotLaunchVelocity,
   transformCollider,
   transformEllipse
 } = require('../src/engine/scene/physics');
@@ -66,6 +70,40 @@ test('canvas physics applies frame-rate-independent velocity damping', () => {
   assert.ok(Math.abs(fullStep.vy - -78.8) < 1e-9);
   assert.ok(Math.abs(halfSteps.vx - fullStep.vx) < 1e-9);
   assert.ok(Math.abs(halfSteps.vy - fullStep.vy) < 1e-9);
+});
+
+test('shared slingshot motion launches, bounces, stops, and returns to its anchor', () => {
+  const engine = new CanvasPhysicsEngine({
+    canvas: { worldBounds: () => ({ x: 0, y: 0, width: 200, height: 120 }) },
+    getShape: (body) => ({ x: body.x, y: body.y, radiusX: 0.001, radiusY: 0.001 }),
+    collider: { radiusX: 0.001, radiusY: 0.001 },
+    gravity: SLINGSHOT_CONFIG.gravity,
+    restitution: SLINGSHOT_CONFIG.restitution
+  });
+  const anchor = { x: 120, y: 60 };
+  const body = { x: 110, y: 60, vx: 0, vy: 0 };
+  Object.assign(body, slingshotLaunchVelocity(anchor, body));
+
+  assert.equal(body.vx, 200);
+  let bounced = false;
+  let stopped = false;
+  for (let step = 0; step < 5000 && !stopped; step += 1) {
+    const result = advanceSlingshotFlight(engine, body, 1 / 120);
+    bounced ||= result.contacts.left || result.contacts.right ||
+      result.contacts.top || result.contacts.bottom;
+    stopped = result.stopped;
+  }
+  assert.equal(bounced, true);
+  assert.equal(stopped, true);
+  assert.equal(body.vx, 0);
+  assert.equal(body.vy, 0);
+
+  let returned = false;
+  for (let step = 0; step < 1000 && !returned; step += 1) {
+    returned = advanceSlingshotReturn(body, anchor, 1 / 120).complete;
+  }
+  assert.equal(returned, true);
+  assert.deepEqual({ x: body.x, y: body.y }, anchor);
 });
 
 test('ellipse collider follows entity-local offset, scale and rotation', () => {

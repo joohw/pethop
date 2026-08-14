@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const AdmZip = require('adm-zip');
 const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
 
-assert.equal(PROTOCOL_VERSION, 20);
+assert.equal(PROTOCOL_VERSION, 21);
 
 function identity(name) {
   return {
@@ -163,6 +163,7 @@ async function main() {
   };
   const alpha = new PetNetworkManager({ identity: identity('Alpha'), asset });
   const beta = new PetNetworkManager({ identity: identity('Beta'), asset });
+  const observer = new PetNetworkManager({ identity: identity('Observer'), asset });
   const poseOnlyHost = new PetNetworkManager({
     identity: identity('PoseOnlyHost'),
     asset
@@ -201,6 +202,18 @@ async function main() {
     assert.equal('launcher' in initialBeta.asset.profile, false);
     assert.equal(initialBeta.assetHash, asset.hash);
 
+    const betaSeenByObserver = waitFor((done) => {
+      observer.on('remote-pet-snapshot', (pet) => {
+        if (pet.petId === beta.identity.petId) done(pet);
+      });
+    });
+    observer.connect(`ws://127.0.0.1:${beta.serverPort}`, {
+      peerUserId: beta.identity.userId,
+      gameServer: true
+    });
+    assert.equal((await betaSeenByObserver).petId, beta.identity.petId);
+    await waitUntil(() => beta.status().inboundCount === 2);
+
     const alphaSeenByBeta = waitFor((done) => {
       beta.on('remote-pet-snapshot', (pet) => {
         if (pet.petId === alpha.identity.petId) done(pet);
@@ -229,6 +242,20 @@ async function main() {
     assert.equal(updatedAlpha.space.u, 0.42);
     assert.equal(updatedAlpha.assetHash, asset.hash);
     assert.equal(updatedAlpha.asset, undefined);
+
+    const ownDragSeenByBeta = waitFor((done) => {
+      beta.on('remote-pet-snapshot', (pet) => {
+        if (pet.petId === alpha.identity.petId && pet.state === 'drag-hold') done(pet);
+      });
+    });
+    const ownDragSeenByObserver = waitFor((done) => {
+      observer.on('remote-pet-snapshot', (pet) => {
+        if (pet.petId === alpha.identity.petId && pet.state === 'drag-hold') done(pet);
+      });
+    });
+    alpha.updateLocalPet(snapshot(3, 0.51, 'drag-hold'));
+    assert.equal((await ownDragSeenByBeta).space.u, 0.51);
+    assert.equal((await ownDragSeenByObserver).space.u, 0.51);
 
     const changedAssetSeenByBeta = waitFor((done) => {
       beta.on('remote-pet-snapshot', (pet) => {
@@ -260,14 +287,28 @@ async function main() {
             event.action === 'grab' && event.phase === 'start') done(event);
       });
     });
+    const grabSeenByObserver = waitFor((done) => {
+      observer.on('pet-interaction', (event) => {
+        if (event.targetPetId === beta.identity.petId &&
+            event.action === 'grab' && event.phase === 'start') done(event);
+      });
+    });
     assert.equal(alpha.sendInteraction(beta.identity.petId, 'grab', {
       grabId,
       phase: 'start',
       space: { u: 0.88, v: 0.91 }
     }), true);
     const grabEvent = await grabSeenByBeta;
+    assert.equal((await grabSeenByObserver).grabId, grabId);
     assert.equal(grabEvent.action, 'grab');
     assert.equal(grabEvent.space.u, 0.88);
+    const remoteDragSeenByObserver = waitFor((done) => {
+      observer.on('remote-pet-snapshot', (pet) => {
+        if (pet.petId === beta.identity.petId && pet.state === 'drag-hold') done(pet);
+      });
+    });
+    beta.updateLocalPet(snapshot(2, 0.88, 'drag-hold'));
+    assert.equal((await remoteDragSeenByObserver).space.u, 0.88);
     const grabStopSeenByBeta = waitFor((done) => {
       beta.on('pet-interaction', (event) => {
         if (event.targetPetId === beta.identity.petId &&
@@ -291,6 +332,41 @@ async function main() {
       phase: 'change',
       space: { u: 1.2, v: 0.5 }
     }), false);
+
+    const slingId = randomUUID();
+    const slingshotSeenByBeta = waitFor((done) => {
+      beta.on('pet-interaction', (event) => {
+        if (event.targetPetId === beta.identity.petId &&
+            event.action === 'slingshot' && event.phase === 'stop') done(event);
+      });
+    });
+    const slingshotStartSeenByObserver = waitFor((done) => {
+      observer.on('pet-interaction', (event) => {
+        if (event.targetPetId === beta.identity.petId &&
+            event.action === 'slingshot' && event.phase === 'start') done(event);
+      });
+    });
+    const slingshotStopSeenByObserver = waitFor((done) => {
+      observer.on('pet-interaction', (event) => {
+        if (event.targetPetId === beta.identity.petId &&
+            event.action === 'slingshot' && event.phase === 'stop') done(event);
+      });
+    });
+    assert.equal(alpha.sendInteraction(beta.identity.petId, 'slingshot', {
+      grabId: slingId,
+      phase: 'start',
+      space: { u: 0.5, v: 0.5 }
+    }), true);
+    assert.equal((await slingshotStartSeenByObserver).grabId, slingId);
+    assert.equal(alpha.sendInteraction(beta.identity.petId, 'slingshot', {
+      grabId: slingId,
+      phase: 'stop',
+      space: { u: 0.42, v: 0.58 }
+    }), true);
+    const slingshotEvent = await slingshotSeenByBeta;
+    assert.equal((await slingshotStopSeenByObserver).grabId, slingId);
+    assert.equal(slingshotEvent.space.u, 0.42);
+    assert.equal(slingshotEvent.space.v, 0.58);
 
     const gameEventSeenByBeta = waitFor((done) => {
       beta.on('game-event', (event) => {
@@ -325,7 +401,7 @@ async function main() {
     assert.equal(receivedPose.assetHash, 'changed-asset');
 
     assert.equal(alpha.status().remotePetCount, 1);
-    assert.equal(beta.status().inboundCount, 1);
+    assert.equal(beta.status().inboundCount, 2);
 
     await poseOnlyHost.startServer(0);
     await waitUntil(() => poseOnlyHost.gameServerSocket()?.readyState === 1);
@@ -428,13 +504,14 @@ async function main() {
     });
     assert.equal(alpha.disconnectDiscoveredPeer(beta.identity.userId), true);
     await betaRemovedFromAlpha;
-    await waitUntil(() => beta.status().inboundCount === 0);
+    await waitUntil(() => beta.status().inboundCount === 1);
 
     process.stdout.write('network smoke test passed\n');
   } finally {
     await Promise.all([
       alpha.shutdown(),
       beta.shutdown(),
+      observer.shutdown(),
       poseOnlyHost.shutdown(),
       lateClient.shutdown()
     ]);

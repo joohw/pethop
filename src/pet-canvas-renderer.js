@@ -487,7 +487,7 @@
           remote.state === this.states.PUNCHED_RIGHT;
         const loved = remote.state === this.states.HEART;
         const stateHit = punched ? 0.9 : 0;
-        const hitScale = Math.max(
+        const hitReaction = Math.max(
           stateHit,
           remote.hit > 0 ? Math.sin(remote.hit * Math.PI) : 0
         );
@@ -525,9 +525,9 @@
           width: renderWidth,
           height: renderHeight,
           grid: remote.spriteGrid || this.spriteGrid,
-          rotation: renderedRotation + hitScale * 0.12,
-          scaleX: sceneScaleX * (1 + hitScale * 0.14),
-          scaleY: sceneScaleY * (1 - hitScale * 0.16),
+          rotation: renderedRotation + hitReaction * 0.12,
+          scaleX: sceneScaleX,
+          scaleY: sceneScaleY,
           opacity: 0.9 * remote.opacity,
           shadow: {
             color: 'rgba(0, 0, 0, 0.25)',
@@ -554,11 +554,9 @@
             y: remote.y + bob,
             width: renderWidth,
             height: renderHeight,
-            rotation: renderedRotation + hitScale * 0.12,
-            scaleX: renderWidth / this.petWidth *
-              sceneScaleX * (1 + hitScale * 0.14),
-            scaleY: renderHeight / this.petHeight *
-              sceneScaleY * (1 - hitScale * 0.16)
+            rotation: renderedRotation + hitReaction * 0.12,
+            scaleX: renderWidth / this.petWidth * sceneScaleX,
+            scaleY: renderHeight / this.petHeight * sceneScaleY
           },
           ...(collider ? { collider } : {})
         };

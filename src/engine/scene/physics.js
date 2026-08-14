@@ -11,6 +11,16 @@
     top: false,
     bottom: false
   });
+  const SLINGSHOT_CONFIG = Object.freeze({
+    maxPull: 150,
+    minimumPull: 12,
+    launchMultiplier: 20,
+    gravity: 0,
+    dampingAt60Hz: 0.99,
+    restitution: 0.68,
+    stopSpeed: 55,
+    returnSpeed: 200
+  });
 
   function finiteNumber(value, fallback = 0) {
     const number = Number(value);
@@ -379,14 +389,95 @@
     }
   }
 
+  function slingshotLaunchVelocity(anchor, pulledPoint, config = SLINGSHOT_CONFIG) {
+    const dx = finiteNumber(anchor?.x) - finiteNumber(pulledPoint?.x);
+    const dy = finiteNumber(anchor?.y) - finiteNumber(pulledPoint?.y);
+    const multiplier = Math.max(0, finiteNumber(
+      config?.launchMultiplier,
+      SLINGSHOT_CONFIG.launchMultiplier
+    ));
+    return {
+      vx: dx * multiplier,
+      vy: dy * multiplier,
+      distance: Math.hypot(dx, dy)
+    };
+  }
+
+  function advanceSlingshotFlight(
+    engine,
+    body,
+    dt,
+    config = SLINGSHOT_CONFIG
+  ) {
+    if (!engine || typeof engine.integrate !== 'function' ||
+        typeof engine.resolveBounds !== 'function' ||
+        typeof engine.shouldStopAfterBounce !== 'function') {
+      throw new TypeError('Slingshot flight requires a canvas physics engine');
+    }
+    const stopSpeed = Math.max(0, finiteNumber(
+      config?.stopSpeed,
+      SLINGSHOT_CONFIG.stopSpeed
+    ));
+    engine.integrate(body, dt, {
+      gravity: finiteNumber(config?.gravity, SLINGSHOT_CONFIG.gravity),
+      velocityDampingAt60Hz: Math.max(0, finiteNumber(
+        config?.dampingAt60Hz,
+        SLINGSHOT_CONFIG.dampingAt60Hz
+      )),
+      horizontalDampingAt60Hz: 1
+    });
+    const contacts = engine.resolveBounds(body);
+    const speed = Math.hypot(body.vx, body.vy);
+    const stopped = speed <= stopSpeed ||
+      engine.shouldStopAfterBounce(contacts, body, stopSpeed);
+    if (stopped) {
+      body.vx = 0;
+      body.vy = 0;
+    }
+    return { contacts, speed, stopped };
+  }
+
+  function advanceSlingshotReturn(
+    body,
+    anchor,
+    dt,
+    config = SLINGSHOT_CONFIG
+  ) {
+    const dx = finiteNumber(anchor?.x) - finiteNumber(body?.x);
+    const dy = finiteNumber(anchor?.y) - finiteNumber(body?.y);
+    const distance = Math.hypot(dx, dy);
+    const returnSpeed = Math.max(0, finiteNumber(
+      config?.returnSpeed,
+      SLINGSHOT_CONFIG.returnSpeed
+    ));
+    const step = returnSpeed * Math.max(0, finiteNumber(dt));
+    if (distance <= step || distance < 0.5) {
+      body.x = finiteNumber(anchor?.x);
+      body.y = finiteNumber(anchor?.y);
+      body.vx = 0;
+      body.vy = 0;
+      return { complete: true, distance: 0 };
+    }
+    const scale = returnSpeed / distance;
+    body.vx = dx * scale;
+    body.vy = dy * scale;
+    body.x += body.vx * dt;
+    body.y += body.vy * dt;
+    return { complete: false, distance };
+  }
+
   return {
+    SLINGSHOT_CONFIG,
     CanvasPhysicsEngine,
     FixedStepClock,
+    advanceSlingshotFlight,
+    advanceSlingshotReturn,
     collisionBetweenShapes,
     normalizeBounds,
     normalizeCollider,
     transformCollider,
     transformEllipse,
-    transformPolygon
+    transformPolygon,
+    slingshotLaunchVelocity
   };
 });

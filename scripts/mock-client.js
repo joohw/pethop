@@ -4,11 +4,21 @@ const crypto = require('node:crypto');
 const { WebSocket } = require('ws');
 const { bundlePetPackage, readPetManifest } = require('../src/pet-package-archive');
 const { PROTOCOL_VERSION } = require('../src/network-manager');
+const {
+  SLINGSHOT_CONFIG,
+  CanvasPhysicsEngine,
+  advanceSlingshotFlight,
+  advanceSlingshotReturn,
+  slingshotLaunchVelocity
+} = require('../src/engine/scene/physics');
+globalThis.PetGamePhysics = require('../src/engine/game/physics');
 const { RunnerGame } = require('../src/game/runner');
 
 const targetUrl = process.argv[2] || 'ws://127.0.0.1:17654';
 const runnerMode = process.argv.includes('--runner');
 const stationaryMode = process.argv.includes('--stationary');
+const MOCK_TRAVEL_WIDTH = 1920;
+const MOCK_TRAVEL_HEIGHT = 1080;
 const userId = `mock-${crypto.randomUUID()}`;
 const petId = `pet-${userId}`;
 const petDirectory = path.join(__dirname, '..', 'assets', 'pets', 'default');
@@ -29,6 +39,25 @@ const socket = new WebSocket(targetUrl, {
     clientNoContextTakeover: true,
     serverNoContextTakeover: true
   }
+});
+const slingshotPhysics = new CanvasPhysicsEngine({
+  canvas: {
+    worldBounds: () => ({
+      x: 0,
+      y: 0,
+      width: MOCK_TRAVEL_WIDTH,
+      height: MOCK_TRAVEL_HEIGHT
+    })
+  },
+  getShape: (body) => ({
+    x: body.x,
+    y: body.y,
+    radiusX: 0.001,
+    radiusY: 0.001
+  }),
+  collider: { radiusX: 0.001, radiusY: 0.001 },
+  gravity: SLINGSHOT_CONFIG.gravity,
+  restitution: SLINGSHOT_CONFIG.restitution
 });
 
 let sequence = 0;
@@ -66,15 +95,94 @@ function send(message) {
   }
 }
 
+function slingshotBodyPoint(space) {
+  return {
+    x: space.u * MOCK_TRAVEL_WIDTH,
+    y: space.v * MOCK_TRAVEL_HEIGHT
+  };
+}
+
+function beginSlingshotFlight(activeReaction, releaseSpace) {
+  const anchor = slingshotBodyPoint(activeReaction.startSpace);
+  const body = {
+    ...slingshotBodyPoint(releaseSpace),
+    vx: 0,
+    vy: 0
+  };
+  const velocity = slingshotLaunchVelocity(anchor, body);
+  if (velocity.distance <= SLINGSHOT_CONFIG.minimumPull) {
+    settledGrabSpace = { ...activeReaction.startSpace };
+    return null;
+  }
+  body.vx = velocity.vx;
+  body.vy = velocity.vy;
+  return {
+    action: 'slingshot',
+    phase: 'flight',
+    state: body.vx < 0 ? 'fly-left' : 'fly-right',
+    space: { ...releaseSpace },
+    anchor,
+    body,
+    lastUpdatedAt: Date.now(),
+    until: Number.POSITIVE_INFINITY
+  };
+}
+
+function updateSlingshotReaction(now) {
+  if (reaction?.action !== 'slingshot' || !reaction.body) return;
+  const dt = Math.min(0.1, Math.max(0, now - reaction.lastUpdatedAt) / 1000);
+  reaction.lastUpdatedAt = now;
+  if (reaction.phase === 'flight') {
+    const result = advanceSlingshotFlight(
+      slingshotPhysics,
+      reaction.body,
+      dt
+    );
+    if (result.stopped) {
+      reaction.phase = 'return';
+      reaction.state = 'sling-moving';
+    } else if (Math.abs(reaction.body.vx) > 0.01) {
+      reaction.state = reaction.body.vx < 0 ? 'fly-left' : 'fly-right';
+    }
+  } else if (reaction.phase === 'return') {
+    const result = advanceSlingshotReturn(
+      reaction.body,
+      reaction.anchor,
+      dt
+    );
+    if (result.complete) {
+      settledGrabSpace = {
+        u: reaction.anchor.x / MOCK_TRAVEL_WIDTH,
+        v: reaction.anchor.y / MOCK_TRAVEL_HEIGHT
+      };
+      reaction = null;
+      return;
+    }
+  }
+  reaction.space = {
+    u: reaction.body.x / MOCK_TRAVEL_WIDTH,
+    v: reaction.body.y / MOCK_TRAVEL_HEIGHT
+  };
+}
+
 function sendSnapshot() {
+  const now = Date.now();
+  updateSlingshotReaction(now);
   const elapsed = (Date.now() - startedAt) / 1000;
   const phase = stationaryMode ? 0.5 : (Math.sin(elapsed * 0.55) + 1) / 2;
   const movingRight = Math.cos(elapsed * 0.55) >= 0;
-  if (reaction && Date.now() >= reaction.until) {
-    if (reaction.action === 'grab') settledGrabSpace = reaction.space;
-    reaction = null;
+  if (reaction && now >= reaction.until) {
+    if (reaction.action === 'slingshot' && !reaction.body) {
+      reaction = beginSlingshotFlight(reaction, reaction.space);
+    } else if (reaction.action === 'grab') {
+      settledGrabSpace = reaction.space;
+      reaction = null;
+    } else if (reaction.action !== 'slingshot') {
+      reaction = null;
+    }
   }
-  const state = settledGrabSpace && reaction?.action !== 'grab'
+  const state = settledGrabSpace &&
+      reaction?.action !== 'grab' && reaction?.action !== 'slingshot'
     ? 'idle'
     : reaction?.action === 'heart'
     ? 'heart'
@@ -82,8 +190,18 @@ function sendSnapshot() {
       ? reaction.state
       : reaction?.action === 'grab'
         ? 'drag-hold'
+      : reaction?.action === 'slingshot'
+        ? reaction.state
       : stationaryMode ? 'idle' : movingRight ? 'walk-right' : 'walk-left';
-  const grabSpace = reaction?.action === 'grab' ? reaction.space : settledGrabSpace;
+  const grabSpace = reaction?.action === 'grab' || reaction?.action === 'slingshot'
+    ? reaction.space
+    : settledGrabSpace;
+  const slingshotVelocity = reaction?.action === 'slingshot' && reaction.body
+    ? {
+        u: reaction.body.vx / MOCK_TRAVEL_WIDTH,
+        v: reaction.body.vy / MOCK_TRAVEL_HEIGHT
+      }
+    : null;
   send({
     type: 'pet.snapshot',
     pet: {
@@ -100,8 +218,9 @@ function sendSnapshot() {
         displayRole: 'primary',
         u: grabSpace?.u ?? 0.58 + phase * 0.3,
         v: grabSpace?.v ?? 0.62,
-        velocityU: grabSpace || stationaryMode ? 0 : Math.cos(elapsed * 0.55) * 0.0825,
-        velocityV: 0
+        velocityU: slingshotVelocity?.u ??
+          (grabSpace || stationaryMode ? 0 : Math.cos(elapsed * 0.55) * 0.0825),
+        velocityV: slingshotVelocity?.v ?? 0
       },
       topology: {
         virtualWidth: 1920,
@@ -244,23 +363,32 @@ socket.on('message', (raw) => {
     if (message.type === 'pet.interaction' && message.event?.targetPetId === petId) {
       if (message.event.action === 'heart') {
         reaction = { action: 'heart', until: Date.now() + 1200 };
-      } else if (message.event.action === 'grab') {
+      } else if (message.event.action === 'grab' ||
+          message.event.action === 'slingshot') {
+        const action = message.event.action;
         process.stdout.write(
-          `MOCK_GRAB_${message.event.phase.toUpperCase()} ${JSON.stringify(message.event.space)}\n`
+          `MOCK_${action.toUpperCase()}_${message.event.phase.toUpperCase()} ${JSON.stringify(message.event.space)}\n`
         );
-        if (message.event.phase === 'start' && reaction?.action !== 'grab') {
+        if (message.event.phase === 'start' && reaction?.action !== action) {
           reaction = {
-            action: 'grab',
+            action,
+            state: action === 'slingshot' ? 'aim-up' : 'drag-hold',
             grabId: message.event.grabId,
+            startSpace: message.event.space,
             space: message.event.space,
-            until: Date.now() + 2000
+            until: Date.now() + (action === 'slingshot' ? 5000 : 2000)
           };
-        } else if (reaction?.action === 'grab' &&
+        } else if (reaction?.action === action &&
             reaction.grabId === message.event.grabId) {
-          if (message.event.phase === 'change') reaction.space = message.event.space;
+          if (message.event.phase === 'change') {
+            reaction.space = message.event.space;
+            if (action === 'slingshot') reaction.state = 'aim-up';
+          }
           else if (message.event.phase === 'stop') {
             settledGrabSpace = message.event.space;
-            reaction = null;
+            reaction = action === 'slingshot'
+              ? beginSlingshotFlight(reaction, message.event.space)
+              : null;
           }
         }
       } else if (message.event.action === 'punch') {

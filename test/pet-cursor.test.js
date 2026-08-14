@@ -5,6 +5,10 @@ const test = require('node:test');
 
 const root = path.join(__dirname, '..');
 const renderer = fs.readFileSync(path.join(root, 'src', 'renderer.js'), 'utf8');
+const petCanvasRenderer = fs.readFileSync(
+  path.join(root, 'src', 'pet-canvas-renderer.js'),
+  'utf8'
+);
 const main = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
 const networkManager = fs.readFileSync(path.join(root, 'src', 'network-manager.js'), 'utf8');
 const styles = fs.readFileSync(path.join(root, 'src', 'styles.css'), 'utf8');
@@ -22,6 +26,10 @@ function pngMetadata(filename) {
 test('pet cursor assets are compact transparent PNGs', () => {
   assert.deepEqual(pngMetadata('pet-grab.png'), { width: 48, height: 48, colorType: 6 });
   assert.deepEqual(pngMetadata('pet-grabbing.png'), { width: 48, height: 48, colorType: 6 });
+  assert.deepEqual(pngMetadata('pet-punch.png'), { width: 48, height: 48, colorType: 6 });
+  assert.deepEqual(pngMetadata('pet-heart.png'), { width: 48, height: 48, colorType: 6 });
+  assert.deepEqual(pngMetadata('pet-feed.png'), { width: 48, height: 48, colorType: 6 });
+  assert.deepEqual(pngMetadata('pet-slingshot.png'), { width: 48, height: 48, colorType: 6 });
 });
 
 test('local pet hover and drag toggle custom grab cursor states', () => {
@@ -30,7 +38,7 @@ test('local pet hover and drag toggle custom grab cursor states', () => {
   assert.match(renderer, /'pet-cursor-hover'/);
   assert.match(renderer, /'pet-cursor-grabbing'/);
   assert.match(renderer, /!updatePromptHovered && !pointerMode && \(/);
-  assert.match(renderer, /\(petHovered && Boolean\(pointerAction\)\) \|\| Boolean\(remoteHovered\)/);
+  assert.match(renderer, /\(petHovered && Boolean\(pointerAction\) && !desktopMode\) \|\|\s*desktopMode\?\.action === 'grab'/);
 });
 
 test('local pet hover and pointer drag display the happy package pose', () => {
@@ -60,7 +68,7 @@ test('remote pet dragging uses a bounded grab gesture instead of a menu action',
   assert.match(renderer, /function finishRemoteGrabGesture\(\)[\s\S]*?cancelPendingRemoteGrabChange\(\);[\s\S]*?sendRemoteGrabPhase\('stop'\)/);
   assert.doesNotMatch(renderer, /function finishRemoteGrabGesture\(\)[\s\S]*?sendRemoteGrabPhase\('change'\);[\s\S]*?sendRemoteGrabPhase\('stop'\)/);
   assert.match(renderer, /function endPointer\(event\)[\s\S]*?updateRemoteGrabPoint\(event\.clientX, event\.clientY\);[\s\S]*?finishRemoteGrabGesture\(\)/);
-  assert.match(renderer, /sendInteraction\(gesture\.targetPetId, 'grab',[\s\S]*?phase,[\s\S]*?space: gesture\.space/);
+  assert.match(renderer, /sendInteraction\(gesture\.targetPetId, gesture\.action,[\s\S]*?phase,[\s\S]*?space: gesture\.space/);
   assert.match(renderer, /event\.phase === 'stop'[\s\S]*?remoteGrab\.space = event\.space/);
   assert.match(networkManager, /grabId: payload\?\.grabId,[\s\S]*?phase: payload\?\.phase,[\s\S]*?space: payload\?\.space/);
   assert.match(renderer, /function remoteGrabAnchorSpace[\s\S]*?const collider = remote\.collider \|\| petCollider/);
@@ -93,4 +101,93 @@ test('remote pet dragging uses a bounded grab gesture instead of a menu action',
   assert.match(renderer, /actor\?\.state\?\.sceneGrab\?\.grabId === preview\.grabId/);
   assert.match(renderer, /remote\.motionSamples = remote\.motionSamples\.slice\(-1\)/);
   assert.doesNotMatch(main, /interact\('grab'\)/);
+});
+
+test('hit reactions preserve local and remote sprite scale', () => {
+  assert.match(renderer, /const hitPoseStates = new Set\(\[[\s\S]*?State\.IMPACT[\s\S]*?State\.PUNCHED_LEFT[\s\S]*?State\.PUNCHED_RIGHT/);
+  assert.match(renderer, /pet\.squish > 0 && !hitPoseStates\.has\(fsm\.state\)/);
+  assert.match(renderer, /pet\.squish = 0;\s*const punchState/);
+  assert.match(renderer, /else if \(speed > 150\) \{\s*pet\.squish = 0;\s*fsm\.transition\(State\.IMPACT/);
+  assert.doesNotMatch(renderer, /pose\.sx = 1\.15|pose\.sy = 0\.83|pose\.sx = 1\.18|pose\.sy = 0\.8/);
+  assert.match(petCanvasRenderer, /rotation: renderedRotation \+ hitReaction \* 0\.12/);
+  assert.match(petCanvasRenderer, /scaleX: sceneScaleX,\s*scaleY: sceneScaleY/);
+  assert.doesNotMatch(petCanvasRenderer, /scale[XY]: sceneScale[XY] \* \(1 [+-] hitReaction/);
+});
+
+test('desktop interactions cycle between grab, punch, heart, and slingshot with the wheel', () => {
+  assert.match(renderer, /const desktopInteractionModes = \[[\s\S]*?action: 'grab'[\s\S]*?action: 'punch'[\s\S]*?action: 'heart'[\s\S]*?action: 'slingshot'/);
+  assert.match(renderer, /window\.addEventListener\('wheel',[\s\S]*?cycleDesktopInteractionMode/);
+  assert.match(renderer, /isDefaultDesktopRemote\(remote\)/);
+  assert.match(renderer, /activateDesktopInteraction\(event, remote\)/);
+  assert.match(renderer, /sendInteraction\(remote\.petId, mode\.action\)/);
+  assert.match(renderer, /applyLocalDesktopInteraction\(mode\.action, event\.clientX, 'local'\)/);
+  assert.match(styles, /pet-cursor-punch/);
+  assert.match(styles, /pet-cursor-heart/);
+  assert.match(styles, /pet-cursor-slingshot/);
+  assert.match(styles, /assets\/cursors\/pet-punch\.png/);
+  assert.match(styles, /assets\/cursors\/pet-heart\.png/);
+  assert.match(styles, /assets\/cursors\/pet-slingshot\.png/);
+  assert.match(renderer, /'pet-cursor-slingshot'[\s\S]*?desktopMode\?\.action === 'slingshot'/);
+  assert.doesNotMatch(renderer, /showHint\(`互动：\$\{mode\.label\}/);
+});
+
+test('local punch keeps its return target long enough to play the hit animation', () => {
+  assert.match(renderer, /reason !== 'local-punch'/);
+  assert.match(renderer, /applyLocalDesktopInteraction\(mode\.action, event\.clientX, 'local'\)/);
+  assert.match(renderer, /fsm\.transition\(punchState, `\$\{source\}-punch`\)/);
+  assert.match(renderer, /if \(fsm\.age < PUNCH_KNOCKBACK_DURATION\) return/);
+});
+
+test('hit and heart reactions reject hover, input, interactions, and state interruption', () => {
+  assert.match(renderer, /function hitReactionActive\(\) \{\s*return Boolean\(punchReturnTarget\) \|\| hitPoseStates\.has\(fsm\.state\)/);
+  assert.match(renderer, /function exclusiveReactionActive\(\) \{\s*return hitReactionActive\(\) \|\| fsm\.state === State\.HEART/);
+  assert.match(renderer, /function interactionPoseActive\(\) \{[\s\S]*?if \(exclusiveReactionActive\(\)\) return false/);
+  assert.match(renderer, /function isDesktopInteractionLocked\(\) \{\s*return slingshotActive \|\| exclusiveReactionActive\(\)/);
+  assert.match(renderer, /function applyInteraction\(event\) \{[\s\S]*?if \(event\.targetLocal\) \{\s*if \(exclusiveReactionActive\(\)\) return/);
+  assert.match(renderer, /function applyLocalDesktopInteraction\(action, actorX, source = 'local'\) \{\s*if \(exclusiveReactionActive\(\)\) return false/);
+  assert.match(renderer, /reason !== 'punch-return-start'\) \{\s*return false/);
+  assert.doesNotMatch(renderer, /reason !== 'punch-return-start'\) \{\s*punchReturnTarget = null/);
+  assert.match(renderer, /this\.state === State\.HEART[\s\S]*?this\.age <= HEART_REACTION_DURATION[\s\S]*?return false/);
+  assert.match(renderer, /heartActiveBeforeUpdate && fsm\.state !== State\.HEART[\s\S]*?resetDesktopInteractionMode\(\)/);
+  assert.match(renderer, /function movePunchReturn\(dt\)[\s\S]*?punchReturnTarget = null;[\s\S]*?resetDesktopInteractionMode\(\)/);
+  assert.match(styles, /html\.pet-cursor-default[\s\S]*?cursor: default/);
+  assert.match(renderer, /root\.classList\.toggle\('pet-cursor-default', exclusiveReaction\)/);
+});
+
+test('heart is a one-shot desktop tool that restores grab after use', () => {
+  assert.match(renderer, /function activateDesktopInteraction\(event, remote = null\)[\s\S]*?if \(mode\.action === 'heart'\) resetDesktopInteractionMode\(\)/);
+});
+
+test('exclusive reactions and slingshot lock desktop tools and restore grab when complete', () => {
+  assert.match(renderer, /function isDesktopInteractionLocked\(\) \{\s*return slingshotActive \|\| exclusiveReactionActive\(\)/);
+  assert.match(renderer, /if \(exclusiveReactionActive\(\)\) return/);
+  assert.match(renderer, /pointerMode \|\|\s*isDesktopInteractionLocked\(\)\) return/);
+  assert.match(renderer, /mode\.action === 'slingshot'[\s\S]*?startDefaultSlingshot\(\)/);
+  assert.match(renderer, /function resetDesktopInteractionMode\(\)[\s\S]*?desktopInteractionModeIndex = 0/);
+  assert.match(renderer, /punch-return-start'\);\s*resetDesktopInteractionMode\(\)/);
+  assert.match(renderer, /slingshot-walk-returned'\);\s*resetDesktopInteractionMode\(\)/);
+  assert.doesNotMatch(main, /function slingshotMenuItem\(\)/);
+});
+
+test('slingshot can grab and launch a remote desktop pet through owner authority', () => {
+  assert.match(renderer, /beginRemoteGrab\(event, remote, 'slingshot'\)/);
+  assert.match(renderer, /sendInteraction\(gesture\.targetPetId, gesture\.action/);
+  assert.match(renderer, /remoteGrab\.action === 'slingshot'[\s\S]*?finishReceivedRemoteSlingshot/);
+  assert.match(renderer, /function finishReceivedRemoteSlingshot\(reason\)[\s\S]*?slingshotLaunchVelocity\([\s\S]*?launch\(velocity\.vx, velocity\.vy\)/);
+  assert.match(renderer, /advanceSlingshotFlight\([\s\S]*?canvasPhysics/);
+  assert.match(renderer, /advanceSlingshotReturn\([\s\S]*?pet,[\s\S]*?anchor/);
+  assert.match(renderer, /remoteGrabGesture\.action === 'slingshot'[\s\S]*?distance > MAX_PULL/);
+  assert.match(renderer, /startPoint: \{ x: remote\.x, y: remote\.y \}/);
+  assert.match(renderer, /function activeRemoteSlingshot\(remote\)[\s\S]*?anchor: gesture\.startPoint/);
+  assert.match(renderer, /drawStateSlingshot\(slingshot\.anchor, remote, slingshot\.state/);
+  assert.doesNotMatch(renderer, /drawStateSlingshot\(remote, remote, remoteSlingshotState/);
+  assert.match(renderer, /const observedRemoteSlingshots = new Map\(\)/);
+  assert.match(renderer, /if \(event\.action === 'slingshot'\) observeRemoteSlingshot\(event, target\)/);
+  assert.match(renderer, /anchor: observed\.anchor,[\s\S]*?aimingStates\.has\(remote\.state\)/);
+  assert.match(renderer, /event\.phase === 'stop'[\s\S]*?observedRemoteSlingshots\.delete\(key\)/);
+  assert.match(renderer, /clearObservedRemoteSlingshots\(petId\)/);
+  assert.match(renderer, /const REMOTE_SLINGSHOT_MAX_DURATION_MS = 5000/);
+  assert.match(renderer, /remoteGrab\.action === 'slingshot'[\s\S]*?REMOTE_SLINGSHOT_MAX_DURATION_MS/);
+  assert.match(renderer, /preview\.action === 'slingshot' \|\| \(/);
+  assert.match(renderer, /mode: remoteGrabGesture\.mode,\s*action,\s*space: remoteGrabGesture\.space/);
 });

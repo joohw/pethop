@@ -22,7 +22,7 @@
 {
   "type": "pethop.discovery",
   "discoveryVersion": 1,
-  "protocolVersion": 20,
+  "protocolVersion": 21,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -75,7 +75,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 | `pet.pose` | 双向 | 同步场景控制的公开角色姿态，不要求接收端进入该场景 |
 | `room.frame` | 监听方 → 客户端 | 批量下发一个刷新窗口内所有成员的最新快照和姿态 |
 | `pet.remove` | 监听方 → 客户端 | 通知某只入站宠物断开 |
-| `pet.interaction` | 双向 | 发送 `punch`、`heart` 或 `grab` 离散互动 |
+| `pet.interaction` | 双向 | 发送 `punch`、`heart`、`grab` 或 `slingshot` 互动 |
 | `game.event` | 双向 | 传递独立游戏会话的生命周期、输入和状态事件 |
 
 未知类型被忽略。不能解析的 JSON 也被静默忽略。
@@ -85,7 +85,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 ```json
 {
   "type": "hello",
-  "protocolVersion": 20,
+  "protocolVersion": 21,
   "userId": "8d92...",
   "petId": "pet-8d92...",
   "displayName": "Alice-Mac",
@@ -135,7 +135,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 
 强制检查：
 
-- `protocolVersion === 20`
+- `protocolVersion === 21`
 - `userId` 和 `petId` 是字符串
 
 协议 9 接受 pethop v5 动作 profile，并继续接受 v4 目录帧与 v3 atlas。协议 8 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。
@@ -172,7 +172,7 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 {
   "type": "pet.snapshot",
   "pet": {
-    "protocolVersion": 20,
+    "protocolVersion": 21,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "displayName": "Alice-Mac",
@@ -319,17 +319,20 @@ vy = velocityV × travel.height
 有效条件：
 
 - `eventId`、`targetPetId`、`actorPetId`、`actorOwnerId` 是字符串。
-- `action` 是 `punch`、`heart` 或 `grab`。
-- `grab` 还要求最长 100 字符的 `grabId` 和 `start/change/stop` 阶段；三个阶段都必须携带 `u/v` 均在 `[0, 1]` 的 `space`。`change` 可以在发送前按 `grabId` 合并为最新值；`stop` 不可合并，并以松手事件当刻重新计算的 `space` 作为最终落点。
+- `action` 是 `punch`、`heart`、`grab` 或 `slingshot`。
+- `grab` 和 `slingshot` 都要求最长 100 字符的 `grabId`（兼容沿用的手势 ID 字段）以及 `start/change/stop` 阶段；三个阶段都必须携带 `u/v` 均在 `[0, 1]` 的 `space`。`change` 可以在发送前按 `grabId` 合并为最新值；`stop` 不可合并，并以松手事件当刻重新计算的 `space` 作为最终拉动点。
 - 入站发送者还必须满足 `actorOwnerId === hello.userId` 且 `actorPetId === hello.petId`。
 
 `sentAt` 当前不参与校验或排序。每个管理器保存最近的互动 ID 以去重；超过 500 个时删除最早项，收缩到约 350 个。
 
-路由优先使用目标宠物的已知入站或出站连接；找不到路由时向全部连接广播。目标所有者收到事件后：
+发送端把互动事件发布到全部当前出站服务器连接，不使用仅目标可见的点对点捷径；每台服务器再向房间内其他连接广播，并由 `eventId` 去重。目标所有者收到事件后：
 
 - `heart`：进入正式 `heart` 状态并生成爱心粒子。
 - `punch`：根据攻击者相对位置选择 `punched-left/right`，设置击飞速度。
 - `grab`：用户直接按住远程宠物时发送 `start`；客户端按每个鼠标事件更新本地最新锚点，但发送前把同一 `grabId` 的 `change` 合并为最新值，网络发送间隔最多每 50 ms 一次。松开或满 2 秒时取消尚未发送的 `change`，再用松手当刻重新计算的 `space` 立即发送不可合并的 `stop`。目标所有者仅在默认桌面展示中进入正式 `drag-hold` 状态，按本机显示器活动矩形映射 `u/v`，并独立强制执行 2 秒上限；释放后以 `stop.space` 停在最终位置。
+- `slingshot`：用户在弹弓工具下按住远程桌面宠物时发送 `start`，后续阶段与 `grab` 使用同一 50 ms 限频，但发起方和目标所有者都独立执行 5 秒超时。发起方把拉动距离限制为 150 DIP；目标所有者把 `start.space` 映射为弹射起点，把 `stop.space` 映射为释放位置，按两点反向差计算初速度并执行与本机弹弓相同的边界反弹、停止和走回起点流程。发起方只做即时预览，不直接修改远程权威位置。
+
+非目标的房间成员也会消费 `slingshot` 手势用于临时绘制弹弓和皮筋，但不根据手势改写宠物位置或模拟物理；`stop` 后只展示目标所有者发布的权威快照。
 
 这些正式状态再由后续 `pet.snapshot` 向其他节点同步。
 
@@ -341,7 +344,7 @@ vy = velocityV × travel.height
 {
   "type": "pet.pose",
   "pose": {
-    "protocolVersion": 20,
+    "protocolVersion": 21,
     "petId": "pet-8d92...",
     "ownerId": "8d92...",
     "seq": 1843,

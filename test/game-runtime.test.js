@@ -45,6 +45,20 @@ test('network mock visitor reuses the production RunnerGame actor', () => {
   assert.doesNotMatch(source, /runnerPoint|runnerGrab/);
 });
 
+test('network mock slingshot uses the shared production motion lifecycle', () => {
+  const mockSource = fs.readFileSync(
+    path.join(__dirname, '..', 'scripts', 'mock-client.js'),
+    'utf8'
+  );
+  assert.match(mockSource, /require\('\.\.\/src\/engine\/scene\/physics'\)/);
+  assert.match(mockSource, /advanceSlingshotFlight\([\s\S]*?slingshotPhysics/);
+  assert.match(mockSource, /advanceSlingshotReturn\([\s\S]*?reaction\.anchor/);
+  assert.match(mockSource, /slingshotLaunchVelocity\(anchor, body\)/);
+  assert.match(mockSource, /now >= reaction\.until[\s\S]*?beginSlingshotFlight\(reaction, reaction\.space\)/);
+  assert.match(mockSource, /message\.event\.phase === 'stop'[\s\S]*?beginSlingshotFlight\(reaction, message\.event\.space\)/);
+  assert.doesNotMatch(mockSource, /SLING_LAUNCH_MULTIPLIER|Math\.pow\(0\.99/);
+});
+
 function localInput(game, control, phase = 'trigger') {
   return game.handleInput(
     { control, phase },

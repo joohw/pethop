@@ -89,4 +89,4 @@ v5 的一级动作是 `idle / walk / run / jump / hit / dizzy / sleep / interact
 
 运行时结构是 `Actor2D → SpriteNode + CollisionShape2D`：Sprite 不持有物理形状；`CollisionShape2D` 继承 Actor 的平移、旋转和缩放，再由轨道选择局部 shape。调试层绘制的网格、锚点和碰撞形状均为本地几何，绝不进入网络姿态。
 
-目录式 v4 和 atlas v3 继续兼容。v4 的逐帧 `collider` 会在加载时转换成内部轨道；新的 v5 包不能再把 `collider` 写进 `frames[*]`。此资源格式调整不修改联网协议：`PROTOCOL_VERSION` 保持为 20。
+目录式 v4 和 atlas v3 继续兼容。v4 的逐帧 `collider` 会在加载时转换成内部轨道；新的 v5 包不能再把 `collider` 写进 `frames[*]`。此资源格式调整本身不修改联网协议；当前 `PROTOCOL_VERSION = 21` 来自后续新增远程弹弓互动，与宠物包格式无关。
