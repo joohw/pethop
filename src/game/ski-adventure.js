@@ -552,13 +552,8 @@
         return;
       }
       if (this.sceneGrab) {
-        this.sceneGrab.elapsed += dt;
-        if (this.sceneGrab.elapsed >= 2) {
-          this.sceneGrab = null;
-        } else {
-          this.applySceneGrabPosition();
-          return;
-        }
+        this.applySceneGrabPosition();
+        return;
       }
       const area = this.viewport();
       this.elapsed += dt;

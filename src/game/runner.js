@@ -711,13 +711,8 @@
         return;
       }
       if (this.sceneGrab) {
-        this.sceneGrab.elapsed += dt;
-        if (this.sceneGrab.elapsed >= 2) {
-          this.sceneGrab = null;
-        } else {
-          this.applySceneGrabPosition();
-          return;
-        }
+        this.applySceneGrabPosition();
+        return;
       }
       this.elapsed += dt;
       this.score = Math.floor(this.elapsed * 10);

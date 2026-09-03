@@ -115,7 +115,6 @@
   const PUNCH_KNOCKBACK_DURATION = 0.34;
   const PUNCH_RETURN_SPEED = 72;
   const HEART_REACTION_DURATION = 1.15;
-  const REMOTE_GRAB_MAX_DURATION_MS = 2000;
   const REMOTE_SLINGSHOT_MAX_DURATION_MS = 5000;
   const REMOTE_GRAB_SEND_INTERVAL_MS = 50;
 
@@ -1440,7 +1439,7 @@
             action: event.action,
             actorPetId: event.actorPetId,
             grabId: event.grabId,
-            startedAt: performance.now(),
+            ...(event.action === 'slingshot' ? { startedAt: performance.now() } : {}),
             startSpace: event.space,
             space: event.space
           };
@@ -1571,14 +1570,14 @@
   function updateRemoteGrab(dt) {
     if (!remoteGrab) return false;
     const actor = remotePets.get(remoteGrab.actorPetId);
-    const maxDuration = remoteGrab.action === 'slingshot'
-      ? REMOTE_SLINGSHOT_MAX_DURATION_MS
-      : REMOTE_GRAB_MAX_DURATION_MS;
-    if (!actor || actor.presentationMode !== 'desktop' ||
-        performance.now() - remoteGrab.startedAt >= maxDuration) {
+    if (!actor || actor.presentationMode !== 'desktop') {
       return remoteGrab.action === 'slingshot'
-        ? finishReceivedRemoteSlingshot('remote-slingshot-timeout')
-        : finishReceivedRemoteGrab('remote-grab-timeout');
+        ? finishReceivedRemoteSlingshot('remote-slingshot-disconnected')
+        : finishReceivedRemoteGrab('remote-grab-disconnected');
+    }
+    if (remoteGrab.action === 'slingshot' &&
+        performance.now() - remoteGrab.startedAt >= REMOTE_SLINGSHOT_MAX_DURATION_MS) {
+      return finishReceivedRemoteSlingshot('remote-slingshot-timeout');
     }
     pet.prevX = pet.x;
     pet.prevY = pet.y;
@@ -2081,12 +2080,12 @@
     }
     releasedRemoteGrabPreview = null;
     sendRemoteGrabPhase('start');
-    remoteGrabTimer = setTimeout(
-      finishRemoteGrabGesture,
-      action === 'slingshot'
-        ? REMOTE_SLINGSHOT_MAX_DURATION_MS
-        : REMOTE_GRAB_MAX_DURATION_MS
-    );
+    if (action === 'slingshot') {
+      remoteGrabTimer = setTimeout(
+        finishRemoteGrabGesture,
+        REMOTE_SLINGSHOT_MAX_DURATION_MS
+      );
+    }
     syncPetCursor();
     return true;
   }

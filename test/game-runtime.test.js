@@ -885,6 +885,9 @@ test('runner and ski scene grabs use the exact world anchor and keep the release
     assert.equal(game.handleInput(start, { source: 'authority', petId: 'target' }), true);
     assert.equal(scenePose(game).transform.x, 940.5 + game.player.width * 0.25);
     assert.equal(scenePose(game).transform.y, 310.25 - game.player.height * 0.25);
+    for (let index = 0; index < 360; index += 1) game.step(1 / 120);
+    assert.equal(scenePose(game).transform.x, 940.5 + game.player.width * 0.25);
+    assert.equal(scenePose(game).transform.y, 310.25 - game.player.height * 0.25);
     assert.equal(game.handleInput({
       control: 'pet-grab',
       phase: 'stop',

@@ -56,8 +56,8 @@ test('hover and pointer input consult state capabilities before changing present
   assert.match(renderer, /capabilities\.pauseOnHover && interactionPoseActive\(\)/);
 });
 
-test('remote pet dragging uses a bounded grab gesture instead of a menu action', () => {
-  assert.match(renderer, /const REMOTE_GRAB_MAX_DURATION_MS = 2000/);
+test('remote pet dragging lasts until release instead of a time limit', () => {
+  assert.doesNotMatch(renderer, /REMOTE_GRAB_MAX_DURATION_MS/);
   assert.match(renderer, /beginRemoteGrab\(event, remote\)/);
   assert.match(renderer, /sendRemoteGrabPhase\('start'\)/);
   assert.match(renderer, /sendRemoteGrabPhase\('change'\)/);
@@ -66,6 +66,8 @@ test('remote pet dragging uses a bounded grab gesture instead of a menu action',
   assert.match(renderer, /gesture\.changePending = true/);
   assert.match(renderer, /setTimeout\(flushRemoteGrabChange, remaining\)/);
   assert.match(renderer, /function finishRemoteGrabGesture\(\)[\s\S]*?cancelPendingRemoteGrabChange\(\);[\s\S]*?sendRemoteGrabPhase\('stop'\)/);
+  assert.match(renderer, /if \(action === 'slingshot'\) \{\s*remoteGrabTimer = setTimeout/);
+  assert.doesNotMatch(renderer, /remote-grab-timeout/);
   assert.doesNotMatch(renderer, /function finishRemoteGrabGesture\(\)[\s\S]*?sendRemoteGrabPhase\('change'\);[\s\S]*?sendRemoteGrabPhase\('stop'\)/);
   assert.match(renderer, /function endPointer\(event\)[\s\S]*?updateRemoteGrabPoint\(event\.clientX, event\.clientY\);[\s\S]*?finishRemoteGrabGesture\(\)/);
   assert.match(renderer, /sendInteraction\(gesture\.targetPetId, gesture\.action,[\s\S]*?phase,[\s\S]*?space: gesture\.space/);

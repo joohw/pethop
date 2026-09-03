@@ -112,7 +112,7 @@ handleInput(input, {
 
 `ScenePetRegistry` 原生以 `petId` 管理参与者，并记录每只宠物当前按住的控制。瞬时 `trigger` 只记录为 `lastInput`，不会错误地保持为按下状态。具体场景决定相同输入的语义，例如 Runner 和滑雪可以为 `jump` 使用不同速度。
 
-通用输入可选携带 `targetPetId`。普通输入省略它并继续驱动发送者自己的 actor；针对其他宠物的交互由运行时在 authority 端按 `targetPetId` 路由到目标 actor，同时在 context 中保留 `sourcePetId`。Runner 和滑雪使用 `pet-grab + start/change/stop` 表示最长 2 秒的场景抓取，`data.x/y` 是素材锚点的场景世界坐标，`data.anchorU/anchorV` 是该锚点在逻辑 grid 内的归一化位置。renderer 必须先通过 camera 的 `canvasToWorld()` 反投影鼠标位置，抓取全程和最终 `stop` 都使用同一个素材锚点；场景不得接收桌面相对 UV。`stop` 后 authority 必须保持最终世界锚点，直到至少一份包含该落点且已结束抓取的 authority frame 或 checkpoint 发布完成，之后才恢复场景物理，避免首个确认帧已经偏离释放点。
+通用输入可选携带 `targetPetId`。普通输入省略它并继续驱动发送者自己的 actor；针对其他宠物的交互由运行时在 authority 端按 `targetPetId` 路由到目标 actor，同时在 context 中保留 `sourcePetId`。Runner 和滑雪使用 `pet-grab + start/change/stop` 表示持续到松开的场景抓取，`data.x/y` 是素材锚点的场景世界坐标，`data.anchorU/anchorV` 是该锚点在逻辑 grid 内的归一化位置。renderer 必须先通过 camera 的 `canvasToWorld()` 反投影鼠标位置，抓取全程和最终 `stop` 都使用同一个素材锚点；场景不得接收桌面相对 UV。`stop` 后 authority 必须保持最终世界锚点，直到至少一份包含该落点且已结束抓取的 authority frame 或 checkpoint 发布完成，之后才恢复场景物理，避免首个确认帧已经偏离释放点。
 
 未来成长系统不会把属性散落到各个场景注册表中。账号系统接入后，场景在创建或加入会话时获得宠物顶级成长状态的冻结只读快照，以及由版本化纯函数生成的派生值；结算通过账号服务提交，场景不能直接修改技能点、体重或生命周期统计。完整契约见 [PET_PROGRESSION.md](PET_PROGRESSION.md)。
 
