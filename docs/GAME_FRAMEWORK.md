@@ -8,7 +8,7 @@
 Electron / 菜单与 IPC
         │
         ▼
-GameModeRuntime
+SceneCoordinator（兼容别名：GameModeRuntime）
 ├── GameRegistry：gameId → 工厂
 ├── 会话：sessionId、authorityPetId、authorityEpoch、sceneTick
 ├── 主客户端：本机角色 + 每个远程参与者的权威模拟副本
@@ -64,9 +64,11 @@ registry.register('catch-ball', (options) => new CatchBallGame(options));
 
 `drawRemoteAccessory(context, remote)` 只绘制当前场景可从姿态派生的远端配件；例如滑雪场景在本地为远端宠物补画滑雪板。配件素材、Canvas 对象和独立坐标不得进入 `pet.pose`。
 
-运行时负责模式切换、会话 ID、本地事件序号、主客户端 epoch、按 `petId` 建立权威模拟副本、普通客户端的快照时间轴以及权威帧/检查点发布；具体游戏负责规则、模拟、状态导入导出与绘制。场景必须实现 `handleInput`，运行时不接受字符串动作，也不会回退调用旧的 `input(action)`。
+`SceneCoordinator` 负责唯一活动场景、`SceneContext`、会话 ID、本地事件序号、主客户端 epoch、按 `petId` 建立权威模拟副本、普通客户端的快照时间轴以及权威帧/检查点发布。`GameModeRuntime` 目前只是它的兼容导出名；具体游戏负责规则、模拟、状态导入导出与绘制。场景必须实现 `handleInput`，运行时不接受字符串动作，也不会回退调用旧的 `input(action)`。
 
 `default` 是特殊的常驻桌面场景：启动时不广播游戏会话，普通快照仍持续发布；弹弓也只改变桌面状态机，不产生 `session.start`。Runner、滑雪等特殊场景替换它，结束后再恢复它。已连接节点收到 Runner 或滑雪的 `session.start` 后只记录可加入会话，不切换本机场景；远端的场景 `pet.pose` 会把桌面副本标记为“游玩中”，但保持进入游戏前的桌面坐标，并通过共享游戏目录显示具体游戏名称。用户可从远端宠物右键菜单选择“一起玩”；renderer 会再次核对该宠物的 `gameId + sessionId` 与缓存的 `session.start` 一致，然后使用相同的 `gameId`、`sessionId` 和 `seed` 加入、应用已缓存的场景姿态并回复 `session.join`。如果两端几乎同时主动进入同一种游戏而产生了两个会话，节点按 `sessionId` 稳定排序并收敛到同一个会话；这只会迁移已经主动进入该游戏的客户端，不会把仍在桌面场景的客户端自动拉入。
+
+联网共享场景中的 `pet.pose` 只承担 Presence 和通用动作提示，不是第二条位置权威流。本机加入相同会话后，远端 actor 等待首个有效 authority frame/checkpoint 再原子显示；之后 owner pose 与桌面 snapshot 分别留在 Presence 和桌面副本缓存中，不能覆盖共享场景的位置。非联网场景仍可直接使用 owner pose。
 
 运行时传给游戏场景一个 `requestExit(reason)` 回调，Runner、滑雪等场景可在规则完成后主动退出。弹弓不经过该生命周期；它在速度衰减到停止阈值时直接由 `default` 状态机恢复桌面行为。
 
@@ -177,7 +179,7 @@ Runner 的 `playerState`、`scenePose` 与连续物理字段一起进入快照�
 }
 ```
 
-`PetNetworkManager` 为它补充 `eventId`、参与者身份和发送时间，再编码为 `game.event`。未来改用中心 WebSocket、HTTP 控制面或 WebRTC DataChannel 时，`GameModeRuntime` 只需替换 `publish/receive` 适配器。
+`PetNetworkManager` 为它补充 `eventId`、参与者身份和发送时间，再编码为 `game.event`。未来改用中心 WebSocket、HTTP 控制面或 WebRTC DataChannel 时，`SceneCoordinator` 只需替换 `publish/receive` 适配器。
 
 共享游戏使用四类权威事件：
 
@@ -210,7 +212,7 @@ class MyScene {
 }
 ```
 
-- `GameModeRuntime.resolveActorCollisions()` 只检查当前场景是否实现同名方法；不存在时返回空接触集合。
+- `SceneCoordinator.resolveActorCollisions()` 只检查当前场景是否实现同名方法；不存在时返回空接触集合。
 - 运行时不注册、持有或识别物理引擎，不定义 `solid`、碰撞组、掩码等通用物理字段，也不假设场景使用 Planck 或 Canvas physics。
 - 筛选候选角色、角色特性、碰撞层和求解方式都属于场景实现。需要这些概念的场景自行定义，不需要的场景不承担配置成本。
 - 默认桌面场景实现可选互撞钩子并调用 Canvas physics。Runner 与滑雪不实现该钩子；它们继续在自己的更新代码中直接调用 Planck 适配器处理地面、坡面和障碍物，因此玩家之间不会互撞。
@@ -254,7 +256,7 @@ Runner、滑雪等游戏不再手写 `publicPose()`。它们通过 `SceneAvatarB
 - `collider` 是 CollisionShape2D 使用的本地椭圆或多边形 shape 描述。开发模式的跨场景 overlay
   用它绘制角色碰撞范围；动画帧可切换该内容，但 Sprite 不持有运行时物理 shape。该对象不进入 `pet.pose`，缺省时按 `width/height` 推导。
 - 宠物 profile 的 `grid/anchor` 作为 sprite 原生几何进入同一个开发 overlay；场景不复制网格参数，也不把它们写入 `pet.pose`。
-- `GameModeRuntime.publicPose()` 统一读取 `sceneAvatar` 并补充 `sceneId` 和 `sessionId`；只有特殊的常驻桌面适配器保留 `publicPose()` 兼容入口。场景可通过 `publicCamera()` 让 Canvas engine 观察任意世界区域。
+- `SceneCoordinator.publicPose()` 统一读取 `sceneAvatar` 并补充 `sceneId` 和 `sessionId`；只有特殊的常驻桌面适配器保留 `publicPose()` 兼容入口。场景可通过 `publicCamera()` 让 Canvas engine 观察任意世界区域。
 - renderer 是唯一的 `pet.pose` 发布出口，负责调用当前场景坐标系统、节流和发送；具体游戏不接触网络消息或手工组装协议对象。
 - 场景姿态只有一个位置入口：渲染器调用当前场景的 `SceneCoordinateSystem`，把角色编码为场景原生 `transform`。Runner 与滑雪都直接使用世界坐标，camera 不进入网络坐标；`pet.pose` 不夹带默认桌面场景坐标。
 - renderer 还提供共享场景的屏外玩家指示层。只有同一 `sceneId + sessionId` 且角色从当前 camera 左侧或右侧完整离开世界边界时才显示；单纯上下越界不显示。头像固定在对应水平边缘内缩 48 DIP 的安全区，纵向位置按角色方向投影并限制在安全区内，保证 22 DIP 半径头像及描边不会被 Canvas 裁剪，距离由本机和远端角色的场景世界坐标计算。该表现不产生新消息、不修改远端 transform，也不进入 checkpoint。

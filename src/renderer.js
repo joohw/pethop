@@ -405,7 +405,7 @@
         })
     })
   );
-  const gameRuntime = new window.PetGameRuntime.GameModeRuntime({
+  const gameRuntime = new window.PetGameRuntime.SceneCoordinator({
     registry: gameRegistry,
     publish: (event) => {
       if (NETWORK_SYNCED_GAME_IDS.has(event.gameId)) {
@@ -988,7 +988,8 @@
   }
 
   function targetForRemote(remote) {
-    const sameSceneSession = remote.sceneTransform &&
+    const sameSceneSession = remote.presentationMode === 'scene' &&
+      remote.sceneTransform &&
       gameRuntime.active?.gameId === remote.sceneId &&
       gameRuntime.active?.sessionId === remote.sessionId;
     if (sameSceneSession) {
@@ -1321,14 +1322,20 @@
       );
       const grabStillActive = actor?.state?.sceneGrab?.grabId === preview.grabId;
       const transform = actor?.pose?.transform;
-      if (transform && !grabStillActive) {
+      if (transform) {
         const authoritative = gameRuntime.decodeRemoteTransform({
           sceneId: gameRuntime.active?.gameId,
           sessionId: gameRuntime.active?.sessionId,
           transform
         });
+        const confirmation = window.PetNetworkPrediction.evaluateSceneGrabConfirmation({
+          preview,
+          actor,
+          authoritativeTransform: authoritative
+        });
+        preview.authorityObserved = confirmation.observedByAuthority;
         const remote = remotePets.get(preview.targetPetId);
-        if (remote && authoritative) {
+        if (remote && authoritative && !grabStillActive && confirmation.confirmed) {
           remote.motionSamples = remote.motionSamples.slice(-1);
           remote.x = authoritative.x;
           remote.y = authoritative.y;
@@ -1991,7 +1998,8 @@
           grabId: remoteGrabGesture.grabId,
           point: { ...remoteGrabGesture.point },
           anchor: { ...remoteGrabGesture.anchor },
-          afterSceneTick: Number(remote?.authoritySceneTick) || -1
+          afterSceneTick: Number(remote?.authoritySceneTick) || -1,
+          authorityObserved: false
         }
       : {
           targetPetId: remoteGrabGesture.targetPetId,
@@ -3040,6 +3048,7 @@
     window.__petDebug.spriteLoaded = sprite.complete && sprite.naturalWidth > 0;
     window.__petDebug.state = fsm.state;
     window.__petDebug.sceneId = gameRuntime.active?.gameId || null;
+    window.__petDebug.sceneContext = gameRuntime.activeContext();
     window.__petDebug.transitionCount = fsm.transitionCount;
     window.__petDebug.launchObjectVisible = slingshotActive && isLaunchState(fsm.state);
     window.__petDebug.slingshotActive = slingshotActive;
@@ -3055,6 +3064,11 @@
       x: remote.x,
       y: remote.y,
       presentationMode: remote.presentationMode,
+      authoritySessionId: remote.authoritySessionId,
+      authoritySceneTick: remote.authoritySceneTick,
+      positionSource: remote.presentationMode === 'scene'
+        ? (remote.authoritySessionId ? 'authority-frame' : 'owner-pose')
+        : 'desktop-snapshot',
       scenePose: remote.scenePose || null,
       basePose: remote.basePose || null,
       animationName: remote.animationName || null,

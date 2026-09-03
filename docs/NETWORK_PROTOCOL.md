@@ -513,7 +513,7 @@ Runner actor `state.version: 4` 现在可选携带 `respawnOriginX`，固定记�
 
 Runner 的 `playerState` 继续保留在 actor state 中供校验、旧客户端、权威状态恢复和时间轴上的离散动作切换使用。`scenePose/basePose` 随 actor 快照选择动画，接收端宠物包仍独立推进具体图片帧；协议不传动画帧序号或云端播放时间。
 
-同一共享会话内，`pet.pose` 只是场景存在和通用动作信号；一旦收到 authority actor，远程角色位置由 `authority.frame/checkpoint` 接管，后续 owner `pet.pose` 不再覆盖它。默认桌面场景仍保持宠物所有者权威。
+对 Runner、滑雪等联网共享场景，`pet.pose` 只作为场景 Presence 和通用动作信号，不是位置 authority。本机加入相同 `sessionId` 后必须等待首个有效 `authority.frame/checkpoint` 才原子显示远端场景 actor，不会先用 owner pose 临时驱动位置。authority actor 接管后，后续 owner `pet.pose` 和同时到达的桌面 `pet.snapshot` 只更新 Presence、桌面隔离缓存与素材，不得覆盖当前场景位置。默认桌面场景仍保持宠物所有者权威。
 
 客户端只把游戏事件发送到当前选定的游戏服务器，不再向所有 P2P 出站连接复制。通过局域网设备连接时，连接目标的中继成为游戏服务器；若双方同时互连，则按稳定的设备 `userId` 选择一方，并主动关闭落选的冗余出站 WebSocket，避免同时停留在两个中继或形成两个场景权威源。没有远端游戏服务器时使用本机回环中继。
 
@@ -527,7 +527,7 @@ Runner 的 `playerState` 继续保留在 actor state 中供校验、旧客户端
 
 普通客户端立即把输入交给本机 `handleInput(input, { source: "local" })` 做预测。当前主客户端收到事件后按 `actorPetId` 找到对应权威模拟副本，通过 `queueAuthorityInput(input, targetTick, context)` 排入固定 tick；传输层不解释 `jump` 等具体控制。
 
-世界场景抓取使用 `control: "pet-grab"`：`start/change/stop` 的 `data` 都携带 `grabId + x + y + anchorU + anchorV`。`x/y` 是 camera 反投影后的素材锚点世界坐标，`anchorU/anchorV` 是锚点在逻辑 grid 内的归一化位置；`stop` 中的坐标是最终落点，权威 actor 必须用自身角色尺寸把该锚点还原为物理位置，再结束抓取。权威模拟在发布至少一份包含该精确落点且 `sceneGrab: null` 的 authority frame 或 checkpoint 前不得继续推进该 actor；接收端在确认期间也继续使用同一世界锚点，不得重新投影为 Canvas 坐标。输入同时携带目标 `targetPetId`，由场景运行时在主客户端路由到目标 actor。桌面 `pet.interaction/grab` 的显示器相对 `u/v` 不进入世界场景。
+世界场景抓取使用 `control: "pet-grab"`：`start/change/stop` 的 `data` 都携带 `grabId + x + y + anchorU + anchorV`。`x/y` 是 camera 反投影后的素材锚点世界坐标，`anchorU/anchorV` 是锚点在逻辑 grid 内的归一化位置；`stop` 中的坐标是最终落点，权威 actor 必须用自身角色尺寸把该锚点还原为物理位置，再结束抓取。权威模拟在发布至少一份包含该精确落点且 `sceneGrab: null` 的 authority frame 或 checkpoint 前不得继续推进该 actor；接收端在确认期间也继续使用同一世界锚点，不得重新投影为 Canvas 坐标。发起方不能仅因收到一个较新的无关帧就结束本地预测；必须先看到相同 `grabId` 被 authority 执行后释放，或确认权威 transform 与最终释放锚点一致。输入同时携带目标 `targetPetId`，由场景运行时在主客户端路由到目标 actor。桌面 `pet.interaction/grab` 的显示器相对 `u/v` 不进入世界场景。
 
 ## 内部 IPC 事件
 

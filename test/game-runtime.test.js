@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   GameModeRuntime,
+  SceneCoordinator,
   GameRegistry,
   RemoteScenePoseBuffer,
   SceneCoordinateSystem,
@@ -69,6 +70,41 @@ function localInput(game, control, phase = 'trigger') {
 function scenePose(game) {
   return game.sceneAvatar.snapshot();
 }
+
+test('scene coordinator exposes one explicit authority context for the active scene', () => {
+  assert.equal(GameModeRuntime, SceneCoordinator);
+  const registry = new GameRegistry();
+  registry.register('default', () => ({}));
+  registry.register('runner', () => ({}));
+  const runtime = new SceneCoordinator({ registry, localPetId: 'local-pet' });
+
+  runtime.start('default', { sessionId: 'desktop-default', announce: false });
+  assert.deepEqual(runtime.activeContext(), {
+    key: 'default:desktop-default',
+    sceneId: 'default',
+    sessionId: 'desktop-default',
+    authorityMode: 'owner',
+    authorityPetId: null,
+    authorityEpoch: 0,
+    lifecycle: 'active'
+  });
+
+  runtime.start('runner', {
+    sessionId: 'shared-runner',
+    authorityPetId: 'host-pet',
+    authorityEpoch: 3,
+    announce: false
+  });
+  assert.deepEqual(runtime.activeContext(), {
+    key: 'runner:shared-runner',
+    sceneId: 'runner',
+    sessionId: 'shared-runner',
+    authorityMode: 'session-host',
+    authorityPetId: 'host-pet',
+    authorityEpoch: 3,
+    lifecycle: 'active'
+  });
+});
 
 test('registry creates isolated game implementations', () => {
   const registry = new GameRegistry();

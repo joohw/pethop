@@ -16,6 +16,14 @@
   const MAX_EXTRAPOLATION_MS = 100;
   const MOTION_SAMPLE_LIMIT = 8;
 
+  function loadSceneContext() {
+    if (typeof globalThis !== 'undefined' && globalThis.PetSceneContext) {
+      return globalThis.PetSceneContext;
+    }
+    if (typeof require === 'function') return require('./engine/scene/context');
+    throw new Error('Scene context runtime is unavailable');
+  }
+
   function copySpace(space) {
     return space && typeof space === 'object' ? { ...space } : null;
   }
@@ -160,6 +168,7 @@
       getActiveScene,
       isSameSceneSession,
       isNetworkSyncedScene,
+      replicaStore = null,
       now = () => performance.now()
     }) {
       this.poseBuffer = poseBuffer;
@@ -176,22 +185,14 @@
       this.isNetworkSyncedScene = isNetworkSyncedScene;
       this.now = now;
       this.pets = new Map();
-      this.desktopSnapshots = new Map();
+      this.replicas = replicaStore || new (loadSceneContext().SceneReplicaStore)();
+      // Compatibility view for diagnostics and existing callers. The canonical
+      // owner-authoritative desktop replica is retained by SceneReplicaStore.
+      this.desktopSnapshots = this.replicas.desktop;
     }
 
     rememberDesktopSnapshot(snapshot) {
-      const previous = this.desktopSnapshots.get(snapshot.petId);
-      if (!previous || Number(snapshot.seq) > Number(previous.seq)) {
-        this.desktopSnapshots.set(snapshot.petId, {
-          ...snapshot,
-          ...(snapshot.asset ? {} : { asset: previous?.asset })
-        });
-      } else if (snapshot.asset) {
-        this.desktopSnapshots.set(snapshot.petId, {
-          ...previous,
-          asset: snapshot.asset
-        });
-      }
+      this.replicas.rememberDesktop(snapshot);
     }
 
     receive(snapshot, options = {}) {
@@ -201,10 +202,6 @@
         this.rememberDesktopSnapshot(snapshot);
       }
       const existing = this.pets.get(snapshot.petId);
-      const returningToDesktop = Boolean(
-        existing?.presentationMode === 'scene' && !snapshot.publicPose
-      );
-      const previousSequence = Number(existing?.seq);
       const expectedAssetHash = snapshot.assetHash || snapshot.asset?.hash || null;
       if (existing && expectedAssetHash &&
           expectedAssetHash !== existing.assetHash &&
@@ -214,6 +211,20 @@
         existing.statusLabel = SWITCHING_PET_STATUS;
         existing.statusExpiresAt = this.now() + SWITCHING_PET_STATUS_DURATION_MS;
       }
+      const activeScene = this.getActiveScene();
+      const authorityOwnsPresentation = !snapshot.publicPose && !options.force &&
+        activeScene?.gameId !== 'default' &&
+        existing?.authoritySessionId === activeScene?.sessionId &&
+        existing?.sceneId === activeScene?.gameId;
+      if (authorityOwnsPresentation) {
+        this.applyAsset(existing, snapshot.asset);
+        existing.lastSeen = this.now();
+        return true;
+      }
+      const returningToDesktop = Boolean(
+        existing?.presentationMode === 'scene' && !snapshot.publicPose
+      );
+      const previousSequence = Number(existing?.seq);
       if (existing) this.applyAsset(existing, snapshot.asset);
       if (existing && !options.force && Number(snapshot.seq) <= previousSequence) {
         return false;
@@ -385,12 +396,9 @@
         direction,
         scenePose: 'playing',
         basePose: 'idle',
-        transform: {
-          ...pose.transform,
-          direction,
-          rotation: 0,
-          opacity: 1
-        }
+        // Presence is rendered at the retained desktop replica. Do not let a
+        // scene transform enter the desktop motion timeline.
+        transform: null
       }, {
         force: Boolean(returningToDesktop || (existing &&
           (existing.sceneId !== pose.sceneId ||
@@ -402,7 +410,9 @@
       if (!remote || Number(remote.seq) !== Number(pose.seq)) return false;
       remote.sceneId = pose.sceneId;
       remote.sessionId = pose.sessionId;
-      remote.sceneTransform = { ...pose.transform };
+      // Presence keeps scene identity but never retains a competing position.
+      // The authoritative scene replica will provide its own transform.
+      remote.sceneTransform = null;
       remote.scenePose = pose.scenePose;
       remote.basePose = 'idle';
       remote.state = this.statePlaying;
@@ -414,7 +424,13 @@
 
     receivePose(pose) {
       if (!this.poseBuffer.update(pose)) return false;
+      this.replicas.rememberPresence(pose);
       if (this.isSameSceneSession(this.getActiveScene(), pose)) {
+        // A synchronized scene becomes visible atomically from its authority
+        // timeline. Owner poses advertise presence and animation only; allowing
+        // them to write position before the first authority frame creates a
+        // second position source and a visible snap during takeover.
+        if (this.isNetworkSyncedScene(pose.sceneId)) return true;
         const existing = this.pets.get(pose.petId);
         if (existing?.authoritySessionId === pose.sessionId) return true;
         return this.applyScenePose(pose);
@@ -438,6 +454,7 @@
       for (const actor of frame.actors) {
         const actorPose = actor?.pose;
         if (!actor || actor.petId === frame.localPetId || !actorPose?.transform) continue;
+        if (!this.replicas.rememberAuthorityActor(frame, actor)) continue;
         const existing = this.pets.get(actor.petId);
         const sequence = Math.max(
           Number(existing?.seq) || 0,
@@ -489,7 +506,7 @@
     }
 
     restoreDesktop(petId) {
-      const snapshot = this.desktopSnapshots.get(petId);
+      const snapshot = this.replicas.desktopSnapshot(petId);
       if (!snapshot) {
         this.pets.delete(petId);
         return false;
@@ -511,6 +528,7 @@
         (remote.sceneId === gameId && remote.sessionId === sessionId);
       if (!isCurrentPose || !isCurrentPresentation) return false;
       if (pose) this.poseBuffer.remove(petId);
+      this.replicas.removeScenePet(gameId, sessionId, petId);
       return this.restoreDesktop(petId);
     }
 
@@ -521,6 +539,7 @@
       }
       for (const pose of this.poseBuffer.all()) {
         if (this.isSameSceneSession(this.getActiveScene(), pose)) {
+          if (this.isNetworkSyncedScene(pose.sceneId)) continue;
           const existing = this.pets.get(pose.petId);
           if (existing?.authoritySessionId === pose.sessionId) continue;
           this.applyScenePose(pose);
@@ -648,13 +667,14 @@
 
     clearSession(gameId, sessionId) {
       this.poseBuffer.clearSession(gameId, sessionId);
+      this.replicas.clearSession(gameId, sessionId);
       this.sync();
     }
 
     remove(petId) {
       this.pets.delete(petId);
       this.poseBuffer.remove(petId);
-      this.desktopSnapshots.delete(petId);
+      this.replicas.remove(petId);
     }
 
     failAsset(petId, assetHash) {

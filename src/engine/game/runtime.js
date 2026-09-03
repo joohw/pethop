@@ -27,6 +27,14 @@
     throw new Error('Scene multiplayer runtime is unavailable');
   }
 
+  function loadSceneContext() {
+    if (typeof globalThis !== 'undefined' && globalThis.PetSceneContext) {
+      return globalThis.PetSceneContext;
+    }
+    if (typeof require === 'function') return require('../scene/context');
+    throw new Error('Scene context runtime is unavailable');
+  }
+
   function finiteNumber(value, fallback = 0) {
     const number = Number(value);
     return Number.isFinite(number) ? number : fallback;
@@ -291,7 +299,7 @@
     }
   }
 
-  class GameModeRuntime {
+  class SceneCoordinator {
     constructor({
       registry,
       publish = () => {},
@@ -325,6 +333,13 @@
       this.stop('replaced');
       const sessionId = options.sessionId || this.makeSessionId();
       const seed = Number.isInteger(options.seed) ? options.seed >>> 0 : randomSeed();
+      const sceneContextApi = loadSceneContext();
+      const context = sceneContextApi.createSceneContext({
+        sceneId: gameId,
+        sessionId,
+        authorityPetId: options.authorityPetId || this.localPetId,
+        authorityEpoch: Number(options.authorityEpoch) || 1
+      });
       const pets = new ScenePetRegistry();
       pets.ensure(this.localPetId, { local: true });
       const game = this.registry.create(gameId, {
@@ -341,6 +356,7 @@
         }
       });
       this.active = {
+        context,
         gameId,
         sessionId,
         seed,
@@ -390,6 +406,12 @@
     stop(reason = 'user-exit') {
       if (!this.active) return;
       const current = this.active;
+      if (current.context) {
+        current.context = {
+          ...current.context,
+          lifecycle: loadSceneContext().SceneLifecycle.LEAVING
+        };
+      }
       if (current.gameId !== 'default' &&
           reason !== 'remote-ended') {
         this.emit('session.end', { reason });
@@ -491,7 +513,25 @@
     }
 
     isAuthority() {
-      return Boolean(this.active && this.active.authorityPetId === this.localPetId);
+      if (!this.active) return false;
+      if (this.active.context?.authorityMode === loadSceneContext().AuthorityMode.OWNER) {
+        return true;
+      }
+      return this.active.authorityPetId === this.localPetId;
+    }
+
+    activeContext() {
+      return this.active?.context ? { ...this.active.context } : null;
+    }
+
+    syncContextAuthority() {
+      if (!this.active?.context ||
+          this.active.context.authorityMode === loadSceneContext().AuthorityMode.OWNER) return;
+      this.active.context = {
+        ...this.active.context,
+        authorityPetId: this.active.authorityPetId,
+        authorityEpoch: this.active.authorityEpoch
+      };
     }
 
     authorityEnvelope() {
@@ -873,6 +913,7 @@
           !event.payload?.authorityPetId) return false;
       this.active.authorityEpoch = epoch;
       this.active.authorityPetId = event.payload.authorityPetId;
+      this.syncContextAuthority();
       this.active.latestSceneTick = -1;
       this.active.participants = new Set(event.payload.participants || [
         this.localPetId,
@@ -1001,6 +1042,7 @@
         }
         this.active.authorityPetId = event.payload.authorityPetId;
         this.active.authorityEpoch = epoch;
+        this.syncContextAuthority();
         this.active.participants.add(event.payload.authorityPetId);
         if (authorityChanged && this.isAuthority()) {
           for (const petId of this.active.participants) {
@@ -1092,11 +1134,12 @@
   }
 
   return {
-    GameModeRuntime,
+    GameModeRuntime: SceneCoordinator,
     GameRegistry,
     InputPhase,
     RemoteScenePoseBuffer,
     SceneCoordinateSystem,
+    SceneCoordinator,
     SceneAvatarBinding,
     ScenePetRegistry,
     SessionState,

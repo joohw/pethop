@@ -833,7 +833,7 @@ test('sprite debug palette is the shared source for world and management preview
   });
 });
 
-test('remote presentation switches the same cached pose from desktop to the scene transform', () => {
+test('network scene presence waits for authority and desktop snapshots cannot steal presentation', () => {
   const poses = new Map();
   const poseBuffer = {
     update(pose) {
@@ -862,12 +862,16 @@ test('remote presentation switches the same cached pose from desktop to the scen
     defaultCollider: { radiusX: 40, radiusY: 40, offsetX: 0, offsetY: 0 },
     statePlaying: 'playing',
     basePoseForState: () => 'idle',
-    targetForRemote: (remote) => ({
-      x: sameSession(active, remote) ? remote.sceneTransform.x : remote.space.u * 100,
-      y: sameSession(active, remote) ? remote.sceneTransform.y : remote.space.v * 100,
-      vx: sameSession(active, remote) ? remote.sceneTransform.vx : 0,
-      vy: sameSession(active, remote) ? remote.sceneTransform.vy : 0
-    }),
+    targetForRemote: (remote) => {
+      const useSceneTransform = remote.presentationMode === 'scene' &&
+        sameSession(active, remote);
+      return {
+        x: useSceneTransform ? remote.sceneTransform.x : remote.space.u * 100,
+        y: useSceneTransform ? remote.sceneTransform.y : remote.space.v * 100,
+        vx: useSceneTransform ? remote.sceneTransform.vx : 0,
+        vy: useSceneTransform ? remote.sceneTransform.vy : 0
+      };
+    },
     applyAsset: () => false,
     getActiveScene: () => active,
     isSameSceneSession: sameSession,
@@ -911,10 +915,9 @@ test('remote presentation switches the same cached pose from desktop to the scen
   assert.equal(system.pets.get('pet-b').x, 10);
   active = { gameId: 'runner', sessionId: 'shared' };
   system.sync();
-  assert.equal(system.pets.get('pet-b').presentationMode, 'scene');
-  assert.equal(system.pets.get('pet-b').x, 80);
-  assert.equal(system.pets.get('pet-b').renderWidth, 62);
-  assert.equal(system.pets.get('pet-b').renderHeight, 68);
+  assert.equal(system.pets.get('pet-b').presentationMode, 'desktop');
+  assert.equal(system.pets.get('pet-b').x, 10);
+  assert.equal(system.visiblePets().has('pet-b'), false);
 
   assert.equal(system.receivePose({
     ...pose,
@@ -922,8 +925,8 @@ test('remote presentation switches the same cached pose from desktop to the scen
     transform: { ...pose.transform, x: 90, y: 60 }
   }), true);
   system.update(1 / 13);
-  assert.equal(system.pets.get('pet-b').x, 90);
-  assert.equal(system.pets.get('pet-b').y, 60);
+  assert.equal(system.pets.get('pet-b').x, 10);
+  assert.equal(system.pets.get('pet-b').y, 20);
 
   assert.equal(system.applyAuthorityFrame({
     gameId: 'runner',
@@ -945,6 +948,9 @@ test('remote presentation switches the same cached pose from desktop to the scen
   }), true);
   assert.equal(system.pets.get('pet-b').authoritySceneTick, 24);
   assert.equal(system.pets.get('pet-b').sceneTransform.x, 120);
+  assert.equal(system.pets.get('pet-b').presentationMode, 'scene');
+  assert.equal(system.pets.get('pet-b').renderWidth, 62);
+  assert.equal(system.pets.get('pet-b').renderHeight, 68);
   assert.deepEqual(system.pets.get('pet-b').sceneCollider,
     { radiusX: 25, radiusY: 29, offsetX: 1, offsetY: 2 });
   assert.equal(system.receivePose({
@@ -965,6 +971,8 @@ test('remote presentation switches the same cached pose from desktop to the scen
     assetHash: 'new-asset',
     space: { u: 0.2, v: 0.3 }
   }), true);
+  assert.equal(system.pets.get('pet-b').presentationMode, 'scene');
+  assert.equal(system.pets.get('pet-b').sceneTransform.x, 120);
   assert.equal(system.pets.get('pet-b').statusLabel, '正在切换宠物…');
   assert.equal(system.pets.get('pet-b').statusExpiresAt, 16000);
   assert.equal(system.leaveSession('pet-b', 'runner', 'shared'), true);
@@ -1087,13 +1095,13 @@ test('remote motion samples interpolate at render time and cap extrapolation', (
   assert.ok(Math.abs(extrapolated.transform.x - 440) < 1e-10);
 });
 
-test('remote scenes use the latest authoritative world transform without interpolation', () => {
+test('non-network scenes use the latest owner pose without interpolation', () => {
   let now = 1000;
   const system = createRemoteSystem({ now: () => now });
-  system.getActiveScene = () => ({ gameId: 'ski-adventure', sessionId: 'shared' });
+  system.getActiveScene = () => ({ gameId: 'photo-booth', sessionId: 'shared' });
   system.isSameSceneSession = (scene, value) =>
     scene.gameId === value.sceneId && scene.sessionId === value.sessionId;
-  system.isNetworkSyncedScene = (sceneId) => sceneId === 'ski-adventure';
+  system.isNetworkSyncedScene = () => false;
   system.sceneRenderSize = () => ({ width: 66, height: 68 });
   system.targetForRemote = (remote) => ({
     x: remote.sceneTransform.x,
@@ -1105,7 +1113,7 @@ test('remote scenes use the latest authoritative world transform without interpo
     petId: 'pet-b',
     ownerId: 'user-b',
     seq,
-    sceneId: 'ski-adventure',
+    sceneId: 'photo-booth',
     sessionId: 'shared',
     scenePose: 'ski-glide',
     basePose: 'run',
