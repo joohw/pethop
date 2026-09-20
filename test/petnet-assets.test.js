@@ -170,6 +170,28 @@ test('authenticated control API validates and stores an uploaded asset', async (
   }
 });
 
+test('asset upload surfaces Cloudflare quota errors and retry timing', async () => {
+  const image = testImage();
+  await assert.rejects(
+    uploadPetnetAsset({
+      serverUrl: 'https://api.pet-hop.online',
+      accessToken: 'session-token',
+      asset: image,
+      fetchImpl: async () => Response.json(
+        { error: 'daily-upload-quota-exceeded' },
+        { status: 429, headers: { 'retry-after': '120' } }
+      )
+    }),
+    (error) => {
+      assert.equal(error.message, '今日宠物素材上传额度已用完');
+      assert.equal(error.statusCode, 429);
+      assert.equal(error.code, 'daily-upload-quota-exceeded');
+      assert.equal(error.retryAfterSeconds, 120);
+      return true;
+    }
+  );
+});
+
 test('asset lookup treats an older control plane 404 as a cache miss', async () => {
   const server = http.createServer((_request, response) => {
     response.writeHead(404, { 'content-type': 'application/json' });

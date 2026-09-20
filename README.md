@@ -2,7 +2,7 @@
 
 一个运行在 Windows 10/11 和 macOS 上的 Electron 桌面宠物。它支持拖拽、弹弓发射、屏幕边缘与宠物间碰撞、自定义宠物图片，以及可信局域网内的多宠物互动。
 
-> Electron `main` 的默认联网方式仍是每个客户端同时充当 WebSocket 服务端和客户端。仓库另含可独立部署的临时内存房间服务器 MVP；它没有账号、持久房间、断线恢复或完整公网身份认证。
+> Electron `main` 的局域网模式仍是每个客户端同时充当 WebSocket 服务端和客户端。公网宠联网完全运行在 Cloudflare：独立 Worker 提供 API，每房间一个 Durable Object 提供 WebSocket 协调，R2 保存素材；Node.js 临时房间服务只保留为本地开发和协议互操作实现。生产域名固定为 `api.pet-hop.online`，当前登录仍不是正式账号认证。
 
 ## 当前能力
 
@@ -47,7 +47,7 @@ npm start
 npm run dev
 ```
 
-该命令启动 Vite 和 Electron，并默认连接线上宠联网控制面 `https://api.pet-hop.online`。桌面端只连接控制面；创建或加入房间时，控制面会选择健康房间节点并返回其绝对 WebSocket 地址。`npm run dev` 不再启动本地主服或本地房间服；需要开发服务端时，分别使用下方的 `npm run server` 和 `npm run room-server`。`ui/` 修改由 Vite 热更新，`src/`、`package.json` 或内置宠物资源修改后 Electron 会自动重启。
+该命令启动 Vite 和 Electron，并默认连接线上宠联网控制面 `https://api.pet-hop.online`。该域名由 Cloudflare Worker 按 `roomId` 路由到对应 Durable Object，并返回兼容的绝对 WebSocket 地址；桌面端不感知服务端拓扑。`npm run dev` 不会启动云端或本地房间服务；需要测试 Node.js 兼容服务时，分别使用下方的 `npm run server` 和 `npm run room-server`。`ui/` 修改由 Vite 热更新，`src/`、`package.json` 或内置宠物资源修改后 Electron 会自动重启。
 
 需要第二个真实客户端测试桌面交互时，可运行 `npm run mock:desktop`。该命令使用独立的临时 `userData` 和宠物身份，在不可见的 Electron `BrowserWindow` 中运行与正式桌宠相同的 preload、renderer、状态机、Canvas 物理和网络发布逻辑，并自动连接 `ws://127.0.0.1:17654`；主客户端会把它显示为远程宠物。可用 `npm run mock:desktop -- --id=beta --connect=ws://127.0.0.1:17654` 启动具名实例。它不创建托盘、管理中心、本地中继或自动发现，也不检查更新；结束命令即可关闭实例。
 
@@ -59,14 +59,14 @@ npm test
 npm run test:network
 ```
 
-仓库还包含可独立运行的宠联网控制面与临时房间节点 MVP：
+仓库还保留可独立运行的 Node.js 宠联网控制面与临时房间节点，仅用于本地联调和互操作测试：
 
 ```sh
 PETHOP_ROOM_SECRET="replace-with-at-least-32-bytes" npm run room-server
 PETHOP_CONTROL_SECRET="replace-with-at-least-32-bytes" npm run server
 ```
 
-控制面默认监听 `0.0.0.0:17000`，房间节点默认监听 `0.0.0.0:17001`。桌面端先登录控制面并上传当前宠物素材对象到 R2；创建房间时，控制面从上报健康状态的节点中选择荷载最低者，并返回该节点的绝对 WebSocket 地址，客户端不经控制面代理实时消息。每个临时房间最多容纳 16 个已完成握手的唯一宠物成员；房间最后一名成员退出 3 分钟后自动注销。管理界面不提供主服务器设置；正式版固定使用 `https://api.pet-hop.online`。开发环境可设置 `PETHOP_PETNET_CONTROL_SERVER_URL`，通过 `npm run dev` 启动时也可使用 `PETHOP_DEV_PETNET_CONTROL_URL=http://127.0.0.1:17000`。R2 运行变量和安全边界见 [`docs/EPHEMERAL_ROOM_SERVER.md`](docs/EPHEMERAL_ROOM_SERVER.md)。
+Node.js 控制面默认监听 `0.0.0.0:17000`，房间节点默认监听 `0.0.0.0:17001`，并继续支持节点调度与内存房间，但没有生产部署入口。Cloudflare Worker 的本地开发、Workers Builds 自动部署、R2/DO bindings、自定义域和 Cloudflare deployment 回滚方式见 [`docs/EPHEMERAL_ROOM_SERVER.md`](docs/EPHEMERAL_ROOM_SERVER.md)。管理界面不提供主服务器设置；正式版固定使用 `https://api.pet-hop.online`。开发环境可设置 `PETHOP_PETNET_CONTROL_SERVER_URL`，通过 `npm run dev` 启动时也可使用 `PETHOP_DEV_PETNET_CONTROL_URL=http://127.0.0.1:17000`。
 
 启动应用后：
 
@@ -165,7 +165,7 @@ Electron IPC
 
 连接建立后先发送 `hello`；宠联网的 `hello.asset` 和首次 `pet.snapshot.asset` 只携带 R2 `assetId`、SHA-256、MIME 与动画 profile，局域网则保留内联 Data URL。后续高频快照与姿态由中继合并为 `room.frame`。互动通过全部当前出站服务器连接立即发布 `pet.interaction`，再由服务器向房间广播；目标所有者应用远程拖拽或弹弓手势后持续发布权威快照，因此房间内所有玩家都能看到同一过程。断开后由主机发送 `pet.remove`。宠物所有者负责本机物理和状态机，接收端忽略批次中自己的回显，只映射其他宠物的坐标、插值和渲染。
 
-协议不包含房间、房间密码或玩家提交的完整角色属性。未来引入中心房间服务时，应把开房/加入等领域命令与 WebSocket、HTTP 等传输适配器分离，并由服务端验证密码和宠物归属。
+WebSocket 的七种外层消息不包含开房或密码命令；这些操作由宠联网 HTTP API 与房间 URL/票据处理。Cloudflare 和 Node.js 两种服务端实现都必须保持协议 v21，并由服务端验证房间密码。当前设备身份仍为客户端自报，正式账号上线后还需验证账号与 `petId` 的归属。
 
 ## 项目结构
 
@@ -182,12 +182,17 @@ src/
 │   ├── runner.js        固定步进的跳跃跑酷实现
 │   └── ski-adventure.js 固定步进的确定性雪坡、滑雪和障碍实现
 ├── screen-space.js      相对显示器活动范围与联机坐标映射
-├── network-manager.js   WebSocket v18 的通用中继、客户端、权威 lease 与校验
+├── network-manager.js   WebSocket v21 的通用中继、客户端、权威 lease 与校验
 ├── preload.js           桌宠覆盖层的安全 IPC 桥
 └── management-preload.js 管理中心的安全 IPC 桥
 ui/
 ├── src/App.svelte       管理中心应用壳与侧边导航
 └── src/routes/          网络、宠物属性、宠物包、详情和设置页面
+landing/                 Vinext 官网与独立 Cloudflare Worker 配置
+server/
+├── cloudflare/          Petnet API Worker、Durable Object 与 R2 binding
+├── main-server/         Node.js 兼容控制面
+└── room-server/         Node.js 兼容房间节点
 scripts/
 ├── dev.mjs              Vite 与 Electron 联合开发入口
 ├── desktop-mock.mjs     无 UI 的真实 Electron 桌宠客户端启动器
@@ -200,12 +205,12 @@ docs/                    架构、状态机、协议和发布文档
 ## 文档
 
 - [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md)：22 个宠物状态、转换条件和副作用。
-- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v18 消息与处理规则。
+- [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v21 消息与处理规则。
 - [`docs/GAME_FRAMEWORK.md`](docs/GAME_FRAMEWORK.md)：游戏模式分层、Runner 实现及联机扩展契约。
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：当前对等架构与未来中心房间服务方向。
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：局域网对等架构、Cloudflare 公网房间与服务边界。
 - [`docs/ROADMAP.md`](docs/ROADMAP.md)：pethop 产品化、公网互动、Steamworks 集成和 Steam 发售路线。
 - [`docs/TODO.md`](docs/TODO.md)：尚未实现的产品与技术事项。
-- [`docs/LANDING_DEPLOYMENT.md`](docs/LANDING_DEPLOYMENT.md)：落地页部署说明。
+- [`docs/LANDING_DEPLOYMENT.md`](docs/LANDING_DEPLOYMENT.md)：Vinext 官网的 Worker + Static Assets 自动部署与域名切换说明。
 - [`AGENTS.md`](AGENTS.md)：供 AI 编码代理使用的仓库约束和验证清单。
 
 ## 构建与发布

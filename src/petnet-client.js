@@ -16,8 +16,22 @@ const ERROR_MESSAGES = new Map([
   ['request-too-large', '请求内容过大'],
   ['login-required', '请先登录宠联网'],
   ['invalid-login', '宠联网登录身份无效'],
-  ['room-server-unavailable', '房间服务器暂时不可用']
+  ['room-server-unavailable', '房间服务器暂时不可用'],
+  ['rate-limit-exceeded', '操作过于频繁，请稍后再试'],
+  ['daily-upload-quota-exceeded', '今日宠物素材上传额度已用完'],
+  ['abuse-protection-unavailable', '宠联网保护服务暂时不可用']
 ]);
+
+function responseError(response, value, fallback) {
+  const error = new Error(ERROR_MESSAGES.get(value?.error) || fallback);
+  error.statusCode = response.status;
+  error.code = value?.error;
+  const retryAfterSeconds = Number(response.headers.get('retry-after'));
+  if (Number.isSafeInteger(retryAfterSeconds) && retryAfterSeconds > 0) {
+    error.retryAfterSeconds = retryAfterSeconds;
+  }
+  return error;
+}
 
 function normalizePetnetServerUrl(value) {
   const raw = String(value || '').trim();
@@ -101,12 +115,11 @@ async function requestJson(serverUrl, pathname, { method = 'GET', body, accessTo
     });
     const value = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const error = new Error(
-        ERROR_MESSAGES.get(value.error) || `宠联网请求失败（${response.status}）`
+      throw responseError(
+        response,
+        value,
+        `宠联网请求失败（${response.status}）`
       );
-      error.statusCode = response.status;
-      error.code = value.error;
-      throw error;
     }
     return value;
   } catch (error) {
@@ -209,7 +222,9 @@ async function uploadPetnetAsset({
       body: data
     });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(`宠物素材上传失败（${response.status}）`);
+    if (!response.ok) {
+      throw responseError(response, result, `宠物素材上传失败（${response.status}）`);
+    }
     const publicBaseUrl = normalizeAssetPublicBaseUrl(result.publicBaseUrl);
     if (result.hash !== hash || result.mimeType !== mimeType ||
         result.assetId !== assetObjectKey(hash, mimeType)) {

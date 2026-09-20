@@ -1,9 +1,15 @@
-const latestReleaseUrl =
-  "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/latest.txt";
+import { RELEASE_BASE_URL } from "../../../lib/releases";
+
+const latestReleaseUrl = `${RELEASE_BASE_URL}/latest.txt`;
 
 export async function GET() {
+  const abortController = new AbortController();
+  const timeout = setTimeout(() => abortController.abort(), 5_000);
   try {
-    const response = await fetch(latestReleaseUrl, { cache: "no-store" });
+    const response = await fetch(latestReleaseUrl, {
+      cache: "no-store",
+      signal: abortController.signal,
+    });
     const version = (await response.text()).trim();
 
     if (!response.ok || !/^v\d+\.\d+\.\d+$/.test(version)) {
@@ -16,5 +22,7 @@ export async function GET() {
     );
   } catch {
     return Response.json({ error: "Latest release is unavailable." }, { status: 502 });
+  } finally {
+    clearTimeout(timeout);
   }
 }

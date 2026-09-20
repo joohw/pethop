@@ -1,8 +1,8 @@
-# PetHop 局域网发现与 WebSocket 宠物事件协议 v18
+# PetHop 局域网发现与 WebSocket 宠物事件协议 v21
 
 本文记录 `src/network-manager.js` 当前实际接受和发送的协议。设备可通过 UDP 自动发现或由用户输入局域网地址，再使用 WebSocket 文本帧交换 JSON；WebSocket 协商压缩并把单连接 `maxPayload` 设为 14 MiB，以容纳 10 MiB 目录式宠物包 bundle 的 Base64 握手。解码后的素材仍单独执行 10 MiB/2 MiB 限制。
 
-独立的 `server/main-server/` 控制面负责登录、R2 素材上传、房间目录、节点状态采集和最低荷载调度，`server/room-server/` 房间节点通过 `/v1/rooms/{roomId}` 把同一套协议 v20 消息隔离到临时内存房间。无密码房间允许使用该裸地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位。协议 v16 把 Runner 静态障碍迁移为 `seed + world chunk` 的确定性世界；协议 v17 把 Runner 左右移动的世界速度、方向和按键保持状态纳入 actor state；协议 v18 加入角色自己的 Camera 换轨偏移与阵亡过渡起点；协议 v19 将世界场景抓取统一为素材 anchor 的世界坐标与 grid UV；协议 v20 要求桌面抓取的 `stop` 自带松手当刻的最终 `space`。v19 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`，不会进入兼容分支。
+公网部署由 `server/cloudflare/` 的 API Worker 接收登录、R2 素材和房间请求，并把 `/v1/rooms/{roomId}` 路由到与该 `roomId` 一一对应的 Durable Object；`server/main-server/` 与 `server/room-server/` 保留为本地开发和回滚用的 Node.js 兼容实现。两种实现都必须保持同一套协议 v21。无密码房间允许使用裸房间地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位。协议 v16 把 Runner 静态障碍迁移为 `seed + world chunk` 的确定性世界；协议 v17 把 Runner 左右移动的世界速度、方向和按键保持状态纳入 actor state；协议 v18 加入角色自己的 Camera 换轨偏移与阵亡过渡起点；协议 v19 将世界场景抓取统一为素材 anchor 的世界坐标与 grid UV；协议 v20 要求桌面抓取的 `stop` 自带松手当刻的最终 `space`；协议 v21 新增远程桌面弹弓的 `slingshot` 分阶段互动。v20 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`，不会进入兼容分支。
 
 ## 范围和信任模型
 
@@ -11,7 +11,7 @@
 - `PetRelayServer` 是无宠物身份的轻量中继，按 `petId` 分开保存素材、最后快照和场景姿态并向其他连接广播。
 - 服务机器上的宠物通过回环 WebSocket 作为普通客户端接入中继，不存在“服务端宠物”专用发布或素材回退路径。
 - 宠物所有者是状态和物理权威端。
-- 没有账号、令牌、房间、密码、TLS 强制或公网反作弊。
+- 局域网中继没有账号、令牌、房间、密码、TLS 强制或公网反作弊；宠联网的房间、密码和短期票据由 HTTP/房间服务处理，不新增 WebSocket 外层消息类型。
 - `userId`/`petId` 是本机首次启动生成并保存在 Electron `userData/network-identity.json` 的 UUID，不是经过认证的身份。
 
 ## 局域网自动发现
@@ -63,6 +63,8 @@ sequenceDiagram
 入站连接必须先发送有效 `hello`。无身份的连接发送其他消息会被忽略；协议版本或必要身份字段错误的 `hello` 会以关闭码 `1008` 和原因 `invalid-hello` 断开。桌面客户端收到该关闭原因后将它视为不可重试的通信协议不兼容错误，在管理中心提示用户让两端使用相同 `PROTOCOL_VERSION`；`package.json` 的应用补丁版本不参与握手校验。
 
 WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；心跳不新增 JSON 外层消息类型，也不改变协议版本。桌面端的宠联网和局域网出站连接共用同一个内存连接会话与退避重连流程：局域网自动发现连接优先采用最近广播的地址，局域网手动连接与无密码宠联网房间复用原地址，带密码房间重新签发票据；主动退出则取消对应重连。
+
+应用消息必须使用 UTF-8 JSON 文本帧。Cloudflare 房间收到二进制帧时以 `1003 text-json-required` 关闭，避免在运行时把大二进制消息缓冲后继续保持连接；文本帧另受 14 MiB 上限和各消息类型更小的结构/持久化上限约束。
 
 ## 消息外层
 
@@ -136,11 +138,13 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 强制检查：
 
 - `protocolVersion === 21`
-- `userId` 和 `petId` 是字符串
+- `userId` 必须是 1–100 字符的字符串；`petId` 必须匹配 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`。空 ID、超长 ID 或非法字符会以 `1008 invalid-hello` 拒绝，不能占用或绕过房间成员计数。
 
 协议 9 接受 pethop v5 动作 profile，并继续接受 v4 目录帧与 v3 atlas。协议 8 及更早客户端会在 `hello` 阶段被明确拒绝，不进行降级解析。
 
 `displayName` 会去除首尾空白并截断至 40 个字符。素材无效时不会拒绝握手，而是把素材记为 `null`。用户修改显示名称后，后续 `pet.snapshot` 或 `pet.pose` 可携带新名称；中继会更新该已认证连接的显示名称，并继续强制 `ownerId/petId` 与 `hello` 身份一致，因此无需新增消息类型或升级协议。
+
+Cloudflare 公网房间要求连接在 10 秒内完成合法 `hello`，且只向已认证连接广播。相同 `petId` 的新连接完成认证后，旧连接会收到 `1008 connection-replaced`；旧客户端把它视为终止错误而不继续重连。这样重连可替换旧 socket，同时成员数仍按唯一 `petId` 计算。
 
 本机宠物 ID 由应用创建并持久化，管理界面不提供修改入口。该 ID 不会随宠物包切换而变化。
 
@@ -251,7 +255,8 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 - 携带新素材的旧序号快照可以更新素材缓存和 `assetHash`，但不得回滚服务端或渲染端的坐标、状态、动画进度与场景 tick。
 - 接收端发现状态帧引用未知 `assetHash` 时保留旧皮肤并等待完整素材，不阻塞状态更新。
 - `hello.asset` 进入按 `petId` 隔离的服务端素材引用缓存。首次广播某只宠物时包含引用，后续高频广播移除 `asset`。
-- 宠联网连接前，客户端使用登录会话先调用控制面 `GET /v1/assets/{sha256}?mimeType=...`；仅在响应 `exists: false` 时调用 `PUT /v1/assets/{sha256}`。控制面重新计算上传内容哈希，并以不可变缓存头写入 R2；相同内容复用同一对象。房间节点只保留 CDN 引用，不接收和存储图片字节。
+- 宠联网连接前，客户端使用登录会话先调用控制面 `GET /v1/assets/{sha256}?mimeType=...`；仅在响应 `exists: false` 时调用 `PUT /v1/assets/{sha256}`。控制面重新计算上传内容哈希，并以不可变缓存头写入 R2；相同内容复用同一对象。Cloudflare 房间首次接受或切换 CDN 引用前会对对应 `assetId` 执行 R2 HEAD，不存在的引用会被剥离，不能污染房间资产清单；房间节点不接收和存储图片字节。
+- Cloudflare 控制面对登录、创建房间、获取密码票据、素材读写、房间状态/密码删除和 WebSocket 升级实施应用内限流。次数超限返回 HTTP `429` 与 `{"error":"rate-limit-exceeded"}`；UTC 日上传字节额度耗尽返回 `{"error":"daily-upload-quota-exceeded"}`；两者均带 `Retry-After`。权威限流服务不可用时返回 HTTP `503` 与 `{"error":"abuse-protection-unavailable"}`，不会绕过保护继续访问 R2 或房间 Durable Object。上传的实际 body 长度必须等于 `Content-Length`。这些是 HTTP/升级入口错误，不新增 WebSocket 外层消息，也不提升协议版本。
 - `setAsset()` 立即更新局域网素材；宠联网在 R2 上传完成后通过 `setPetnetAsset()` 使用最近快照广播一次引用。它的状态序号可以落后于场景姿态序号，因为接收端只应用其中的素材通道。
 - 新连接完成 `hello` 后，中继重放缓存状态时只从对应 `petId` 的素材缓存补齐一次 `asset`；不会从服务机器的本机配置回退，后续约 50 ms 的 `pet.pose` 不重复发送素材。
 
@@ -318,7 +323,8 @@ vy = velocityV × travel.height
 
 有效条件：
 
-- `eventId`、`targetPetId`、`actorPetId`、`actorOwnerId` 是字符串。
+- 整个 `event` 按 UTF-8 JSON 计不超过 4 KiB；`eventId` 是 1–100 字符的字符串。
+- `targetPetId` 与 `actorPetId` 必须匹配 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`；`actorOwnerId` 是 1–100 字符的字符串。
 - `action` 是 `punch`、`heart`、`grab` 或 `slingshot`。
 - `grab` 和 `slingshot` 都要求最长 100 字符的 `grabId`（兼容沿用的手势 ID 字段）以及 `start/change/stop` 阶段；三个阶段都必须携带 `u/v` 均在 `[0, 1]` 的 `space`。`change` 可以在发送前按 `grabId` 合并为最新值；`stop` 不可合并，并以松手事件当刻重新计算的 `space` 作为最终拉动点。
 - 入站发送者还必须满足 `actorOwnerId === hello.userId` 且 `actorPetId === hello.petId`。
@@ -453,8 +459,9 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 - `gameId` 匹配小写字母开头、最长 40 字符的稳定 ID。
 - `sessionId` 是 1–100 字符的字符串。
 - `seq` 是大于 0 的整数。
-- `actorPetId` 和 `actorOwnerId` 是字符串；入站连接必须与 `hello` 身份一致。
-- `payload` 必须是对象，序列化后不超过 64 KB。
+- `eventId` 是 1–100 字符的字符串；整个 `event` 按 UTF-8 JSON 计不超过 72 KiB。
+- `actorPetId` 必须匹配 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`，`actorOwnerId` 是 1–100 字符的字符串；入站连接必须与 `hello` 身份一致。
+- `payload` 必须是对象，按 UTF-8 JSON 计不超过 64 KiB。
 - `session.start` 必须携带 `seed`、`fixedHz: 120` 和规则对象。中继补充初始 `authorityPetId` 与 `authorityEpoch: 1`。
 - 除会话生命周期外的事件都必须携带当前 `authorityPetId + authorityEpoch`。客户端不得提交 `authority.change`。
 - `authority.frame`、`checkpoint` 和 `scene.event` 只能由当前主客户端发送，且 `sceneTick` 不得倒退。
@@ -560,16 +567,16 @@ WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
 
 ## 安全限制
 
-当前实现只能用于可信局域网：
+局域网监听实现只能用于可信局域网；公网房间入口还需要执行本节所列的同类安全约束：
 
 - 身份可自行声明，没有认证或授权。
-- `ws://` 明文可用且默认如此。
-- 没有消息速率限制、连接数限制或互动权限。
+- 局域网允许 `ws://` 明文；公网自定义域必须使用 `https://` / `wss://`。
+- 局域网没有消息速率限制或互动权限；公网入口仍需按账号、IP、房间和消息类型增加限流与配额。
 - 校验没有覆盖所有数值范围和状态枚举。
 - 图片虽限制格式和大小，但没有服务端重新编码。
 - 入站监听绑定 `0.0.0.0`。
 
-若实现中心房间服务器，应使用独立的领域命令/事件模型，再由 WebSocket、HTTP 或其他传输适配器编码；房间密码只传给验证接口并保存为强哈希，宠物角色应由服务端根据账号和 `petId` 验证，而不是相信客户端提交的完整属性。
+中心房间服务使用独立的 HTTP 控制面和 WebSocket 房间传输；房间密码只传给验证接口并保存为强哈希。当前登录仍以设备自报身份建立 API 边界，正式账号上线后，服务端应根据账号和 `petId` 验证宠物归属，而不是相信客户端提交的完整属性。
 
 ## 兼容性规则
 

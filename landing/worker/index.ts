@@ -1,16 +1,14 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+import {
+  RELEASE_BASE_URL,
+  RELEASE_FILES,
+  RELEASE_TAG_PATTERN,
+} from "../lib/releases";
 
-const RELEASE_BASE_URL =
-  "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop";
-const RELEASE_TAG_PATTERN = /^v(\d+\.\d+\.\d+)$/;
-const RELEASE_FILES = {
-  "/download/windows": (version: string) =>
-    `pethop-${version}-setup.exe`,
-  "/download/macos": (version: string) =>
-    `pethop-${version}-universal.dmg`,
-} as const;
+const DEPLOYMENT_HEADER_NAME = "x-pethop-deployment";
+const DEPLOYMENT_HEADER_VALUE = "cloudflare-worker-v1";
 
 interface Env {
   ASSETS?: Fetcher;
@@ -27,6 +25,16 @@ interface Env {
 interface ExecutionContext {
   waitUntil(promise: Promise<unknown>): void;
   passThroughOnException(): void;
+}
+
+function withDeploymentHeader(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set(DEPLOYMENT_HEADER_NAME, DEPLOYMENT_HEADER_VALUE);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 async function latestReleaseRedirect(pathname: string): Promise<Response> {
@@ -55,7 +63,12 @@ async function latestReleaseRedirect(pathname: string): Promise<Response> {
       307,
     );
   } catch (error) {
-    console.error("[pethop] Failed to resolve the latest desktop release", error);
+    console.error(
+      JSON.stringify({
+        message: "Failed to resolve the latest desktop release",
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
     return new Response("下载服务暂时不可用，请稍后重试。", {
       status: 503,
       headers: { "content-type": "text/plain; charset=utf-8" },
@@ -76,7 +89,7 @@ const worker = {
     const url = new URL(request.url);
 
     if (url.pathname in RELEASE_FILES) {
-      return latestReleaseRedirect(url.pathname);
+      return withDeploymentHeader(await latestReleaseRedirect(url.pathname));
     }
 
     if (url.pathname === "/_vinext/image") {
@@ -90,16 +103,16 @@ const worker = {
           }
         : undefined;
 
-      return handleImageOptimization(request, {
+      return withDeploymentHeader(await handleImageOptimization(request, {
         fetchAsset: (path) => {
           const assetRequest = new Request(new URL(path, request.url));
           return env.ASSETS?.fetch(assetRequest) ?? fetch(assetRequest);
         },
         transformImage,
-      });
+      }));
     }
 
-    return handler.fetch(request, env, ctx);
+    return withDeploymentHeader(await handler.fetch(request, env, ctx));
   },
 };
 

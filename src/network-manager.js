@@ -48,6 +48,8 @@ const ALLOWED_GAME_EVENTS = new Set([
 const SCENE_FIXED_HZ = 120;
 const MAX_SCENE_EVENT_LOG = 256;
 const MAX_GAME_EVENT_PAYLOAD_BYTES = 64 * 1024;
+const MAX_GAME_EVENT_BYTES = 72 * 1024;
+const MAX_INTERACTION_EVENT_BYTES = 4 * 1024;
 const INCOMPATIBLE_PROTOCOL_ERROR =
   '通信协议不兼容，请将两端 PetHop 更新到支持相同通信协议的版本';
 const ANIMATION_ROWS = new Map([
@@ -124,6 +126,23 @@ function parseWireMessage(raw) {
   } catch {
     return null;
   }
+}
+
+function serializedByteLength(value) {
+  try {
+    return Buffer.byteLength(JSON.stringify(value), 'utf8');
+  } catch {
+    return Infinity;
+  }
+}
+
+function validPetId(value) {
+  return typeof value === 'string' &&
+    /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
+}
+
+function validOwnerId(value) {
+  return typeof value === 'string' && value.length >= 1 && value.length <= 100;
 }
 
 function normalizeDisplayName(value, fallback = '远程用户') {
@@ -268,10 +287,12 @@ function validAssetReference(assetHash) {
 
 function validInteraction(event) {
   if (!event || typeof event.eventId !== 'string' ||
+    event.eventId.length < 1 || event.eventId.length > 100 ||
+    serializedByteLength(event) > MAX_INTERACTION_EVENT_BYTES ||
     !ALLOWED_INTERACTIONS.has(event.action) ||
-    typeof event.targetPetId !== 'string' ||
-    typeof event.actorPetId !== 'string' ||
-    typeof event.actorOwnerId !== 'string') return false;
+    !validPetId(event.targetPetId) ||
+    !validPetId(event.actorPetId) ||
+    !validOwnerId(event.actorOwnerId)) return false;
   if (event.action !== 'grab' && event.action !== 'slingshot') return true;
   if (typeof event.grabId !== 'string' || event.grabId.length < 1 ||
       event.grabId.length > 100 ||
@@ -286,6 +307,9 @@ function validInteraction(event) {
 function validGameEvent(event) {
   return event && typeof event === 'object' &&
     typeof event.eventId === 'string' &&
+    event.eventId.length > 0 &&
+    event.eventId.length <= 100 &&
+    serializedByteLength(event) <= MAX_GAME_EVENT_BYTES &&
     /^[a-z][a-z0-9-]{0,39}$/.test(event.gameId) &&
     typeof event.sessionId === 'string' &&
     event.sessionId.length > 0 &&
@@ -293,21 +317,19 @@ function validGameEvent(event) {
     Number.isInteger(Number(event.seq)) &&
     Number(event.seq) > 0 &&
     ALLOWED_GAME_EVENTS.has(event.kind) &&
-    typeof event.actorPetId === 'string' &&
-    typeof event.actorOwnerId === 'string' &&
+    validPetId(event.actorPetId) &&
+    validOwnerId(event.actorOwnerId) &&
     event.payload && (
       typeof event.payload === 'object' &&
       !Array.isArray(event.payload) &&
-      JSON.stringify(event.payload).length <= MAX_GAME_EVENT_PAYLOAD_BYTES
+      serializedByteLength(event.payload) <= MAX_GAME_EVENT_PAYLOAD_BYTES
     ) && validGameEventPayload(event.kind, event.payload);
 }
 
 function validAuthorityEnvelope(payload) {
   return Number.isInteger(Number(payload.authorityEpoch)) &&
     Number(payload.authorityEpoch) > 0 &&
-    typeof payload.authorityPetId === 'string' &&
-    payload.authorityPetId.length > 0 &&
-    payload.authorityPetId.length <= 100;
+    validPetId(payload.authorityPetId);
 }
 
 function validSceneCollider(collider) {
@@ -334,9 +356,9 @@ function validSceneCollider(collider) {
 function validAuthorityActor(actor) {
   const transform = actor?.pose?.transform;
   return actor && typeof actor === 'object' &&
-    typeof actor.petId === 'string' && actor.petId.length > 0 && actor.petId.length <= 100 &&
+    validPetId(actor.petId) &&
     (actor.ownerId === null || actor.ownerId === undefined ||
-      (typeof actor.ownerId === 'string' && actor.ownerId.length <= 100)) &&
+      validOwnerId(actor.ownerId)) &&
     Number.isInteger(Number(actor.ackClientSeq)) && Number(actor.ackClientSeq) >= 0 &&
     actor.state && typeof actor.state === 'object' && !Array.isArray(actor.state) &&
     actor.pose && typeof actor.pose === 'object' && !Array.isArray(actor.pose) &&
@@ -375,7 +397,7 @@ function validGameEventPayload(kind, payload) {
     return validAuthorityEnvelope(payload) &&
       Number.isInteger(Number(payload.sceneTick)) && Number(payload.sceneTick) >= 0 &&
       Array.isArray(payload.participants) && payload.participants.length <= 16 &&
-      payload.participants.every((petId) => typeof petId === 'string' && petId.length <= 100);
+      payload.participants.every(validPetId);
   }
   if (kind === 'authority.frame') {
     return validAuthorityEnvelope(payload) &&
@@ -637,8 +659,8 @@ class PetRelayServer {
   acceptHello(socket, message) {
     if (socket.meta.authenticated ||
         message.protocolVersion !== PROTOCOL_VERSION ||
-        typeof message.userId !== 'string' ||
-        typeof message.petId !== 'string') {
+        !validOwnerId(message.userId) ||
+        !validPetId(message.petId)) {
       socket.close(1008, 'invalid-hello');
       return;
     }
@@ -653,6 +675,12 @@ class PetRelayServer {
       petId: message.petId,
       displayName: normalizeDisplayName(message.displayName)
     };
+    for (const client of this.clients) {
+      if (client !== socket && isOpen(client) && client.meta?.authenticated &&
+          client.meta.petId === message.petId) {
+        client.close(1008, 'connection-replaced');
+      }
+    }
     if (validAsset(message.asset)) {
       this.assets.set(message.petId, message.asset);
     }
@@ -1770,6 +1798,12 @@ class PetNetworkManager extends EventEmitter {
           session.lastError = '房间已满（最多 16 人）';
           if (session.timer) clearTimeout(session.timer);
           session.timer = null;
+        } else if (code === 1008 && closeReason === 'connection-replaced') {
+          session.stopped = true;
+          session.reconnecting = false;
+          session.lastError = '此宠物已在另一条连接中上线';
+          if (session.timer) clearTimeout(session.timer);
+          session.timer = null;
         } else {
           this.scheduleRemoteReconnect(session, new Error(socket.lastError || '连接意外断开'));
         }
@@ -2325,6 +2359,11 @@ module.exports = {
   DISCOVERY_TYPE,
   ALLOWED_GAME_EVENTS,
   BASE_POSES,
+  MAX_GAME_EVENT_PAYLOAD_BYTES,
+  MAX_GAME_EVENT_BYTES,
+  MAX_INTERACTION_EVENT_BYTES,
+  validInteraction,
+  validGameEvent,
   normalizeUrl,
   isDisplayableLanAddress
 };

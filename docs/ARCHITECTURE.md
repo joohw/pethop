@@ -31,7 +31,7 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 
 桌宠透明覆盖层继续使用 `src/index.html` 和原生 Canvas，不参与管理界面的路由或构建。独立的管理窗口由 `src/main.js` 创建，并使用 `src/management-preload.js` 暴露经过白名单约束的网络与宠物包 IPC。
 
-管理界面位于 `ui/`，使用 Svelte 5、Vite 和 TypeScript，构建产物写入 `ui-dist/`。生产环境从本地构建产物加载；`npm run dev` 只启动 Vite 和 Electron，并连接 `https://api.pet-hop.online` 控制面。房间节点仍由控制面健康探测与调度，桌面端不保存节点目录。管理界面使用 Vite HMR；只有 `src/` 顶层的主进程、preload、桌宠 renderer、HTML 或 CSS 代码变化时才自动重启 Electron，资源、配置和运行时缓存变化不会触发重启。当前使用 Hash Router，以确保打包后的 `file://` 页面无需额外服务器也能直接访问：
+管理界面位于 `ui/`，使用 Svelte 5、Vite 和 TypeScript，构建产物写入 `ui-dist/`。生产环境从本地构建产物加载；`npm run dev` 只启动 Vite 和 Electron，并连接 `https://api.pet-hop.online` 控制面。Cloudflare Worker 把房间路由到对应的 Durable Object，并通过兼容的绝对 WebSocket 地址隐藏服务端拓扑，桌面端不保存节点目录。Node.js 控制面与房间节点仅用于本地协议互操作测试。管理界面使用 Vite HMR；只有 `src/` 顶层的主进程、preload、桌宠 renderer、HTML 或 CSS 代码变化时才自动重启 Electron，资源、配置和运行时缓存变化不会触发重启。当前使用 Hash Router，以确保打包后的 `file://` 页面无需额外服务器也能直接访问：
 
 - `#/petnet`：宠联网临时房间的创建、加入和连接状态；完整房间 WebSocket 地址直连入口仅在开发模式显示。
 - `#/lan`：局域网发现与附近设备连接。
@@ -65,29 +65,41 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 
 跨场景系统必须在引擎公共 update 阶段推进。例如远程姿态插值不能放进 `default` 场景，否则进入 Runner 或滑雪后会停止更新。场景分支只负责合成与发布策略，不拥有桌面物理和协议解析。
 
-## 当前已实现：临时房间服务器 MVP
+## 公网托管：两个独立的 Cloudflare Worker
 
-`server/main-server/` 是默认监听 `17000` 的控制面：签发设备会话、校验并上传 R2 素材、维护内存房间目录、定期采集房间节点荷载，并从 `PETHOP_ROOM_SERVER_URLS` 配置的健康节点中选择荷载最低者。`server/room-server/` 是默认监听 `17001` 的房间数据面，按 `roomId` 创建相互隔离的 `PetRelayServer`，并通过 `/healthz` 提供房间数、连接数、待加入房间数，以及消息/字节计数和速率、合帧数、背压丢帧数、事件循环延迟、CPU 与内存指标。控制面返回具体节点的绝对 WebSocket 地址，实时消息不经过控制面。Electron 自带的 LAN 中继仍使用 `17654`，renderer 和 preload 不承担任何宠联网服务器职责。
+公网部署拆成两个互不耦合的发布单元，而不是把官网、API 和长连接放进同一个 Worker：
 
-打包后的桌面客户端固定使用 `https://api.pet-hop.online` 作为控制面根地址。管理界面不展示或保存控制面设置；开发环境可通过 `PETHOP_PETNET_CONTROL_SERVER_URL` 注入测试控制面，未设置时同样使用线上地址。`npm run dev` 还接受便于本地启动的 `PETHOP_DEV_PETNET_CONTROL_URL`，并把它传给 Electron。当前生产部署以 `http://<房间公网 IPv4>:<端口>` 注册房间节点，使创建和加入响应返回对应的 `ws://` 直连地址，不要求房间域名。根域 `pet-hop.online` 保留给官网；房间节点取得域名和证书后再升级为 `https://` / `wss://`。
+- `landing/` 是 Vinext 全栈站点，由独立的 `pethop-landing` Worker 与 Workers Static Assets 托管 `pet-hop.online`。`www` 若启用需另配 custom domain 或重定向规则。邀请页、下载重定向和版本查询需要服务端路由，因此不迁成纯静态 Cloudflare Pages 项目。
+- `server/cloudflare/` 是独立的 `pethop-backend` API Worker，通过 `api.pet-hop.online` 提供登录、素材、房间 HTTP API 和 WebSocket 升级。它不承载官网静态资源。
+- 每个 `roomId` 通过 Durable Object namespace 映射到唯一的房间对象。该对象串行处理成员、单调序列、latest-wins 合帧、互动、游戏 authority/checkpoint/event tail，并使用 WebSocket Hibernation 在空闲时释放计算实例而不主动断开客户端。
+- 宠物 bundle/atlas 继续通过 R2 binding 按 SHA-256 内容寻址。图片字节不进入高频 WebSocket 消息。
 
-桌面端与中继端都会定期发送 WebSocket ping 并要求 pong；超时连接会被强制终止。局域网和宠联网出站连接共用主进程中的单一远端连接会话与退避重连流程，连接类型只提供可选的地址刷新策略。每个宠联网房间最多容纳 16 个完成 `hello` 的唯一 `petId`；房间节点在最后一条连接关闭后默认保留 3 分钟空房窗口。中继对普通状态快照和姿态执行 latest-wins，并将同一 50 ms 窗口内的最新状态合为 `room.frame`。共享游戏的 `input`、`authority.frame`、`checkpoint`、`scene.event` 和 `authority.change` 可靠即时转发：主客户端以 120 Hz 执行模拟、约 20 Hz 发布 actor 帧、每秒发布 checkpoint。房间服务只校验 authority epoch/tick 和缓存恢复流，不执行游戏物理或规则代码。
+```mermaid
+flowchart LR
+  Browser[浏览器] --> Landing[Landing Worker + Static Assets]
+  Electron[Electron 客户端] -->|HTTPS API / WSS| API[Petnet API Worker]
+  API --> R2[(R2 素材)]
+  API -->|IP / 用户 / 房间配额| Guards[AbuseGuard DO namespace]
+  API -->|roomId| Rooms[Durable Objects namespace]
+  Rooms --> R1[Room DO A]
+  Rooms --> R2DO[Room DO B]
+```
 
-桌面端先以现有设备身份调用控制面的登录接口换取短期签名会话，再按 SHA-256 查询当前宠物素材是否已存在，仅在缺失时上传。对象键由 SHA-256 和 MIME 唯一派生并设置一年不可变缓存；四个内置宠物在控制面部署阶段由 workflow 预上传。加入响应会返回房间内当前素材清单，主进程并行下载、按 MIME 限制大小并复核哈希，再写入 `userData/petnet-assets`；当前素材准备和房间素材预取都完成后才建立 WebSocket。已加入房间后下载新成员或新宠物素材时，主进程通过受限 IPC 向 renderer 发布字节进度，远程宠物头顶显示实时百分比，完成素材解码后自动清除。客户端只信任控制面登录或素材接口返回的 R2 public base。创建接口支持可选房间密码：无密码房间允许裸 WebSocket 地址直接加入；带密码房间只保留带盐 scrypt 哈希，并为通过验证的客户端签发短期 HMAC 连接票据。控制面目录和节点房间当前都在内存中，尚无故障恢复；详细运行方式和安全边界见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)。
+两个 Worker 从同一仓库独立部署。`pethop-backend` 通过 Cloudflare 原生 Workers Builds 连接 `joohw/pethop`，以 `main` 为生产分支、`/server/cloudflare` 为根目录，依次运行 `npm run check && npm test` 和 `npm run deploy`；官网使用自己的发布配置。Cloudflare 账号、运行时 secrets 和自定义域切换见 [EPHEMERAL_ROOM_SERVER.md](EPHEMERAL_ROOM_SERVER.md)，官网发布见 [LANDING_DEPLOYMENT.md](LANDING_DEPLOYMENT.md)。
+
+打包后的桌面客户端固定使用 `https://api.pet-hop.online`，因此只要 Cloudflare Worker 保持现有 HTTP 响应与 `/v1/rooms/{roomId}` WebSocket 路径兼容，DNS/custom-domain 切换不要求桌面端发版。所有公网地址使用 `https://` / `wss://`。Electron 自带的 LAN 中继仍使用 `17654`，renderer 和 preload 不承担任何宠联网服务器职责。
+
+桌面端和房间协调器保持协议 v21。每个房间最多容纳 16 个完成 `hello` 的唯一 `petId`；普通状态快照和姿态按 50 ms 窗口 latest-wins 合为 `room.frame`，可靠互动和游戏事件即时转发。Cloudflare 房间将实时广播与持久化解耦：普通高频状态最长约 2 秒写一次检查点，素材变更、会话生命周期、checkpoint、authority 迁移与断开清理立即持久化。共享游戏仍由主客户端以 120 Hz 执行模拟、约 20 Hz 发布 actor 帧、每秒发布 checkpoint；服务端只校验 authority epoch/tick 和保存恢复流，不执行游戏物理或规则代码。
+
+桌面端先以现有设备身份换取短期签名会话，再按 SHA-256 查询当前宠物素材，仅在缺失时上传。加入响应返回当前素材清单，主进程下载、限制大小、复核哈希并写入 `userData/petnet-assets`，素材准备完成后才建立 WebSocket。创建接口支持可选房间密码；密码验证与短期票据由 API/房间对象处理，明文密码不进入邀请链接或 WebSocket 消息。登录、创建、密码票据、素材读写、房间状态/密码删除和 WebSocket 升级先经过按 location 的快速限流，再由按 HMAC(IP)、会话用户或房间分片的 SQLite `AbuseGuard` Durable Object 执行全局一致的分钟/日硬配额；这个 namespace 与实时房间 namespace 隔离，不进入 WebSocket 状态帧热路径。
+
+### Node.js 兼容实现
+
+`server/main-server/` 和 `server/room-server/` 只保留为本地开发与协议互操作测试实现。前者默认监听 `17000`，签发设备会话、上传 R2、维护内存目录并调度节点；后者默认监听 `17001`，按 `roomId` 创建内存 `PetRelayServer`。它们的房间和目录会随进程重启丢失，不是 Cloudflare 生产拓扑的一部分，也没有生产部署 workflow。
 
 ## 公网后续演进
 
-产品进入公网阶段后，采用中心化 WebSocket 房间服务，不让普通用户直接暴露端口，也不把桌面画面传到网络。
-
-推荐实现为：
-
-- Electron 客户端负责本地物理、动画、屏幕边界、宠物碰撞和最终渲染。
-- 每对情侣、同事或小组对应一个 `roomId`。
-- 每个房间有一个有序的 WebSocket 协调单元，负责身份、在线状态、序列号、状态转发和断线恢复。
-- 服务端在 MVP 阶段不逐帧模拟物理，只验证和转发状态快照。
-- 图片不放进高频 WebSocket 消息；当前 R2 内容寻址与客户端本地缓存已经实现。后续只需把同一契约迁移到新的房间基础设施。
-
-Cloudflare Durable Objects 的模型与此很贴合：一个 Durable Object 可以对应一个房间，串行协调多个客户端，并使用 WebSocket Hibernation 在空闲时休眠而不断开连接。
+Cloudflare 部署解决房间协调、连接托管、素材存储和控制面基础限流，但不会自动补齐正式账号、反作弊、WebSocket 消息级防滥用或可信游戏结果。应用内限流在 Worker 启动后才执行，仍需费用告警，并可在边缘 WAF 增加前置保护。后续应加入账号与宠物归属验证、连接/消息限流、滥用审计和房间级可观测性。若未来加入语音、大文件或更高频双人小游戏，可保留中心 WebSocket 做身份和信令，再为特定房间协商 WebRTC。
 
 参考：
 
@@ -159,12 +171,12 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 
 ### 宠物包与握手
 
-网络协议版本 8 在宠联网的 `hello.asset` 中传递 pethop v4 ZIP bundle 或兼容 v3 atlas 的 R2 内容引用。v4 `profile` 描述带逐帧 ellipse/凸 polygon 的独立动画帧与声明式状态转换；可信局域网仍可内联 Data URL。v7 及更早连接会在 `hello` 阶段被拒绝。弹弓视觉由 `default` 根据一级动画、状态和位置派生，不属于角色素材：
+网络协议版本 21 在宠联网的 `hello.asset` 中传递 pethop v4 ZIP bundle 或兼容 v3 atlas 的 R2 内容引用。v4 `profile` 描述带逐帧 ellipse/凸 polygon 的独立动画帧与声明式状态转换；可信局域网仍可内联 Data URL。v20 及更早连接会在 `hello` 阶段被拒绝。弹弓视觉由 `default` 根据一级动画、状态和位置派生，不属于角色素材：
 
 ```json
 {
   "type": "hello",
-  "protocolVersion": 18,
+  "protocolVersion": 21,
   "userId": "user_xxx",
   "petId": "pet_xxx",
   "displayName": "示例用户",
@@ -199,7 +211,7 @@ WebRTC DataChannel 可以作为未来选项，但第一版不值得优先：
 ```json
 {
   "type": "pet.snapshot",
-  "protocolVersion": 18,
+  "protocolVersion": 21,
   "roomId": "room_xxx",
   "petId": "pet_xxx",
   "ownerId": "user_xxx",

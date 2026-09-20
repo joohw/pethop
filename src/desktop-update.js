@@ -8,7 +8,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { URL } = require('node:url');
 
-const DEFAULT_DOWNLOAD_ROOT = 'https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop';
+const DEFAULT_DOWNLOAD_ROOT = 'https://assets.pet-hop.online/desktop';
 const DEFAULT_LATEST_URL = `${DEFAULT_DOWNLOAD_ROOT}/latest.txt`;
 
 function normalizeVersion(value) {

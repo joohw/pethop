@@ -6,7 +6,7 @@ async function render(pathname = "/") {
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
 
-  return worker.fetch(
+  const response = await worker.fetch(
     new Request(`http://localhost${pathname}`, {
       headers: { accept: "text/html" },
     }),
@@ -20,6 +20,12 @@ async function render(pathname = "/") {
       passThroughOnException() {},
     },
   );
+
+  assert.equal(
+    response.headers.get("x-pethop-deployment"),
+    "cloudflare-worker-v1",
+  );
+  return response;
 }
 
 test("server-renders the pethop product landing page", async () => {
@@ -58,7 +64,9 @@ test("server-renders the pethop product landing page", async () => {
   assert.match(html, /下载推荐版本/);
   assert.match(html, /Windows/);
   assert.match(html, /macOS/);
-  assert.match(html, /desktop\/v2\.0\.9\/pethop-2\.0\.9-setup\.exe/);
+  assert.match(html, /href="\/download\/windows"/);
+  assert.match(html, /href="\/download\/macos"/);
+  assert.doesNotMatch(html, /src:\s*url\([A-Za-z]:[\\/]/i);
   assert.doesNotMatch(html, /AngryOwlPet-2\.0\.2/);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton/i);
 });
@@ -111,18 +119,18 @@ test("redirects stable download links to the latest immutable release", async ()
     assert.equal(windowsResponse.status, 307);
     assert.equal(
       windowsResponse.headers.get("location"),
-      "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/v2.0.9/pethop-2.0.9-setup.exe",
+      "https://assets.pet-hop.online/desktop/v2.0.9/pethop-2.0.9-setup.exe",
     );
 
     const macResponse = await render("/download/macos");
     assert.equal(macResponse.status, 307);
     assert.equal(
       macResponse.headers.get("location"),
-      "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/v2.0.9/pethop-2.0.9-universal.dmg",
+      "https://assets.pet-hop.online/desktop/v2.0.9/pethop-2.0.9-universal.dmg",
     );
     assert.deepEqual(requestedUrls, [
-      "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/latest.txt",
-      "https://pub-6a2d895a3508474aa8f58e7d4f3fedf5.r2.dev/desktop/latest.txt",
+      "https://assets.pet-hop.online/desktop/latest.txt",
+      "https://assets.pet-hop.online/desktop/latest.txt",
     ]);
   } finally {
     globalThis.fetch = originalFetch;

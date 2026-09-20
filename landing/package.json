@@ -9,12 +9,17 @@
     "dev": "vinext dev",
     "build": "vinext build",
     "start": "vinext start",
+    "check:compat": "vinext check",
+    "check:cloudflare": "npm run lint && npm test && npm run check:compat && wrangler deploy --dry-run --config dist/server/wrangler.json",
+    "deploy": "npm run build && wrangler deploy --config dist/server/wrangler.json",
+    "smoke": "node scripts/smoke.mjs",
     "test": "npm run build && node --test tests/rendered-html.test.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
     "drizzle-orm": "0.45.2",
+    "geist": "1.7.2",
     "next": "16.2.6",
     "react": "19.2.6",
     "react-dom": "19.2.6"
