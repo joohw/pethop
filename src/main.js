@@ -49,7 +49,6 @@ const {
   parseRoomDeepLink,
   roomInviteUrl
 } = require('./deep-link');
-const { gameLabel, isNetworkGame } = require('./game-catalog');
 const {
   MAX_ATLAS_BYTES,
   bundlePetPackage,
@@ -234,7 +233,6 @@ function virtualDesktopBounds() {
     width: right - left,
     height: bottom - top,
     developmentMode: !app.isPackaged,
-    simulatedPlayersEnabled: process.env.PETHOP_ENABLE_SIMULATED_PLAYERS === '1',
     selectedDisplayId: selectedDisplay.id,
     primary: {
       x: primary.x - left,
@@ -1162,9 +1160,6 @@ function createNetworkManager() {
     }
     forwardRemotePet('network:remote-pet', pet);
   });
-  networkManager.on('remote-pet-pose', (pose) => {
-    forwardRemotePet('network:remote-pet-pose', pose);
-  });
   networkManager.on('remote-pet-removed', (petId) => {
     remoteDisplayAssignments.delete(petId);
     remoteAssetRequests.delete(petId);
@@ -1176,11 +1171,6 @@ function createNetworkManager() {
         ...event,
         targetLocal: event.targetPetId === networkManager.identity.petId
       });
-    }
-  });
-  networkManager.on('game-event', (event) => {
-    if (overlay && !overlay.isDestroyed()) {
-      overlay.webContents.send('network:game-event', event);
     }
   });
   networkManager.on('status', (status) => {
@@ -1393,11 +1383,6 @@ function createOverlay() {
               !state.ballisticFlight ||
               state.skillPromptPresent) {
             throw new Error('Renderer did not initialize the desktop pet');
-          }
-          const games = gameMenuItems();
-          if (games.length !== 2 ||
-              games.some((item) => item.label.includes('弹弓'))) {
-            throw new Error('Slingshot leaked into the game submenu');
           }
           if (petContextMenuItems().some((item) => item.label === '弹弓')) {
             throw new Error('Slingshot should be selected as a desktop interaction');
@@ -1886,19 +1871,6 @@ function desktopUpdateMenuItem() {
   };
 }
 
-function gameMenuItems() {
-  return [
-    {
-      label: '开始跳跃模式',
-      click: () => overlay.webContents.send('pet-command', 'game:runner:start')
-    },
-    {
-      label: '开始滑雪大冒险',
-      click: () => overlay.webContents.send('pet-command', 'game:ski-adventure:start')
-    }
-  ];
-}
-
 function exitRoomMenuItem(manager = networkManager) {
   if (!manager?.hasActiveRoomConnection()) return null;
   return {
@@ -1910,10 +1882,6 @@ function exitRoomMenuItem(manager = networkManager) {
 function petContextMenuItems() {
   const exitRoomItem = exitRoomMenuItem();
   return [
-    {
-      label: '小游戏',
-      submenu: gameMenuItems()
-    },
     {
       label: `切换宠物（当前：${petProfile?.name || '默认宠物'}）`,
       submenu: petSwitchMenuItems()
@@ -1939,10 +1907,6 @@ function trayMenuItems() {
     ...(displays.length > 1
       ? [{ label: '切换显示器', submenu: displayMenuItems() }]
       : []),
-    {
-      label: '小游戏',
-      submenu: gameMenuItems()
-    },
     { label: '宠联网', click: () => showManagementWindow('/petnet') },
     { label: '设置', click: () => showManagementWindow('/settings') },
     { type: 'separator' },
@@ -1969,12 +1933,6 @@ ipcMain.on('update:open-management', (event) => {
   showManagementWindow('/settings', { confirmDesktopUpdate: true });
 });
 
-ipcMain.on('game-input-mode', (_event, active) => {
-  if (!overlay || overlay.isDestroyed()) return;
-  if (Boolean(active)) overlay.focus();
-  else overlay.blur();
-});
-
 ipcMain.on('show-pet-menu', () => {
   const menu = Menu.buildFromTemplate(petContextMenuItems());
   menu.popup({ window: overlay });
@@ -1982,14 +1940,10 @@ ipcMain.on('show-pet-menu', () => {
 
 ipcMain.on('show-remote-pet-menu', (_event, target) => {
   if (!target || typeof target !== 'object') return;
-  const { targetPetId, gameId, sessionId } = target;
+  const { targetPetId } = target;
   if (typeof targetPetId !== 'string' ||
       !targetPetId ||
       targetPetId.length > 100) return;
-  const joinableGame = isNetworkGame(gameId) &&
-    typeof sessionId === 'string' &&
-    sessionId.length > 0 &&
-    sessionId.length <= 100;
   const interact = (action) => {
     if (overlay && !overlay.isDestroyed()) {
       overlay.webContents.send('remote-interaction-command', { targetPetId, action });
@@ -1997,27 +1951,6 @@ ipcMain.on('show-remote-pet-menu', (_event, target) => {
   };
   const exitRoomItem = exitRoomMenuItem();
   const template = [
-    ...(joinableGame
-      ? [
-          {
-            label: `正在玩：${gameLabel(gameId)}`,
-            enabled: false
-          },
-          {
-            label: `🎮 一起玩 ${gameLabel(gameId)}`,
-            click: () => {
-              if (overlay && !overlay.isDestroyed()) {
-                overlay.webContents.send('remote-game-command', {
-                  targetPetId,
-                  gameId,
-                  sessionId
-                });
-              }
-            }
-          },
-          { type: 'separator' }
-        ]
-      : []),
     { label: '🔨 锤一下', click: () => interact('punch') },
     { label: '❤️ 送爱心', click: () => interact('heart') },
     ...(exitRoomItem ? [{ type: 'separator' }, exitRoomItem] : [])
@@ -2033,20 +1966,8 @@ ipcMain.on('network:pet-snapshot', (_event, snapshot) => {
   networkManager?.updateLocalPet(snapshot);
 });
 
-ipcMain.on('network:pet-pose', (_event, pose) => {
-  networkManager?.updateLocalPose(pose);
-});
-
-ipcMain.on('network:clear-pet-pose', () => {
-  networkManager?.clearLocalPose();
-});
-
 ipcMain.on('network:send-interaction', (_event, targetPetId, action, payload) => {
   networkManager?.sendInteraction(targetPetId, action, payload);
-});
-
-ipcMain.on('network:send-game-event', (_event, gameEvent) => {
-  networkManager?.sendGameEvent(gameEvent);
 });
 
 ipcMain.handle('app:get-version', () => app.getVersion());

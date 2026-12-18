@@ -39,7 +39,7 @@ npm start
 | 管理中心的菜单、房间页或宠物列表不对 | [管理界面](ui/src/App.svelte) |
 | 透明窗口误挡鼠标，或者宠物移到另一块屏幕后错位 | [桌宠渲染入口](src/renderer.js) 和 [显示器坐标测试](test/screen-space.test.js) |
 | 导入包后动作缺帧、锚点偏移 | [宠物包 v5](docs/PET_PACKAGE_V5.md) 和 [素材测试](test/pet-assets.test.js) |
-| 串门、退房或从游戏回桌面时出现重复宠物 | [网络管理](src/network-manager.js)、[场景测试](test/scene-context.test.js) 和 [设计说明](DESIGN.md) |
+| 串门、退房或断线重连时出现重复宠物 | [网络管理](src/network-manager.js)、[场景测试](test/scene-context.test.js) 和 [设计说明](DESIGN.md) |
 | 消息格式、校验或中继行为 | [网络协议](docs/NETWORK_PROTOCOL.md) 和 [网络协议测试](test/network-discovery.test.js) |
 
 例如，宠物在第二块屏上拖不动，先记录两块屏的排列和缩放，看看问题是只发生在桌面，还是进房后也发生。这样比从所有 Electron、Canvas 和 WebSocket 文件里同时找原因快。改到系统窗口和多屏行为时，自动测试能帮你锁住坐标算法，但不能替代在真实桌面上拖一次。
@@ -74,6 +74,6 @@ UI、透明窗口、拖拽或多屏问题，用受影响的系统实测，并记
 - 目标分支是 `dev`，不是 `main`。
 - 复现步骤、改动内容和未测平台。
 - 已运行的检查命令及结果。
-- 涉及协议、状态、宠物包或游戏框架时，列出同步更新的文档与测试。
+- 涉及协议、状态或宠物包时，列出同步更新的文档与测试。
 
 普通贡献不用改版本号、打标签或碰生产发布。源代码遵循 [AGPL-3.0-only](LICENSE)；贡献图片或声音时请给出来源和允许再分发的依据，[现有素材说明](ASSET-NOTICE.md) 不会自动覆盖新素材。

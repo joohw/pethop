@@ -13,8 +13,8 @@ The persistent owner-authoritative scene representing pets on physical displays 
 _Avoid_: Main scene, lobby
 
 **Shared Game Session**:
-One identified occurrence of a non-desktop scene whose participants share rules, world state, and an authority epoch.
-_Avoid_: Room, minigame mode
+Historical term for a non-desktop shared scene. The current desktop release does not ship playable mini-games; the transport layer keeps `game.event` envelope compatibility for future scene extensions.
+_Avoid_: Room
 
 **Scene Context**:
 The identity, lifecycle, and authority policy of the single scene currently active on a client.

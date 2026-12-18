@@ -11,11 +11,8 @@ const {
   advanceSlingshotReturn,
   slingshotLaunchVelocity
 } = require('../src/engine/scene/physics');
-globalThis.PetGamePhysics = require('../src/engine/game/physics');
-const { RunnerGame } = require('../src/game/runner');
 
 const targetUrl = process.argv[2] || 'ws://127.0.0.1:17654';
-const runnerMode = process.argv.includes('--runner');
 const stationaryMode = process.argv.includes('--stationary');
 const MOCK_TRAVEL_WIDTH = 1920;
 const MOCK_TRAVEL_HEIGHT = 1080;
@@ -64,30 +61,7 @@ let sequence = 0;
 let timer = null;
 let reaction = null;
 let settledGrabSpace = null;
-let gameSequence = 0;
-let scenePoseSequence = 0;
-let runnerSessionId = `mock-runner-${crypto.randomUUID()}`;
-let runnerJoined = false;
-let runnerLastUpdatedAt = Date.now();
-let runnerGame = createRunnerGame();
 const startedAt = Date.now();
-
-function createRunnerGame() {
-  const game = new RunnerGame({
-    seed: 42,
-    sessionId: runnerSessionId,
-    viewport: () => ({ x: 0, y: 0, width: 1280, height: 720 }),
-    authorityReplica: true
-  });
-  game.start();
-  game.configureSimulation({ worldX: 420, obstacleCollisions: false });
-  return game;
-}
-
-function resetRunnerGame() {
-  runnerGame = createRunnerGame();
-  runnerLastUpdatedAt = Date.now();
-}
 
 function send(message) {
   if (socket.readyState === WebSocket.OPEN) {
@@ -237,76 +211,6 @@ function sendSnapshot() {
   });
 }
 
-function runnerActorRecord() {
-  const pose = runnerGame.sceneAvatar.snapshot();
-  const state = runnerGame.exportActorState();
-  if (!Number.isFinite(state.respawnCameraVelocity)) {
-    throw new Error('Runner actor state is missing respawnCameraVelocity');
-  }
-  return {
-    petId,
-    ownerId: userId,
-    ackClientSeq: 0,
-    state,
-    pose: {
-      scenePose: pose.scenePose,
-      basePose: pose.basePose,
-      transform: runnerGame.coordinates.encode(pose.transform),
-      collider: { ...pose.collider }
-    }
-  };
-}
-
-function sendGameEvent(kind, payload) {
-  send({
-    type: 'game.event',
-    event: {
-      eventId: crypto.randomUUID(),
-      gameId: 'runner',
-      sessionId: runnerSessionId,
-      seq: ++gameSequence,
-      kind,
-      actorPetId: petId,
-      actorOwnerId: userId,
-      sentAt: Date.now(),
-      payload
-    }
-  });
-}
-
-function sendRunnerPose(actor = runnerActorRecord()) {
-  send({
-    type: 'pet.pose',
-    pose: {
-      petId,
-      ownerId: userId,
-      seq: ++scenePoseSequence,
-      sceneId: 'runner',
-      sessionId: runnerSessionId,
-      state: 'playing',
-      scenePose: actor.pose.scenePose,
-      basePose: actor.pose.basePose,
-      transform: actor.pose.transform
-    }
-  });
-}
-
-function sendRunnerFrame() {
-  if (!runnerMode || !runnerJoined) return;
-  const now = Date.now();
-  runnerGame.update(Math.min(0.1, Math.max(0, now - runnerLastUpdatedAt) / 1000));
-  runnerLastUpdatedAt = now;
-  const actor = runnerActorRecord();
-  sendRunnerPose(actor);
-  sendGameEvent('authority.frame', {
-    authorityPetId: petId,
-    authorityEpoch: 1,
-    sceneTick: actor.state.sceneTick,
-    actors: [actor]
-  });
-  runnerGame.releaseSceneGrabAfterPublish();
-}
-
 socket.on('open', () => {
   send({
     type: 'hello',
@@ -317,49 +221,15 @@ socket.on('open', () => {
     asset
   });
   sendSnapshot();
-  if (runnerMode) {
-    sendGameEvent('session.start', {
-      seed: 42,
-      fixedHz: 120,
-      rules: { ...runnerGame.rules(), mock: true }
-    });
-    sendRunnerPose();
-  }
   timer = setInterval(() => {
     sendSnapshot();
-    if (runnerMode) sendRunnerFrame();
-  }, runnerMode ? 50 : 100);
+  }, 100);
   process.stdout.write(`MOCK_CLIENT_CONNECTED ${targetUrl} ${petId}\n`);
 });
 
 socket.on('message', (raw) => {
   try {
     const message = JSON.parse(raw.toString('utf8'));
-    if (runnerMode && message.type === 'game.event') {
-      const event = message.event;
-      if (event?.gameId === 'runner' && event.kind === 'session.start' &&
-          event.actorPetId !== petId && event.sessionId !== runnerSessionId) {
-        runnerSessionId = event.sessionId;
-        runnerJoined = true;
-        resetRunnerGame();
-        sendGameEvent('session.join', {});
-        sendRunnerPose();
-      }
-      if (event?.gameId === 'runner' && event.sessionId === runnerSessionId) {
-        if (event.kind === 'session.join') {
-          runnerJoined = true;
-          resetRunnerGame();
-        } else if (event.kind === 'input' &&
-            event.payload?.targetPetId === petId &&
-            event.payload.control === 'pet-grab') {
-          runnerGame.handleInput(event.payload, {
-            source: 'authority',
-            petId,
-            sourcePetId: event.actorPetId
-          });
-        }
-      }
-    }
     if (message.type === 'pet.interaction' && message.event?.targetPetId === petId) {
       if (message.event.action === 'heart') {
         reaction = { action: 'heart', until: Date.now() + 1200 };

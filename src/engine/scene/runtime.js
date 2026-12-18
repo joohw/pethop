@@ -1,7 +1,7 @@
 (function exposeGameRuntime(root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  if (root) root.PetGameRuntime = api;
+  if (root) root.PetSceneRuntime = api;
 })(typeof window !== 'undefined' ? window : null, () => {
   'use strict';
 

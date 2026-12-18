@@ -36,10 +36,10 @@ function pose(sequence, x) {
     petId: 'local',
     ownerId: 'local',
     seq: sequence,
-    sceneId: 'ski-adventure',
+    sceneId: 'test-scene',
     sessionId: 'pose-smoke',
     state: 'playing',
-    scenePose: 'ski-jump-rise',
+    scenePose: 'test-pose-rise',
     basePose: 'jump',
     transform: {
       x,
@@ -64,7 +64,7 @@ function authorityActor(manager, sceneTick) {
     ackClientSeq: 0,
     state: { version: 1, sceneTick, respawnCameraVelocity: 300 },
     pose: {
-      scenePose: 'ski-ground',
+      scenePose: 'test-pose-ground',
       basePose: 'run',
       transform: pose(1, 3040).transform,
       collider: { radiusX: 24, radiusY: 28, offsetX: 0, offsetY: 2 }
@@ -370,18 +370,18 @@ async function main() {
 
     const gameEventSeenByBeta = waitFor((done) => {
       beta.on('game-event', (event) => {
-        if (event.sessionId === 'runner-smoke') done(event);
+        if (event.sessionId === 'game-smoke') done(event);
       });
     });
     assert.equal(alpha.sendGameEvent({
-      gameId: 'runner',
-      sessionId: 'runner-smoke',
+      gameId: 'test-game',
+      sessionId: 'game-smoke',
       seq: 1,
       kind: 'session.start',
       payload: { seed: 71642, fixedHz: 120, rules: {} }
     }), true);
     const gameEvent = await gameEventSeenByBeta;
-    assert.equal(gameEvent.gameId, 'runner');
+    assert.equal(gameEvent.gameId, 'test-game');
     assert.equal(gameEvent.payload.seed, 71642);
 
     const poseSeenByBeta = waitFor((done) => {
@@ -391,7 +391,7 @@ async function main() {
     });
     assert.equal(alpha.updateLocalPose(pose(3, 14400)), true);
     const receivedPose = await poseSeenByBeta;
-    assert.equal(receivedPose.scenePose, 'ski-jump-rise');
+    assert.equal(receivedPose.scenePose, 'test-pose-rise');
     assert.equal(receivedPose.basePose, 'jump');
     assert.equal(receivedPose.state, 'playing');
     assert.equal('space' in receivedPose, false);
@@ -407,14 +407,14 @@ async function main() {
     await waitUntil(() => poseOnlyHost.gameServerSocket()?.readyState === 1);
     assert.equal(poseOnlyHost.updateLocalPose(pose(1, 0.2)), true);
     assert.equal(poseOnlyHost.sendGameEvent({
-      gameId: 'ski-adventure',
+      gameId: 'test-game',
       sessionId: 'late-session',
       seq: 1,
       kind: 'session.start',
       payload: { seed: 20260729, fixedHz: 120, rules: {} }
     }), true);
     assert.equal(poseOnlyHost.sendGameEvent({
-      gameId: 'ski-adventure',
+      gameId: 'test-game',
       sessionId: 'late-session',
       seq: 2,
       kind: 'checkpoint',
@@ -467,33 +467,33 @@ async function main() {
     );
     assert.equal(poseOnlyHost.activeSceneStates.size, 1);
     assert.equal(lateClient.sendGameEvent({
-      gameId: 'ski-adventure',
+      gameId: 'test-game',
       sessionId: 'late-session',
       seq: 1,
       kind: 'session.join',
       payload: {}
     }), true);
     await waitUntil(() => poseOnlyHost.relayServer.gameSessionParticipants
-      .get('ski-adventure')?.has(lateClient.identity.petId));
+      .get('test-game')?.has(lateClient.identity.petId));
     assert.equal(poseOnlyHost.sendGameEvent({
-      gameId: 'ski-adventure',
+      gameId: 'test-game',
       sessionId: 'late-session',
       seq: 3,
       kind: 'session.end',
       payload: { reason: 'creator-left' }
     }), true);
     assert.equal(
-      poseOnlyHost.relayServer.activeGameSessions.has('ski-adventure'),
+      poseOnlyHost.relayServer.activeGameSessions.has('test-game'),
       true
     );
     assert.equal(lateClient.sendGameEvent({
-      gameId: 'ski-adventure',
+      gameId: 'test-game',
       sessionId: 'late-session',
       seq: 2,
       kind: 'session.end',
       payload: { reason: 'last-player-left' }
     }), true);
-    await waitUntil(() => !poseOnlyHost.relayServer.activeGameSessions.has('ski-adventure'));
+    await waitUntil(() => !poseOnlyHost.relayServer.activeGameSessions.has('test-game'));
     assert.equal(poseOnlyHost.relayServer.activeGameSessions.size, 0);
     assert.equal(poseOnlyHost.relayServer.activeSceneStates.size, 0);
 

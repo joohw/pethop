@@ -12,7 +12,7 @@
 - [ ] `npm run build:ui`
 - [ ] `npm run test:network`（联网改动）
 - [ ] `npm run check:cloudflare` / `npm run test:cloudflare`（后端改动）
-- [ ] 已同步协议、状态机、宠物包、游戏框架或用户文档
+- [ ] 已同步协议、状态机、宠物包或用户文档
 
 ## 兼容性与风险
 

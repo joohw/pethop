@@ -12,7 +12,6 @@
 
 - [宠物状态机](STATE_MACHINE.md)：状态枚举、状态组、转换来源、渲染及网络语义。
 - [联网事件协议](NETWORK_PROTOCOL.md)：WebSocket v21 当前消息格式、校验、路由和限制。
-- [游戏模式框架](GAME_FRAMEWORK.md)：独立游戏会话、Runner 实现和联机演进接口。
 
 ## 宠物包与数据格式
 
@@ -24,7 +23,6 @@
 ## 架构与路线
 
 - [架构](ARCHITECTURE.md)：当前 Electron/P2P、Cloudflare Petnet 与服务边界。
-- [场景与宠物本体解耦开发计划](SCENE_DECOUPLING_PLAN.md)：Scene/Pet Core 目标边界、迁移阶段、场景包安全和多人复活模型。
 - [产品与发行路线图](ROADMAP.md)：产品化、公网房间、Steamworks 集成和发售阶段。
 - [TODO](TODO.md)：尚未实现的产品与技术事项。
 
