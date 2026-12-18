@@ -3,7 +3,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { pathToFileURL } = require('node:url');
 
-const desktopProtocol = require('../src/network-manager');
+const desktopProtocol = require('../src/network-protocol');
 
 async function loadWorkerProtocol() {
   return import(pathToFileURL(path.join(

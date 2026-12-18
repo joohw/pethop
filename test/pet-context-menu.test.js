@@ -5,7 +5,7 @@ const test = require('node:test');
 
 const mainSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
 const menuStart = mainSource.indexOf('function petContextMenuItems()');
-const menuEnd = mainSource.indexOf("\nipcMain.on('pointer-mode'", menuStart);
+const menuEnd = mainSource.indexOf("\nlisten(ipcMain, 'pointer-mode'", menuStart);
 const petContextMenu = mainSource.slice(menuStart, menuEnd);
 
 test('pet context menu groups package management above networking without import duplication', () => {

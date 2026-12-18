@@ -20,17 +20,8 @@ declare global {
         options?: { fallbackDataUrl?: string; showCollider?: boolean }
       ): SpritePreviewFrame;
     };
-    pethopClient: {
-      invoke(method: string, payload?: unknown): Promise<{
-        ok: boolean;
-        value?: unknown;
-        error?: string;
-      }>;
-      snapshot(): Promise<{ version?: string; [key: string]: unknown }>;
-      subscribe(callback: (snapshot: unknown) => void): () => void;
-      on(topic: string, callback: (payload: any) => void): () => void;
-      pathForFile(file: File): string;
-    };
+    pethopClient: import('./types').Client;
+    petClient: import('./types').Client;
   }
 }
 

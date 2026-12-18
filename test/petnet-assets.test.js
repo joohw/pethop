@@ -10,7 +10,7 @@ const {
   IMMUTABLE_CACHE_CONTROL,
   R2AssetStore
 } = require('../server/main-server/r2-asset-store');
-const { PetNetworkManager } = require('../src/network-manager');
+const { PetNetworkClient } = require('../src/network-client');
 const {
   assetObjectKey,
   contentAddressedAsset,
@@ -367,7 +367,7 @@ test('petnet sockets receive only an R2 reference while LAN keeps inline assets'
     mimeType: image.mimeType,
     assetId: assetObjectKey(image.hash, image.mimeType)
   };
-  const network = new PetNetworkManager({
+  const network = new PetNetworkClient({
     identity: { userId: 'owner-a', petId: 'pet-a', displayName: 'Alpha' },
     asset: inline
   });

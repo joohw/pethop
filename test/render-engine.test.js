@@ -41,7 +41,7 @@ const {
 
 test('remote scene rendering resolves the scene pose before the generic base pose', () => {
   const source = fs.readFileSync(
-    path.join(__dirname, '..', 'src', 'renderer.js'),
+    path.join(__dirname, '..', 'src', 'desktop-sprites.js'),
     'utf8'
   );
   assert.match(source, /resolvePetPoseAnimation\(\s*remote\.profileStates,\s*remote\.animations,\s*scenePose,\s*basePose,\s*'idle'\s*\)/);

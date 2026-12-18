@@ -2,7 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { WebSocket } = require('ws');
-const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
+const { PetNetworkClient } = require('../src/network-client');
+const { PROTOCOL_VERSION } = require('../src/network-protocol');
 const { assetObjectKey } = require('../src/pet-asset-reference');
 const {
   DEFAULT_EMPTY_ROOM_TTL_MS,
@@ -249,7 +250,7 @@ test('ephemeral rooms expose and enforce a 16-member limit by unique petId', asy
     await waitUntil(() => roomServer.registry.roomStatus(room.roomId).memberCount === 16);
     assert.equal(replacement.readyState, WebSocket.OPEN);
 
-    const network = new PetNetworkManager({
+    const network = new PetNetworkClient({
       identity: {
         userId: 'owner-managed-overflow',
         petId: 'pet-managed-overflow',

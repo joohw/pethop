@@ -20,6 +20,7 @@
       this.api = api;
       this.currentPanel = null;
       this.opened = false;
+      this.revision = 0;
       this.unsubscribe = model.subscribe((view) => this.render(view));
       this.render(model.view);
     }
@@ -27,11 +28,20 @@
     render(view) {
       const panel = view.activePanel;
       if (panel === this.currentPanel) return;
+      const revision = ++this.revision;
       this.currentPanel = panel;
       if (!panel) {
-        if (this.opened) this.api?.close?.();
-        this.opened = false;
         this.root.classList.remove('is-open');
+        this.root.inert = true;
+        // Stop intercepting input immediately, but keep React mounted during the fade.
+        const finish = () => {
+          if (revision !== this.revision || !this.opened) return;
+          this.opened = false;
+          this.api?.close?.();
+        };
+        const fade = this.root.getAnimations?.().find(item => item.transitionProperty === 'opacity');
+        if (fade) fade.finished.then(finish, finish);
+        else finish();
         this.root.setAttribute('aria-hidden', 'true');
         this.root.removeAttribute('data-panel');
         delete this.root.dataset.panel;
@@ -42,6 +52,7 @@
         console.error('HUD_PANEL_API_MISSING');
         return;
       }
+      this.root.inert = false;
       this.root.classList.add('is-open');
       this.root.setAttribute('aria-hidden', 'false');
       this.root.dataset.panel = panel;
@@ -49,8 +60,7 @@
         this.api.open({
           layer: this.root,
           panel,
-          onClose: () => this.model.closePanel(),
-          onOpenPanel: (nextPanel) => this.model.openPanel(nextPanel)
+          onClose: () => this.model.closePanel()
         });
         this.opened = true;
       } catch (error) {

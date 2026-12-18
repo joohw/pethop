@@ -4,13 +4,16 @@ const path = require('node:path');
 const test = require('node:test');
 
 const root = path.join(__dirname, '..');
-const renderer = fs.readFileSync(path.join(root, 'src', 'renderer.js'), 'utf8');
+const renderer = [
+  'renderer', 'desktop-input', 'remote-grab-gesture', 'desktop-simulation', 'interaction-controller', 'slingshot-controller', 'pet-state-machine',
+  'desktop-sprites', 'desktop-drawing', 'desktop-snapshot-publisher'
+].map(name => fs.readFileSync(path.join(root, 'src', name + '.js'), 'utf8')).join('\n');
 const petCanvasRenderer = fs.readFileSync(
   path.join(root, 'src', 'pet-canvas-renderer.js'),
   'utf8'
 );
 const main = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
-const networkManager = fs.readFileSync(path.join(root, 'src', 'network-manager.js'), 'utf8');
+const networkManager = fs.readFileSync(path.join(root, 'src', 'network-client.js'), 'utf8');
 const styles = fs.readFileSync(path.join(root, 'src', 'styles.css'), 'utf8');
 
 function pngMetadata(filename) {
@@ -77,7 +80,7 @@ test('remote pet dragging lasts until release instead of a time limit', () => {
   assert.match(renderer, /\{ x: anchorX, y: anchorY \}/);
   assert.match(renderer, /startSpace: \{ \.\.\.desktopStartSpace \}/);
   assert.match(renderer, /startPointer: \{ x: event\.clientX, y: event\.clientY \}/);
-  assert.match(renderer, /PetScreenSpace\.relativeAfterPointerDelta\(/);
+  assert.match(renderer, /screenSpace\.relativeAfterPointerDelta\(/);
   assert.match(renderer, /x: canvasX - remoteGrabGesture\.startPointer\.x/);
   assert.match(renderer, /y: canvasY - remoteGrabGesture\.startPointer\.y/);
   assert.match(renderer, /Number\(snapshot\.seq\) > preview\.afterSeq/);
@@ -85,19 +88,24 @@ test('remote pet dragging lasts until release instead of a time limit', () => {
   assert.doesNotMatch(renderer, /releasedRemoteGrabPreview\.expiresAt/);
   assert.match(renderer, /pendingRemoteGrabSpace = \{\s*u: remoteGrab\.space\.u,\s*v: remoteGrab\.space\.v/);
   assert.match(renderer, /const space = pendingRemoteGrabSpace[\s\S]*?u: pendingRemoteGrabSpace\.u,[\s\S]*?v: pendingRemoteGrabSpace\.v/);
-  assert.match(renderer, /publishSnapshot\([\s\S]*?pendingRemoteGrabSpace = null/);
+  assert.match(renderer, /publishSnapshot\([\s\S]*?interactions\.markGrabPublished\(\)/);
   assert.match(renderer, /function finishReceivedRemoteGrab[\s\S]*?movePointToDisplay\(pet, remoteGrab\.space, selectedDisplay\(\)\)[\s\S]*?fsm\.transition\(State\.IDLE, reason\)/);
-  assert.match(renderer, /function updateDefaultDesktopTick\(dt\) \{\s*if \(pendingRemoteGrabSpace\)[\s\S]*?movePointToDisplay\(pet, pendingRemoteGrabSpace, selectedDisplay\(\)\)/);
+  assert.match(renderer, /function updateDefaultDesktopTick\(dt\) \{[\s\S]*?if \(pendingRemoteGrabSpace\)[\s\S]*?movePointToDisplay\(pet, pendingRemoteGrabSpace, selectedDisplay\(\)\)/);
   assert.match(renderer, /remote\.motionSamples = remote\.motionSamples\.slice\(-1\)/);
   assert.doesNotMatch(main, /interact\('grab'\)/);
 });
 
 test('hit reactions preserve local and remote sprite scale', () => {
-  assert.match(renderer, /const hitPoseStates = new Set\(\[[\s\S]*?State\.IMPACT[\s\S]*?State\.PUNCHED_LEFT[\s\S]*?State\.PUNCHED_RIGHT/);
-  assert.match(renderer, /pet\.squish > 0 && !hitPoseStates\.has\(fsm\.state\)/);
+  const { State } = require('../src/pet-state-model');
+  const { poseForState, hitPoseStates } = require('../src/desktop-pose');
+  for (const state of [State.IMPACT, State.PUNCHED_LEFT, State.PUNCHED_RIGHT]) {
+    assert.ok(hitPoseStates.has(state));
+    const pose = poseForState(100, { state }, { squish: 1 });
+    assert.equal(pose.sx, 1);
+    assert.equal(pose.sy, 1);
+  }
   assert.match(renderer, /pet\.squish = 0;\s*const punchState/);
   assert.match(renderer, /else if \(speed > 150\) \{\s*pet\.squish = 0;\s*fsm\.transition\(State\.IMPACT/);
-  assert.doesNotMatch(renderer, /pose\.sx = 1\.15|pose\.sy = 0\.83|pose\.sx = 1\.18|pose\.sy = 0\.8/);
   assert.match(petCanvasRenderer, /rotation: renderedRotation \+ hitReaction \* 0\.12/);
   assert.match(petCanvasRenderer, /scaleX: sceneScaleX,\s*scaleY: sceneScaleY/);
   assert.doesNotMatch(petCanvasRenderer, /scale[XY]: sceneScale[XY] \* \(1 [+-] hitReaction/);
@@ -132,8 +140,8 @@ test('local punch keeps its return target long enough to play the hit animation'
 test('hit and heart reactions reject hover, input, interactions, and state interruption', () => {
   assert.match(renderer, /function hitReactionActive\(\) \{\s*return Boolean\(punchReturnTarget\) \|\| hitPoseStates\.has\(fsm\.state\)/);
   assert.match(renderer, /function exclusiveReactionActive\(\) \{\s*return hitReactionActive\(\) \|\| fsm\.state === State\.HEART/);
-  assert.match(renderer, /function interactionPoseActive\(\) \{[\s\S]*?if \(exclusiveReactionActive\(\)\) return false/);
-  assert.match(renderer, /function isDesktopInteractionLocked\(\) \{\s*return slingshotActive \|\| exclusiveReactionActive\(\)/);
+  assert.match(renderer, /function interactionPoseActive\(\) \{[\s\S]*?if \(getMotion\(\)\.interactions\.exclusiveReactionActive\(\)\) return false/);
+  assert.match(renderer, /function isDesktopInteractionLocked\(\) \{\s*return slingshot\.active \|\| exclusiveReactionActive\(\)/);
   assert.match(renderer, /function applyInteraction\(event\) \{[\s\S]*?if \(event\.targetLocal\) \{\s*if \(exclusiveReactionActive\(\)\) return/);
   assert.match(renderer, /function applyLocalDesktopInteraction\(action, actorX, source = 'local'\) \{\s*if \(exclusiveReactionActive\(\)\) return false/);
   assert.match(renderer, /reason !== 'punch-return-start'\) \{\s*return false/);
@@ -150,7 +158,7 @@ test('heart is a one-shot desktop tool that restores grab after use', () => {
 });
 
 test('exclusive reactions and slingshot lock desktop tools and restore grab when complete', () => {
-  assert.match(renderer, /function isDesktopInteractionLocked\(\) \{\s*return slingshotActive \|\| exclusiveReactionActive\(\)/);
+  assert.match(renderer, /function isDesktopInteractionLocked\(\) \{\s*return slingshot\.active \|\| exclusiveReactionActive\(\)/);
   assert.match(renderer, /if \(exclusiveReactionActive\(\)\) return/);
   assert.match(renderer, /pointerMode \|\|\s*isDesktopInteractionLocked\(\)\) return/);
   assert.match(renderer, /mode\.action === 'slingshot'[\s\S]*?startDefaultSlingshot\(\)/);

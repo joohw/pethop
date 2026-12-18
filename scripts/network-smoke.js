@@ -1,7 +1,9 @@
+const { PetRelayServer } = require('../src/network-relay');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const AdmZip = require('adm-zip');
-const { PetNetworkManager, PROTOCOL_VERSION } = require('../src/network-manager');
+const { PetNetworkClient } = require('../src/network-client');
+const { PROTOCOL_VERSION } = require('../src/network-protocol');
 
 assert.equal(PROTOCOL_VERSION, 21);
 
@@ -161,14 +163,15 @@ async function main() {
     dataUrl: `data:application/zip;base64,${bundle.toBuffer().toString('base64')}`,
     profile
   };
-  const alpha = new PetNetworkManager({ identity: identity('Alpha'), asset });
-  const beta = new PetNetworkManager({ identity: identity('Beta'), asset });
-  const observer = new PetNetworkManager({ identity: identity('Observer'), asset });
-  const poseOnlyHost = new PetNetworkManager({
+  const alpha = new PetNetworkClient({ identity: identity('Alpha'), asset });
+  const beta = new PetNetworkClient({ relayServer: new PetRelayServer(), identity: identity('Beta'), asset });
+  const observer = new PetNetworkClient({ identity: identity('Observer'), asset });
+  const poseOnlyHost = new PetNetworkClient({
+    relayServer: new PetRelayServer(),
     identity: identity('PoseOnlyHost'),
     asset
   });
-  const lateClient = new PetNetworkManager({
+  const lateClient = new PetNetworkClient({
     identity: identity('LateClient'),
     asset
   });

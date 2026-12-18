@@ -2,15 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { WebSocket, WebSocketServer } = require('ws');
-const {
-  PetNetworkManager,
-  PetRelayServer,
-  PROTOCOL_VERSION,
-  NETWORK_PORT,
-  DISCOVERY_TYPE,
-  normalizeUrl,
-  isDisplayableLanAddress
-} = require('../src/network-manager');
+const { PetNetworkClient, DISCOVERY_TYPE, isDisplayableLanAddress } = require('../src/network-client');
+const { PetRelayServer } = require('../src/network-relay');
+const { PROTOCOL_VERSION } = require('../src/network-protocol');
+const { NETWORK_PORT, normalizeUrl } = require('../src/network-transport');
 
 function sceneTransform(overrides = {}) {
   return {
@@ -49,7 +44,8 @@ function authorityActor(petId, ownerId, sceneTick = 0) {
 }
 
 test('scene poses require a complete bounded scene transform', () => {
-  const network = new PetNetworkManager({
+  const network = new PetNetworkClient({
+    relayServer: new PetRelayServer(),
     identity: { userId: 'owner-a', petId: 'pet-a', displayName: 'Alpha' }
   });
   const pose = {
@@ -474,7 +470,8 @@ test('relay accepts a departed participant joining the same session with a fresh
 });
 
 function manager(userId = 'device-a') {
-  return new PetNetworkManager({
+  return new PetNetworkClient({
+    relayServer: new PetRelayServer(),
     identity: {
       userId,
       petId: `pet-${userId}`,
@@ -1776,4 +1773,20 @@ test('reconnecting while previous socket is closing opens a fresh connection', a
     network.disconnect(url);
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('standalone network clients never create a relay and detach from injected relays', async () => {
+  const identity = { userId: 'owner', petId: 'pet', displayName: 'Pet' };
+  const client = new PetNetworkClient({ identity });
+  assert.equal(client.relayServer, null);
+  assert.equal(client.status().inboundCount, 0);
+  assert.equal(client.hasActiveRoomConnection(), false);
+  await assert.rejects(client.startServer(0), /本地中继/);
+  await client.shutdown();
+
+  const relayServer = new PetRelayServer();
+  const host = new PetNetworkClient({ identity, relayServer });
+  assert.equal(relayServer.listenerCount('status'), 1);
+  await host.shutdown();
+  assert.equal(relayServer.listenerCount('status'), 0);
 });

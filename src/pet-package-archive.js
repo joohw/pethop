@@ -272,6 +272,7 @@ module.exports = {
   MAX_ATLAS_BYTES,
   bundlePetPackage,
   installPetArchive,
+  installPetPackage,
   readPetArchive,
   readPetManifest
 };

@@ -1,5 +1,6 @@
-import { mount, unmount } from 'svelte';
-import PanelApp from './PanelApp.svelte';
+import { createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import PanelApp from './PanelApp';
 import type { PanelId } from './lib/panel-client';
 import panelCss from './app.css?inline';
 
@@ -7,11 +8,9 @@ interface OpenPanelOptions {
   layer: HTMLElement;
   panel: PanelId;
   onClose: () => void;
-  onOpenPanel: (panel: PanelId) => void;
 }
 
-let mountedPanel: Record<string, unknown> | null = null;
-let mountTarget: HTMLElement | null = null;
+let mountedPanel: Root | null = null;
 let activeLayer: HTMLElement | null = null;
 
 function ensureMountTarget(layer: HTMLElement): HTMLElement {
@@ -35,13 +34,7 @@ function ensureMountTarget(layer: HTMLElement): HTMLElement {
 function closePanel(): void {
   const panel = mountedPanel;
   mountedPanel = null;
-  if (panel) {
-    void unmount(panel, { outro: false }).catch((error) => {
-      console.error(`HUD_PANEL_CLOSE_FAILED ${error?.message || error}`);
-    });
-  }
-  if (mountTarget) mountTarget.replaceChildren();
-  mountTarget = null;
+  panel?.unmount();
 }
 
 export function close(): void {
@@ -50,19 +43,21 @@ export function close(): void {
 }
 
 export function open(options: OpenPanelOptions): void {
-  closePanel();
   if (!options?.layer || typeof options.layer.attachShadow !== 'function') {
     throw new TypeError('HUD panel layer is invalid');
   }
-  mountTarget = ensureMountTarget(options.layer);
-  mountedPanel = mount(PanelApp, {
-    target: mountTarget,
-    props: {
+  // Keep the shell mounted so switching pages does not replay its entrance.
+  if (!mountedPanel || activeLayer !== options.layer) {
+    closePanel();
+    const mountTarget = ensureMountTarget(options.layer);
+    mountedPanel = createRoot(mountTarget);
+  }
+  mountedPanel.render(
+    createElement(PanelApp, {
       panel: options.panel,
-      onClose: options.onClose,
-      onOpenPanel: options.onOpenPanel
-    }
-  }) as Record<string, unknown>;
+      onClose: options.onClose
+    })
+  );
 }
 
 export function activePanelLayer(): HTMLElement | null {

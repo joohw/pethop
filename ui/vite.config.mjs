@@ -1,16 +1,19 @@
 import { defineConfig } from 'vite';
-import { svelte } from '@sveltejs/vite-plugin-svelte';
+import tailwindcss from '@tailwindcss/vite';
+import react from '@vitejs/plugin-react';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   root: directory,
-  plugins: [svelte()],
+  plugins: [react(), tailwindcss()],
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   build: {
     outDir: path.resolve(directory, '../ui-dist'),
-    emptyOutDir: true,
+    // The initial watch build overlaps Electron loading the existing bundle.
+    emptyOutDir: mode !== 'development',
     cssCodeSplit: false,
     lib: {
       entry: path.resolve(directory, 'src/hud-panels.ts'),
@@ -24,4 +27,4 @@ export default defineConfig({
       }
     }
   }
-});
+}));

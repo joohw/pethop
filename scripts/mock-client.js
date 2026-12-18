@@ -3,7 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { WebSocket } = require('ws');
 const { bundlePetPackage, readPetManifest } = require('../src/pet-package-archive');
-const { PROTOCOL_VERSION } = require('../src/network-manager');
+const { PROTOCOL_VERSION } = require('../src/network-protocol');
 const {
   SLINGSHOT_CONFIG,
   CanvasPhysicsEngine,

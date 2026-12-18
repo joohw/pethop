@@ -251,3 +251,53 @@ test('.pethop import accepts an atlas above the previous 900 KB limit', (t) => {
 
   assert.equal(readPetArchive(archivePath).files.get('spritesheet.webp').length, 1200000);
 });
+
+test('pet imports deduplicate renamed and bundled files but accept updated content', t => {
+  const root = tempDirectory(t);
+  const { createPetService } = require('../src/pet-service');
+  const commands = new Map();
+  const events = [];
+  const service = createPetService({
+    userData: root,
+    getOverlay: () => null,
+    onAssetChanged() {},
+    publishClientState() {},
+    publishEvent: name => events.push(name)
+  });
+  service.register({ register: (name, callback) => commands.set(name, callback) });
+  const importFile = file => commands.get('pets.importFile')({ path: file });
+  const bundled = readPetManifest(path.resolve(__dirname, '../assets/pets/default/default.pet.json'));
+  const file = path.join(root, 'pet.pethop');
+  fs.writeFileSync(file, bundlePetPackage(bundled));
+  const duplicate = importFile(file);
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.pet.removable, false);
+  const library = path.join(root, 'pet-library.json');
+  assert.equal(fs.existsSync(library), false);
+
+  const writeVersion = name => {
+    const zip = new AdmZip();
+    zip.addFile('demo.pet.json', Buffer.from(JSON.stringify({ ...manifest(), name })));
+    zip.addFile('spritesheet.webp', Buffer.from('RIFF0000WEBP'));
+    zip.writeZip(file);
+  };
+  writeVersion('First');
+  assert.equal(importFile(file).duplicate, false);
+  const previous = fs.readFileSync(library, 'utf8');
+  const copy = path.join(root, 'renamed.pethop');
+  fs.copyFileSync(file, copy);
+  assert.equal(importFile(copy).duplicate, true);
+  assert.equal(fs.readFileSync(library, 'utf8'), previous);
+  writeVersion('Second');
+  const updated = importFile(file);
+  assert.equal(updated.duplicate, false);
+  assert.equal(updated.pet.name, 'Second');
+  assert.equal(updated.pets.filter(pet => pet.id === 'test-pet').length, 1);
+  assert.deepEqual(events, ['pets.changed', 'pets.changed']);
+  assert.equal(service.replacePetProfileResult(file).ok, true);
+  assert.equal(service.name, 'Second');
+  fs.writeFileSync(file, bundlePetPackage(bundled));
+  assert.equal(service.replacePetProfileResult(file).ok, true);
+  assert.equal(service.name, duplicate.pet.name);
+  assert.equal(JSON.parse(fs.readFileSync(library, 'utf8')).pets.length, 1);
+});

@@ -52,7 +52,7 @@
     return { ok: false, error: '客户端返回了无效结果' };
   }
 
-  const PANEL_IDS = Object.freeze(['petnet', 'lan', 'pet', 'pets', 'settings']);
+  const PANEL_IDS = Object.freeze(['pet', 'network', 'settings']);
 
   function isPanelId(value) {
     return typeof value === 'string' && PANEL_IDS.includes(value);
@@ -72,7 +72,6 @@
       this.client = client;
       this.snapshot = normalizeSnapshot(null);
       this.ready = false;
-      this.panelOpen = false;
       this.activePanel = null;
       this.pending = new Set();
       this.notice = null;
@@ -87,7 +86,6 @@
       return {
         ready: this.ready,
         snapshot: this.snapshot,
-        panelOpen: this.panelOpen,
         activePanel: this.activePanel,
         pending: [...this.pending],
         busy: this.pending.size > 0,
@@ -143,23 +141,15 @@
       this.emit();
     }
 
-    setPanelOpen(open) {
-      const next = Boolean(open);
-      if (this.panelOpen === next && (!next || !this.activePanel)) return;
-      if (next) this.activePanel = null;
-      this.panelOpen = next;
-      this.emit();
-    }
-
-    togglePanel() {
-      this.setPanelOpen(!this.panelOpen);
+    togglePanel(panelId) {
+      if (this.activePanel === panelId) this.closePanel();
+      else this.openPanel(panelId);
     }
 
     openPanel(panelId) {
       if (!isPanelId(panelId) || this.disposed) return false;
-      const changed = this.activePanel !== panelId || this.panelOpen;
+      const changed = this.activePanel !== panelId;
       this.activePanel = panelId;
-      this.panelOpen = false;
       this.notice = null;
       if (changed) this.emit();
       return true;
@@ -204,31 +194,12 @@
     }
 
     async activateTool(toolId) {
+      this.closePanel();
       return this.run('tools.activate', { toolId }, { key: 'tools.activate' });
-    }
-
-    async selectPet(kind, id) {
-      const result = await this.run('pet.activate', { kind, id }, { key: 'pet.activate' });
-      if (result.ok && this.panelOpen) this.setPanelOpen(false);
-      return result;
-    }
-
-    async selectDisplay(id) {
-      const result = await this.run('display.activate', { id }, { key: 'display.activate' });
-      if (result.ok && this.panelOpen) this.setPanelOpen(false);
-      return result;
-    }
-
-    async leaveRoom() {
-      return this.run('network.leave', {}, { key: 'network.leave' });
     }
 
     async installUpdate() {
       return this.run('update.install', {}, { key: 'update.install' });
-    }
-
-    async quit() {
-      return this.run('app.quit', {}, { key: 'app.quit' });
     }
 
     dispose() {

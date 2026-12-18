@@ -66,15 +66,16 @@ test('HUD panel host opens one isolated layer per active panel and closes it wit
   assert.equal(root.classList.contains('is-open'), false);
   assert.equal(calls.length, 0);
 
-  model.setActivePanel('pets');
+  model.setActivePanel('pet');
   assert.equal(root.classList.contains('is-open'), true);
   assert.equal(root.attributes.get('aria-hidden'), 'false');
-  assert.equal(root.dataset.panel, 'pets');
+  assert.equal(root.dataset.panel, 'pet');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].type, 'open');
-  assert.equal(calls[0].panel, 'pets');
+  assert.equal(calls[0].panel, 'pet');
   assert.equal(calls[0].layer, root);
-  calls[0].onOpenPanel('settings');
+  assert.equal(calls[0].onOpenPanel, undefined);
+  model.openPanel('settings');
   assert.equal(model.view.activePanel, 'settings');
   assert.equal(calls.at(-1).panel, 'settings');
 
@@ -103,4 +104,34 @@ test('HUD panel host reports a missing panel API without opening the layer', () 
   } finally {
     console.error = originalError;
   }
+});
+
+test('closing stops input immediately and only the latest fade can unmount a panel', async () => {
+  const root = new FakeElement();
+  const model = new FakeModel({ activePanel: 'pet' });
+  const fades = [];
+  root.getAnimations = () => [{
+    transitionProperty: 'opacity',
+    finished: new Promise(resolve => fades.push(resolve))
+  }];
+  let closes = 0;
+  const host = new HudPanelHost({
+    root, model, api: { open() {}, close() { closes += 1; } }
+  });
+  model.closePanel();
+  assert.equal(root.inert, true);
+  assert.equal(root.classList.contains('is-open'), false);
+  assert.equal(closes, 0);
+  model.openPanel('network');
+  assert.equal(root.inert, false);
+  model.openPanel('settings');
+  model.closePanel();
+  fades[0]();
+  await Promise.resolve();
+  assert.equal(closes, 0);
+  fades[1]();
+  await Promise.resolve();
+  assert.equal(closes, 1);
+  host.dispose();
+  assert.equal(closes, 1);
 });

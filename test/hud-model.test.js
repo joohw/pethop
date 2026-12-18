@@ -90,7 +90,6 @@ test('HUD model subscribes to client snapshots and exposes a readable view state
   assert.equal(model.view.ready, true);
   assert.equal(model.view.snapshot.tools.activeId, 'move');
   assert.equal(model.view.snapshot.pets.activeKey, 'built-in:orange-owl');
-  assert.equal(model.view.panelOpen, false);
   assert.equal(model.view.activePanel, null);
   assert.equal(views.length, 1);
 
@@ -119,7 +118,10 @@ test('HUD model dispatches tool capabilities through the unified client channel'
   const model = new HudModel({ client });
   await model.start();
 
+  model.openPanel('pet');
   const pending = model.activateTool('slingshot');
+  assert.equal(model.view.activePanel, null);
+  model.openPanel('settings');
   assert.deepEqual(model.view.pending, ['tools.activate']);
   assert.equal(model.view.busy, true);
   assert.deepEqual(client.calls.slice(-1), [{
@@ -128,6 +130,7 @@ test('HUD model dispatches tool capabilities through the unified client channel'
   }]);
   release();
   assert.deepEqual(await pending, { ok: true, value: { activeId: 'slingshot' } });
+  assert.equal(model.view.activePanel, 'settings');
   assert.deepEqual(model.view.pending, []);
   assert.equal(model.view.busy, false);
   assert.equal(model.view.notice, null);
@@ -138,14 +141,13 @@ test('HUD model surfaces client errors and keeps the panel on failed selection',
   client.responses.set('pet.activate', { ok: false, error: '宠物选择无效' });
   const model = new HudModel({ client });
   await model.start();
-  model.togglePanel();
-  assert.equal(model.view.panelOpen, true);
+  model.togglePanel('pet');
 
-  const result = await model.selectPet('installed', 'missing');
+  const result = await model.run('pet.activate', { kind: 'installed', id: 'missing' });
 
   assert.deepEqual(result, { ok: false, error: '宠物选择无效' });
   assert.deepEqual(model.view.notice, { tone: 'error', text: '宠物选择无效' });
-  assert.equal(model.view.panelOpen, true);
+  assert.equal(model.view.activePanel, 'pet');
   model.clearNotice();
   assert.equal(model.view.notice, null);
 });
@@ -157,19 +159,22 @@ test('HUD model opens modeled HUD panels and accepts channel panel-open events',
   model.subscribe((view) => views.push(view));
   await model.start();
 
-  model.togglePanel();
-  assert.equal(model.view.panelOpen, true);
-  assert.equal(model.openPanel('pets'), true);
-  assert.equal(model.view.activePanel, 'pets');
-  assert.equal(model.view.panelOpen, false);
+  model.togglePanel('pet');
+  assert.equal(model.view.activePanel, 'pet');
+  model.togglePanel('pet');
+  assert.equal(model.view.activePanel, null);
+  model.togglePanel('network');
+  assert.equal(model.view.activePanel, 'network');
+  model.togglePanel('pet');
+  assert.equal(model.view.activePanel, 'pet');
 
   model.openPanel('settings');
   assert.equal(model.view.activePanel, 'settings');
   assert.equal(model.openPanel('unknown'), false);
   assert.equal(model.view.activePanel, 'settings');
 
-  client.emitEvent('hud.open-panel', { panel: 'petnet' });
-  assert.equal(model.view.activePanel, 'petnet');
+  client.emitEvent('hud.open-panel', { panel: 'network' });
+  assert.equal(model.view.activePanel, 'network');
   model.closePanel();
   assert.equal(model.view.activePanel, null);
   assert.ok(views.length >= 4);
@@ -178,30 +183,20 @@ test('HUD model opens modeled HUD panels and accepts channel panel-open events',
   assert.equal(client.eventListeners.get('hud.open-panel').size, 0);
 });
 
-test('HUD model routes app actions to client capabilities and closes panels on success', async () => {
+test('HUD exposes three direct panel actions and rejects old standalone pages', async () => {
+  const { PANEL_ACTIONS } = require('../src/hud');
+  const { PANEL_IDS } = require('../src/hud-model');
+  assert.deepEqual(PANEL_IDS, ['pet', 'network', 'settings']);
+  assert.deepEqual(PANEL_ACTIONS.map(item => item.panel), PANEL_IDS);
+  assert.deepEqual(PANEL_ACTIONS.map(item => item.label), ['宠物', '联机', '系统设置']);
   const client = new FakeClientChannel(sampleSnapshot());
   const model = new HudModel({ client });
   await model.start();
-
-  model.togglePanel();
-  assert.equal((await model.selectPet('built-in', 'orange-owl')).ok, true);
-  assert.equal(model.view.panelOpen, false);
-  model.togglePanel();
-  assert.equal((await model.selectDisplay(1)).ok, true);
-  assert.equal(model.view.panelOpen, false);
-  await model.leaveRoom();
+  for (const old of ['pets', 'petnet', 'lan']) assert.equal(model.openPanel(old), false);
+  assert.equal(model.view.activePanel, null);
   await model.installUpdate();
-  await model.quit();
-
-  assert.deepEqual(client.calls.map((call) => call.method), [
-    'pet.activate',
-    'display.activate',
-    'network.leave',
-    'update.install',
-    'app.quit'
-  ]);
-  assert.deepEqual(client.calls[0].payload, { kind: 'built-in', id: 'orange-owl' });
-  assert.deepEqual(client.calls[1].payload, { id: 1 });
+  assert.deepEqual(client.calls.map(call => call.method), ['update.install']);
+  model.dispose();
 });
 
 test('HUD model disposes its client subscription', async () => {

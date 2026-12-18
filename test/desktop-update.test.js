@@ -18,8 +18,8 @@ const {
 } = require('../src/desktop-update');
 
 const root = path.resolve(__dirname, '..');
-const mainSource = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
-const panelAppSource = fs.readFileSync(path.join(root, 'ui', 'src', 'PanelApp.svelte'), 'utf8');
+const mainSource = fs.readFileSync(path.join(root, 'src', 'update-service.js'), 'utf8');
+const panelAppSource = fs.readFileSync(path.join(root, 'ui', 'src', 'PanelApp.tsx'), 'utf8');
 const packageManifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const installerInclude = fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8');
 

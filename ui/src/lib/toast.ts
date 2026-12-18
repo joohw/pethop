@@ -1,19 +1,20 @@
-import { writable } from 'svelte/store';
+import { createStore } from './store';
 
-export type ToastKind = 'success' | 'error';
+type ToastKind = 'success' | 'error';
 
-export interface ToastMessage {
+interface ToastMessage {
   id: number;
   kind: ToastKind;
   message: string;
 }
 
-const toastState = writable<ToastMessage | null>(null);
+const toastState = createStore<ToastMessage | null>(null);
 let nextToastId = 0;
 let dismissTimer: ReturnType<typeof setTimeout> | null = null;
 let activeToast: ToastMessage | null = null;
 
 export const toast = {
+  getSnapshot: toastState.getSnapshot,
   subscribe: toastState.subscribe
 };
 
