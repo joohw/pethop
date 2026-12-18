@@ -26,6 +26,7 @@
 ### Removed
 
 - 移除未获得再分发许可的“哆啦A梦”内置素材及其测试与文档引用，仅保留有授权的内置宠物。
+- 移除“跳跃模式”和“滑雪大冒险”小游戏实现、菜单入口、键盘/指针游戏输入、相关 preload/IPC、`planck` 依赖、测试与文档；桌面仅保留宠物互动与房间联机。
 
 
 [Unreleased]: https://github.com/joohw/pethop/tree/dev

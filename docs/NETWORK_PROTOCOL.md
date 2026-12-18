@@ -2,7 +2,9 @@
 
 本文记录 `src/network-manager.js` 当前实际接受和发送的协议。设备可通过 UDP 自动发现或由用户输入局域网地址，再使用 WebSocket 文本帧交换 JSON；WebSocket 协商压缩并把单连接 `maxPayload` 设为 14 MiB，以容纳 10 MiB 目录式宠物包 bundle 的 Base64 握手。解码后的素材仍单独执行 10 MiB/2 MiB 限制。
 
-公网部署由 `server/cloudflare/` 的 API Worker 接收登录、R2 素材和房间请求，并把 `/v1/rooms/{roomId}` 路由到与该 `roomId` 一一对应的 Durable Object；`server/main-server/` 与 `server/room-server/` 保留为本地开发和回滚用的 Node.js 兼容实现。两种实现都必须保持同一套协议 v21。无密码房间允许使用裸房间地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位。协议 v16 把 Runner 静态障碍迁移为 `seed + world chunk` 的确定性世界；协议 v17 把 Runner 左右移动的世界速度、方向和按键保持状态纳入 actor state；协议 v18 加入角色自己的 Camera 换轨偏移与阵亡过渡起点；协议 v19 将世界场景抓取统一为素材 anchor 的世界坐标与 grid UV；协议 v20 要求桌面抓取的 `stop` 自带松手当刻的最终 `space`；协议 v21 新增远程桌面弹弓的 `slingshot` 分阶段互动。v20 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`，不会进入兼容分支。
+> 当前桌面客户端不包含可玩的小游戏，不发送 `pet.pose` 或 `game.event`，也没有游戏场景输入、菜单或相关 IPC。中继/校验层仍接受并转发符合格式的 `pet.pose` 和 `game.event`，用于兼容旧客户端、协议测试和未来的共享场景扩展；下文中这些段落描述的是协议层能力，不代表当前客户端提供游戏。
+
+公网部署由 `server/cloudflare/` 的 API Worker 接收登录、R2 素材和房间请求，并把 `/v1/rooms/{roomId}` 路由到与该 `roomId` 一一对应的 Durable Object；`server/main-server/` 与 `server/room-server/` 保留为本地开发和回滚用的 Node.js 兼容实现。两种实现都必须保持同一套协议 v21。无密码房间允许使用裸房间地址；带密码房间先在 HTTP API 校验密码，再通过 `/v1/rooms/{roomId}?ticket=...` 接收短期签名票据。每个房间最多接受 16 个已完成 `hello` 的唯一 `petId`；同一 `petId` 的替换连接不额外占位。协议 v16–v20 扩展过共享场景的确定性世界、actor 状态和抓取字段；协议 v21 新增远程桌面弹弓的 `slingshot` 分阶段互动。v20 及更早客户端会因 `hello.protocolVersion` 不匹配收到 `1008 invalid-hello`，不会进入兼容分支。
 
 ## 范围和信任模型
 
@@ -74,11 +76,11 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 | --- | --- | --- |
 | `hello` | 连接方 → 监听方 | 协议协商、声明身份、传递首次素材 |
 | `pet.snapshot` | 双向 | 同步某只宠物的最新公开状态 |
-| `pet.pose` | 双向 | 同步场景控制的公开角色姿态，不要求接收端进入该场景 |
+| `pet.pose` | 双向 | 保留的场景姿态消息（当前桌面客户端不发送，接收后不呈现） |
 | `room.frame` | 监听方 → 客户端 | 批量下发一个刷新窗口内所有成员的最新快照和姿态 |
 | `pet.remove` | 监听方 → 客户端 | 通知某只入站宠物断开 |
 | `pet.interaction` | 双向 | 发送 `punch`、`heart`、`grab` 或 `slingshot` 互动 |
-| `game.event` | 双向 | 传递独立游戏会话的生命周期、输入和状态事件 |
+| `game.event` | 双向 | 保留的共享场景事件信封（当前桌面客户端不发送） |
 
 未知类型被忽略。不能解析的 JSON 也被静默忽略。
 
@@ -246,7 +248,7 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 ### 顺序和素材
 
 - 监听方为每只宠物保留最后快照。
-- renderer 根据状态和运动变化发布：活跃弹射或游戏最快 50 ms、普通移动最快 80 ms、其他反应最快 100 ms；状态切换和拓扑变化立即发布，静止状态最长 2 秒补一帧关键帧。
+- renderer 根据状态和运动变化发布：活跃弹射最快 50 ms、普通移动最快 80 ms、其他反应最快 100 ms；状态切换和拓扑变化立即发布，静止状态最长 2 秒补一帧关键帧。
 - `topology` 只在首次快照或显示器配置变化时发送；主进程和中继会把最近拓扑合并到后续缓存状态，因此迟加入者仍能收到完整拓扑。
 - 中继以 50 ms 为状态刷新窗口，同一宠物在窗口内的多条 `pet.snapshot` 或 `pet.pose` 只保留最新一条。所有不携带完整素材的最新状态合并为一个公共 `room.frame`，向包括状态发送者在内的每条已完成 `hello` 的连接各发送一次；未认证连接收不到任何广播。客户端必须忽略 `ownerId` 等于本机身份的回显。
 - `room.frame.seq` 在单个中继生命周期内严格增加；客户端按连接保存最后批次序号，并忽略重复或倒退帧。WebSocket 重连后从新连接的第一个批次重新开始比较。
@@ -343,9 +345,9 @@ vy = velocityV × travel.height
 
 这些正式状态再由后续 `pet.snapshot` 向其他节点同步。
 
-## `pet.pose`
+## `pet.pose`（协议保留）
 
-场景运行期间不共享场景画面和资源，只发布宠物的两层姿态：
+当前桌面客户端不发送 `pet.pose`；以下格式由中继校验和兼容转发，供旧客户端及未来共享场景使用：
 
 ```json
 {
@@ -357,10 +359,10 @@ vy = velocityV × travel.height
     "seq": 1843,
     "assetHash": "sha256-hex-content-id",
     "sentAt": 1785200000100,
-    "sceneId": "ski-adventure",
+    "sceneId": "example-scene",
     "sessionId": "session_xxx",
     "state": "playing",
-    "scenePose": "ski-jump-rise",
+    "scenePose": "example-pose",
     "basePose": "jump",
     "transform": {
       "x": 231420.5,
@@ -393,13 +395,13 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 2. 不支持或未进入场景时使用 `basePose`。
 3. 宠物包缺少 `run` 时使用同方向 `walk`；其他缺失动作使用 `idle`。旧包在载入边界已完成一次性名称转换。
 
-`state: "playing"` 表示宠物正在独立场景中游玩，它与场景内部的 `scenePose` 分离。进入相同会话的客户端使用跑酷或滑雪的 `basePose` 与 `transform`；未进入该会话时若本机已有该宠物的桌面快照，可用最后一次桌面快照显示“游玩中”，但这只是接收端缓存行为，不属于 `pet.pose`。雪山、雪坡、树、岩石和雪板不会通过此事件发送；滑雪板由接收端根据当前滑雪场景和公开姿态本地派生绘制。
+`state: "playing"` 是保留的共享场景游玩标记，与场景内部的 `scenePose` 分离。当前桌面客户端不加入、不显示共享场景，也不会进入 `playing` 状态；收到旧客户端的 `pet.pose` 时只做协议校验，不据此切换桌面宠物展示或位置。
 
-`pet.pose` 只有一个位置入口：由当前场景的 `SceneCoordinateSystem` 编码的 `transform`。默认桌面场景的常规 `pet.snapshot` 使用显示器活动矩形的归一化 UV；Runner 与滑雪的 `transform` 都直接使用各自 `sceneId` 唯一确定的世界坐标。两者的 camera 都只在本机把世界投影到 Canvas，不进入协议，也不改写角色或障碍物位置。接收端只在相同 `sceneId + sessionId` 中交给对应场景解码；本机之后主动加入相同会话时会立即应用最新缓存姿态。若场景坐标语义发生不兼容变化，随整体网络协议升级，不在姿态中携带独立坐标版本。
+`pet.pose` 只有一个位置入口：由 `sceneId` 对应场景的 `SceneCoordinateSystem` 编码的 `transform`。默认桌面场景的常规 `pet.snapshot` 使用显示器活动矩形的归一化 UV，不使用 `pet.pose`。camera 只在本机把坐标投影到 Canvas，不进入协议，也不改写角色或障碍物位置。当前桌面客户端不发送或消费该姿态；中继仍按 `seq` 和身份规则缓存、排序。若场景坐标语义发生不兼容变化，随整体网络协议升级，不在姿态中携带独立坐标版本。
 
 接收端保留最近的姿态样本，并以约 100 ms 展示延迟在相邻样本间插值场景坐标、速度、旋转、缩放和透明度；姿态短暂中断时只按场景速度外推最多 100 ms。插值始终在场景自己的坐标系内完成，camera 只参与本机最终绘制，不进入协议。该缓冲使用本机接收时间，不依赖各节点系统时钟同步。
 
-入站监听方验证 `petId/ownerId` 与 `hello` 身份一致，并按 `seq` 拒绝旧姿态；每个姿态仍携带当前 `assetHash`，用于校验动画应该绑定的皮肤。场景公开姿态与普通快照使用同一渲染端远程宠物副本；进入游戏模式后根据位置、姿态和状态变化最快每约 50 ms 发布，无变化时只发送周期关键帧。
+入站监听方验证 `petId/ownerId` 与 `hello` 身份一致，并按 `seq` 拒绝旧姿态；每个姿态仍携带当前 `assetHash`。当前桌面客户端不产生 `pet.pose`；中继仍按刷新窗口合并和转发旧客户端消息。
 
 ## `pet.remove`
 
@@ -418,14 +420,14 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 
 主动连接断开时，本机删除所有通过该 URL 学到的远程宠物。当前协议没有离线保留或断线恢复令牌。
 
-## `game.event`
+## `game.event`（协议保留）
 
 ```json
 {
   "type": "game.event",
   "event": {
     "eventId": "UUID",
-    "gameId": "runner",
+    "gameId": "example-game",
     "sessionId": "UUID",
     "seq": 18,
     "kind": "input",
@@ -467,9 +469,9 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 - 除会话生命周期外的事件都必须携带当前 `authorityPetId + authorityEpoch`。客户端不得提交 `authority.change`。
 - `authority.frame`、`checkpoint` 和 `scene.event` 只能由当前主客户端发送，且 `sceneTick` 不得倒退。
 
-每个 `PetRelayServer` 按 `gameId` 保存一个活动会话、参与者集合、当前主客户端 lease、最新 checkpoint 和最多 256 条 checkpoint 后事件。中继不加载 Runner 或滑雪实现，也不执行 120 Hz 游戏物理。服务器先收到的 `session.start` 生效；冲突发送方会收到现有会话及恢复流。仍在桌面场景的客户端只缓存会话，用户主动进入同一种游戏时才发送空 payload 的 `session.join`。
+每个 `PetRelayServer` 按 `gameId` 保存一个活动会话、参与者集合、当前主客户端 lease、最新 checkpoint 和最多 256 条 checkpoint 后事件。中继不加载任何具体玩法实现，也不执行 120 Hz 场景物理。服务器先收到的 `session.start` 生效；冲突发送方会收到现有会话及恢复流。当前桌面客户端不注册小游戏、不发送 `session.start`/`session.join`，也不会进入共享场景；该消息仅供旧客户端兼容和未来扩展。
 
-`session.end` 表示发送者退出参与者集合。当前主客户端退出或断线时，中继从仍在线参与者中选择下一位，递增 `authorityEpoch`，清除旧 epoch 的 checkpoint/事件尾部，并广播由中继生成的 `authority.change`。新主客户端必须先提交新 epoch 的 `checkpoint`；在此之前，中继拒绝其 `authority.frame` 和 `scene.event`。退出者的对应 `sceneId + sessionId` 缓存 `pet.pose` 会同时清除；最后一位参与者离开时清除整个会话及其所有场景姿态，避免迟到或重连客户端重放已结束会话的“游玩中”姿态。本地客户端退出场景时也会清除主进程保存的最后 `localPose`，后续重连不会重新发布旧场景姿态。弹弓属于 `default` 桌面状态机，不创建游戏会话。
+`session.end` 表示发送者退出参与者集合。当前主客户端退出或断线时，中继从仍在线参与者中选择下一位，递增 `authorityEpoch`，清除旧 epoch 的 checkpoint/事件尾部，并广播由中继生成的 `authority.change`。新主客户端必须先提交新 epoch 的 `checkpoint`；在此之前，中继拒绝其 `authority.frame` 和 `scene.event`。退出者的对应 `sceneId + sessionId` 缓存 `pet.pose` 会同时清除；最后一位参与者离开时清除整个会话及其所有场景姿态，避免迟到或重连客户端重放已结束会话的姿态。当前桌面客户端不创建或加入游戏会话；弹弓只属于 `default` 桌面状态机。
 
 主客户端约每 50 ms 发布一次 `authority.frame`。`actors` 中每项包含角色状态、当前宠物包动作与场景坐标 transform，以及已经执行的输入序号：
 
@@ -488,7 +490,7 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
         "version": 4,
         "actorIndex": 1,
         "sceneTick": 480,
-        "playerState": "runner-run",
+        "playerState": "sample-run",
         "player": { "x": 2281, "y": 578, "vx": 560, "vy": 0, "direction": 1, "width": 62, "height": 68, "grounded": true, "ducking": false },
         "hitTimer": 0,
         "invincibleTimer": 0,
@@ -503,7 +505,7 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
         "respawnCameraStartX": null
       },
       "pose": {
-        "scenePose": "runner-air",
+        "scenePose": "sample-air",
         "basePose": "jump",
         "transform": { "x": 2312, "y": 510, "vx": 560, "vy": -360, "rotation": 0, "direction": 1, "width": 62, "height": 68, "scaleX": 1, "scaleY": 1, "opacity": 1 },
         "collider": { "radiusX": 31, "radiusY": 34, "offsetX": 0, "offsetY": 0 }
@@ -513,17 +515,11 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 }
 ```
 
-`checkpoint` 使用相同的 authority 信封与 actors 数组，并额外携带 `checkpointVersion: 1` 和完整 `world`。Runner v18 的 `world.version` 为 3、actor `state.version` 为 4。`world` 携带会话 `seed`、`worldGeneratorVersion: 1`、共享 tick、速度和计分状态，不再携带静态障碍、随机游标或共享相机；每个客户端按 720 DIP 世界 chunk，用 `seed + chunkIndex` 独立重建任意位置的相同障碍。角色状态保存真实世界 `x/y/vx/vy`、朝向和左右按键保持状态；现有 `cameraOffset + respawnCameraStartX` 字段继续用于兼容和受击过渡起点。规则版本 15 的 Camera 正常状态由本机 actor 世界中心和本机 viewport 宽度派生，受击状态则重建同步的刹停与复活轨迹。Runner 的左右输入只把 `vx` 调整为 80、300 或 560 DIP/s，正常游戏路径不会产生负水平速度。Camera 和 viewport 仍不写入 `pet.pose`。主客户端每秒发布 checkpoint；新连接和 `session.join` 按“`session.start` → checkpoint → checkpoint 后事件”恢复。`scene.event` 携带 `sceneTick + eventType + data`，用于命中、死亡、场景破坏等离散事实；未来若障碍可破坏，只同步其确定性 ID 对应的动态覆盖状态。普通客户端不会持续上传位置，只发送带 `clientSeq + targetTick` 的 `input`；主客户端在 120 Hz actor 副本中执行输入并通过 `ackClientSeq` 确认。接收端的公共 multiplayer 层把约 20 Hz `authority.frame` 与 checkpoint 放入快照时间轴，并按权威 tick 间距和实际到包偏差估计抖动，在 80–180 ms 内动态选择展示延迟。时间轴在两个已知状态之间插值所有 actor 的连续数值，离散动作保持到新样本的权威 tick 再切换；它不会为 Runner、滑雪或未来游戏创建展示物理副本，不会计算远程障碍碰撞，也不会越过最后一帧外推。短暂缺帧时保持最后的可靠画面，缓冲恢复后最多以 8% 的额外速率平滑追赶；超过 320 DIP 的传送或重生保持旧姿态直到目标 tick 后直接吸附。本机角色、其他角色和 Camera 都消费同一份插值帧。命中、死亡、抓取与其他离散操作仍只由主客户端批准。该变化只改变接收端表现，不改变任何消息字段或协议版本；桌面远程宠物仍使用原有的姿态插值策略。
+`checkpoint` 使用相同的 authority 信封与 `actors` 数组，并额外携带 `checkpointVersion: 1` 和完整 `world`。中继只校验通用结构、authority epoch/tick 和大小上限，不解释具体 `world`、actor state、障碍或计分字段；这些字段由 `gameId` 对应的共享场景自行定义。当前桌面客户端不实现或消费共享场景。
 
-Runner actor `state.version: 4` 现在可选携带 `respawnOriginX`，固定记录碰撞瞬间的世界 X；只要存在其他存活玩家，复活点始终取“当前最前方存活玩家后方 140 DIP”，不受死亡点与领先者之间距离影响；候选人必须仍在当前参与者集合中，离队即清除缓存。没有其他存活玩家时取死亡点后方 64 DIP。旧 actor 状态缺少该字段时，接收端回退到封包内的角色 X，因此不改变消息结构或协议版本。
+`authority.frame`、`checkpoint` 和 `scene.event` 的恢复顺序为 `session.start` → checkpoint → checkpoint 后事件。中继保存有限事件尾部，并在主客户端切换时递增 `authorityEpoch`、要求新主先提交 checkpoint。传输层保留消息字段和校验上限以兼容旧客户端，但不对具体玩法字段做业务解释。
 
-受击恢复中的 actor state 还可选携带 `respawnCameraVelocity`，记录撞击瞬间的 Camera 水平速度。接收端结合已有 `respawnCameraStartX + hitTimer` 重建“平滑减速到零 → smoothstep 移动到复活点”的确定性 Camera 轨迹；旧状态缺少该字段时回退到 actor 当前 `player.vx`，因此仍兼容 `state.version: 4`，不提升外层协议版本。
-
-Runner 的 `playerState` 继续保留在 actor state 中供校验、旧客户端、权威状态恢复和时间轴上的离散动作切换使用。`scenePose/basePose` 随 actor 快照选择动画，接收端宠物包仍独立推进具体图片帧；协议不传动画帧序号或云端播放时间。
-
-对 Runner、滑雪等联网共享场景，`pet.pose` 只作为场景 Presence 和通用动作信号，不是位置 authority。本机加入相同 `sessionId` 后必须等待首个有效 `authority.frame/checkpoint` 才原子显示远端场景 actor，不会先用 owner pose 临时驱动位置。authority actor 接管后，后续 owner `pet.pose` 和同时到达的桌面 `pet.snapshot` 只更新 Presence、桌面隔离缓存与素材，不得覆盖当前场景位置。默认桌面场景仍保持宠物所有者权威。
-
-客户端只把游戏事件发送到当前选定的游戏服务器，不再向所有 P2P 出站连接复制。通过局域网设备连接时，连接目标的中继成为游戏服务器；若双方同时互连，则按稳定的设备 `userId` 选择一方，并主动关闭落选的冗余出站 WebSocket，避免同时停留在两个中继或形成两个场景权威源。没有远端游戏服务器时使用本机回环中继。
+接收端的公共 multiplayer 层保留权威时间轴、插值和抖动缓冲实现，供协议兼容测试和未来共享场景使用；当前桌面客户端只运行默认桌面场景，不发送或消费 `game.event` 和 `pet.pose`。
 
 当 `kind` 为 `input` 时，运行时要求 `payload` 符合通用场景输入：
 
@@ -543,17 +539,12 @@ WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
 
 | IPC | 方向 | 用途 |
 | --- | --- | --- |
-| `identity:get-pet-id` | renderer → main | 读取本机稳定 `petId`，用于共享游戏 authority actor 标识 |
+| `identity:get-pet-id` | renderer → main | 读取本机稳定 `petId`，用于互动与网络状态标识 |
 | `network:pet-snapshot` | renderer → main | 发布本机快照 |
-| `network:pet-pose` | renderer → main | 发布场景控制的本机公开姿态 |
-| `network:clear-pet-pose` | renderer → main | 退出场景时清除主进程缓存的本机场景姿态，避免重连时重发旧会话姿态 |
 | `network:send-interaction` | renderer → main | 请求发送互动 |
 | `network:remote-pet` | main → renderer | 交付远程快照和本机显示器分配 |
-| `network:remote-pet-pose` | main → renderer | 交付远程场景姿态及基础姿态 |
 | `network:remote-pet-removed` | main → renderer | 删除远程副本 |
 | `network:pet-interaction` | main → renderer | 应用互动 |
-| `network:send-game-event` | renderer → main | 发送游戏事件信封 |
-| `network:game-event` | main → renderer | 交付远程游戏事件 |
 | `network:set-lan-discovery-enabled` | management renderer → main | 开启或关闭 UDP 局域网发现；不停止监听、现有连接或宠联网 |
 | `network:lan-connect-peer` | management renderer → main | 连接局域网自动发现的设备 |
 | `network:lan-connect-url` | management renderer → main | 连接用户输入的局域网 IP、主机名或 WebSocket 地址；裸地址默认端口为 `17654` |

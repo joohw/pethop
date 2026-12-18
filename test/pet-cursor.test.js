@@ -88,19 +88,6 @@ test('remote pet dragging lasts until release instead of a time limit', () => {
   assert.match(renderer, /publishSnapshot\([\s\S]*?pendingRemoteGrabSpace = null/);
   assert.match(renderer, /function finishReceivedRemoteGrab[\s\S]*?movePointToDisplay\(pet, remoteGrab\.space, selectedDisplay\(\)\)[\s\S]*?fsm\.transition\(State\.IDLE, reason\)/);
   assert.match(renderer, /function updateDefaultDesktopTick\(dt\) \{\s*if \(pendingRemoteGrabSpace\)[\s\S]*?movePointToDisplay\(pet, pendingRemoteGrabSpace, selectedDisplay\(\)\)/);
-  assert.match(renderer, /worldCanvas\.canvasToWorld\(\{ x, y \}\)/);
-  assert.match(renderer, /mode: sceneGrab \? 'scene' : 'desktop'/);
-  assert.match(renderer, /gameRuntime\.targetInput\(gesture\.targetPetId,[\s\S]*?control: 'pet-grab'/);
-  assert.match(renderer, /remoteGrabGesture\.point = \{\s*x: pointer\.x - dragOffset\.x,\s*y: pointer\.y - dragOffset\.y/);
-  assert.match(renderer, /function prepareSceneDraw\(\) \{\s*syncWorldCamera\(\);\s*if \(updateSceneRemoteGrabPoint\(previousPointer\.x, previousPointer\.y\)\)[\s\S]*?queueRemoteGrabChange\(\)/);
-  assert.match(renderer, /data: \{\s*grabId: gesture\.grabId,\s*x: gesture\.point\.x,\s*y: gesture\.point\.y/);
-  assert.match(renderer, /anchorU: gesture\.anchor\.u,\s*anchorV: gesture\.anchor\.v/);
-  assert.match(renderer, /function sceneGrabAnchorGeometry\(remote\)/);
-  assert.match(renderer, /sceneCenterFromGrabAnchor\(gesture\)/);
-  assert.match(renderer, /releasedRemoteGrabPreview = remoteGrabGesture\.mode === 'scene'/);
-  assert.doesNotMatch(renderer, /canvasPoint/);
-  assert.match(renderer, /point: \{ \.\.\.remoteGrabGesture\.point \}/);
-  assert.match(renderer, /actor\?\.state\?\.sceneGrab\?\.grabId === preview\.grabId/);
   assert.match(renderer, /remote\.motionSamples = remote\.motionSamples\.slice\(-1\)/);
   assert.doesNotMatch(main, /interact\('grab'\)/);
 });
@@ -191,5 +178,5 @@ test('slingshot can grab and launch a remote desktop pet through owner authority
   assert.match(renderer, /const REMOTE_SLINGSHOT_MAX_DURATION_MS = 5000/);
   assert.match(renderer, /remoteGrab\.action === 'slingshot'[\s\S]*?REMOTE_SLINGSHOT_MAX_DURATION_MS/);
   assert.match(renderer, /preview\.action === 'slingshot' \|\| \(/);
-  assert.match(renderer, /mode: remoteGrabGesture\.mode,\s*action,\s*space: remoteGrabGesture\.space/);
+  assert.match(renderer, /mode: 'desktop',\s*action,\s*space: remoteGrabGesture\.space/);
 });
