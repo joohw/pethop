@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useSyncExternalStore } from "react";
 
 type Platform = "windows" | "macos";
 
@@ -17,9 +17,15 @@ function platformLabel(platform: Platform) {
   return platform === "macos" ? "macOS" : "Windows";
 }
 
+function subscribeToPlatform() {
+  return () => {};
+}
+
 function useDownloadInfo() {
-  const [recommendedPlatform] = useState<Platform>(() =>
-    typeof navigator === "undefined" ? "windows" : detectPlatform(),
+  const recommendedPlatform = useSyncExternalStore(
+    subscribeToPlatform,
+    detectPlatform,
+    () => "windows" as Platform,
   );
 
   const alternatePlatform: Platform = recommendedPlatform === "macos" ? "windows" : "macos";

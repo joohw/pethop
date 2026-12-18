@@ -34,3 +34,10 @@ test('website Orange Owl artwork uses the default pet idle pose', () => {
     read('assets/pets/default/poses/idle.png')
   );
 });
+
+test('landing hero uses the current Orange Owl animation frame', () => {
+  assert.deepEqual(
+    read('landing/public/orange-owl-current.webp'),
+    read('assets/pets/default/actions/idle/000.webp')
+  );
+});

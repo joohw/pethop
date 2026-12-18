@@ -28,7 +28,7 @@ export default async function RoomInvitePage({ params }: InvitePageProps) {
     <main className="invite-page">
       <Link className="brand invite-brand" href="/" aria-label="返回 pet-hop 首页">
         <span className="brand-mark">
-          <img src="/app-icon.png" alt="" width={42} height={42} />
+          <img src="/orange-owl-current.webp" alt="" width={42} height={42} />
         </span>
         <span>pet-hop</span>
       </Link>
@@ -38,22 +38,14 @@ export default async function RoomInvitePage({ params }: InvitePageProps) {
           <span>
             <img
               className="invite-pet-image invite-pet-image--owl"
-              src="/owl.png"
+              src="/orange-owl-current.webp"
               alt=""
               width={112}
               height={112}
             />
           </span>
           <i>···</i>
-          <span>
-            <img
-              className="invite-pet-image"
-              src="/delivery-penguin.webp"
-              alt=""
-              width={112}
-              height={112}
-            />
-          </span>
+          <span className="invite-join-mark">↗</span>
         </div>
         <h1>朋友邀请你来串门</h1>
         <InviteActions roomId={roomId} />
