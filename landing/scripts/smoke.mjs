@@ -41,7 +41,7 @@ async function checkHome(pageOrigin) {
   if (!response.ok) throw new Error(`landing page returned HTTP ${response.status}`);
 
   const html = await response.text();
-  if (!/<html/i.test(html) || !/可以联机的桌面宠物/.test(html) || !/把桌面/.test(html)) {
+  if (!/<html/i.test(html) || !/可以联机的桌面宠物/.test(html) || !/<h1\b/i.test(html)) {
     throw new Error("landing page returned unexpected HTML");
   }
   for (const downloadPath of ["/download/windows", "/download/macos"]) {
@@ -100,7 +100,7 @@ async function checkDownload(pageOrigin, pathname, tag) {
   const response = await fetchFrom(pageOrigin, pathname, { redirect: "manual" });
   expectDeploymentMarker(response, `${pathname} redirect`);
   const location = response.headers.get("location") || "";
-  const version = RELEASE_TAG_PATTERN.exec(tag)?.[1];
+  const version = tag.slice(1);
   const expectedFile =
     pathname === "/download/windows"
       ? `pethop-${version}-setup.exe`

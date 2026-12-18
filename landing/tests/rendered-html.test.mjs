@@ -71,59 +71,24 @@ test("server-renders the pethop home page with current product capabilities", as
   assert.match(html, /<html lang="zh-CN">/i);
   assert.match(html, /<title>pethop \| 可以联机的桌面宠物<\/title>/i);
 
-  // Hero and primary navigation
-  assert.match(visible, /可以联机的桌面宠物/);
-  assert.match(visible, /把桌面，/);
-  assert.match(visible, /会串门/);
+  assert.doesNotMatch(visible, /<header\b|<nav\b|ticker-group|hl-squiggle/);
+  assert.match(visible, /养一只会串门的桌宠/);
   assert.match(visible, /下载 Windows 版/);
-  assert.match(visible, /其他系统/);
+  assert.match(visible, /下载 macOS 版/);
   for (const id of ["pets", "play", "visit", "faq", "download"]) {
-    assert.match(visible, new RegExp(`id="${id}"`), `missing section #${id}`);
+    assert.match(visible, new RegExp(`id="${id}"`));
   }
-
-  // Download entry points: stable same-origin routes, both platforms
-  assert.ok(hrefs(html).includes("/download/windows"));
-  assert.ok(hrefs(html).includes("/download/macos"));
-  assert.match(visible, /Windows 10 \/ 11 · x64 安装包/);
-  assert.match(visible, /Apple 芯片与 Intel 通用安装包/);
-
-  // Built-in pets from the real packages
-  for (const name of ["橘团", "闪闪鼠", "闪送"]) {
+  for (const platform of ["windows", "macos"]) {
+    assert.ok(hrefs(html).includes(`/download/${platform}`));
+  }
+  for (const name of ["橘团", "闪闪鼠", "闪送", "选择宠物", "预览动作"]) {
     assert.match(visible, new RegExp(name));
   }
-  assert.match(visible, /实机帧动画/);
-  assert.match(visible, /点上面的按钮逗逗它/);
   assert.match(html, /--pet-sheet:url\(\/pets\/orange-owl\/idle\.webp\)/);
-
-  // Four desktop tools and their real cursor art
-  for (const tool of ["移动", "弹弓", "捶打", "爱心"]) {
-    assert.match(visible, new RegExp(tool));
-  }
-  for (const cursor of ["pet-grab", "pet-slingshot", "pet-punch", "pet-heart"]) {
-    assert.ok(html.includes(`/cursors/${cursor}.png`), `missing cursor art ${cursor}`);
-  }
-
-  // HUD is presented as the bottom toolbar / control center, not a tray
-  assert.match(visible, /HUD/);
-  assert.match(visible, /所有开关，都在屏幕底部/);
-  assert.match(visible, /切换当前宠物与显示器/);
-
-  // Friend visit flow and privacy framing
-  assert.match(visible, /发个链接，/);
-  assert.match(visible, /把宠物送去串门/);
-  assert.match(visible, /只串门，不串屏/);
-  assert.match(visible, /不会上传或分享你的桌面画面/);
-  assert.match(visible, /不会自动加入/);
-  assert.match(visible, /创建房间/);
   assert.match(visible, /复制邀请链接/);
-  assert.match(visible, /在应用里确认/);
-
-  // Details and FAQ
+  assert.match(visible, /在应用里确认加入/);
   assert.match(visible, /\.pethop/);
-  assert.match(visible, /拖拽、用弹弓弹射、捶打和送爱心/);
-  assert.equal((visible.match(/<details class="faq-item"/g) ?? []).length, 7);
-  assert.match(visible, /不需要。当前版本使用本机生成的设备身份/);
-  assert.match(visible, /不会。联机只同步宠物素材/);
+  assert.equal((visible.match(/<details\b/g) ?? []).length, 5);
 
   // Removed features and stale artwork must not come back
   assert.doesNotMatch(visible, /小游戏|桌面跑酷|滑雪冒险|跳跃模式/);
@@ -143,7 +108,7 @@ test("home page exposes product social metadata, canonical URL and JSON-LD", asy
   const html = await response.text();
 
   assert.match(html, /property="og:title" content="pethop \| 可以联机的桌面宠物"/i);
-  assert.match(html, /name="description" content="pethop 是一只住在桌面上的互动宠物/);
+  assert.match(html, /name="description" content="pethop 是一款可以联机的桌面宠物应用/);
   assert.match(html, /rel="canonical" href="http:\/\/localhost:3000\/"/i);
   assert.match(html, /name="robots" content="index, follow"/i);
   assert.match(html, /application\/ld\+json/i);

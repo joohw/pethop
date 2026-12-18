@@ -32,7 +32,7 @@ npm run check:cloudflare
 
 | 路由 | 类型 | 说明 |
 | --- | --- | --- |
-| `/` | 静态页面（SSR 渲染） | 首页：真实宠物帧动画展示、四种桌面互动、HUD、朋友串门流程、细节、常见问题、下载入口 |
+| `/` | 静态页面（SSR 渲染） | 首页：真实宠物帧动画展示、桌面互动、朋友串门流程、常见问题、下载入口 |
 | `/join/{roomId}` | 动态页面 | 房间邀请页；只接受 `room_xxx` 格式的合法 ID，尝试打开 `pethop://join?roomId=...`，保留 Windows/macOS 下载入口，永远 `noindex` |
 | `/download/windows`、`/download/macos` | Worker 路由 | 读取 `https://assets.pet-hop.online/desktop/latest.txt`，307 重定向到不可变的版本安装包；上游异常时返回 503，不猜测版本 |
 | `/api/latest-release` | Route Handler | 返回 `{ "version": "vX.Y.Z" }`，上游异常返回 502 |
@@ -54,7 +54,7 @@ components/                首页与邀请页组件（含 SpritePet 动画组件
 lib/
 ├── pets.ts                内置宠物动作展示数据
 ├── pet-animations.json    由桌面宠物包生成的帧数/fps 元数据
-├── content.ts             互动、流程与常见问题文案
+├── content.ts             常见问题文案
 ├── releases.ts            下载与版本标记契约
 ├── rooms.ts               房间 ID 校验与深链生成
 ├── site.ts / origin.ts    站点常量与请求域名解析
@@ -91,3 +91,5 @@ python scripts/generate-assets.py
 生产 Worker `pethop-landing` 由 Cloudflare 原生 Workers Builds 连接 `joohw/pethop`：只启用 `main`，根目录 `/landing`，构建命令 `npm run check:cloudflare`，部署命令 `npx wrangler deploy --config dist/server/wrangler.json`。详细契约、域名与回滚步骤见 [`../docs/LANDING_DEPLOYMENT.md`](../docs/LANDING_DEPLOYMENT.md)。
 
 界面视觉、动画手感与真实浏览器兼容性需要人工在桌面浏览器中验收；自动化测试只覆盖渲染结构、路由契约与构建产物边界。
+
+首页设计见 [DESIGN.md](DESIGN.md)。[Landing 工作流](../.github/workflows/landing.yml) 自动构建官网，验证通过后可在对应运行记录中下载构建产物。
