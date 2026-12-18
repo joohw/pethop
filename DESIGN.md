@@ -33,7 +33,7 @@
 ## 相关文档
 
 - [README](README.md)：项目能力、快速开始和开发命令。
-- [场景上下文词汇表](CONTEXT.md)：Scene、Authority、Replica、Presentation 等术语的统一用法。
+- [领域模型](CONTEXT.md)：World、Scene、Character、Pet、Actor、Replica、Presentation 等术语及代码映射。
 - [单权威场景流 ADR](docs/adr/0001-single-authoritative-scene-stream.md)：同一场景只保留一个位置来源的决策记录。
 - [网络协议](docs/NETWORK_PROTOCOL.md)：消息格式、校验、路由和兼容规则。
 - [贡献指南](CONTRIBUTING.md)：分支模型、检查命令和 PR 约定。

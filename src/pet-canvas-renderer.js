@@ -449,8 +449,8 @@
       };
     }
 
-    remoteSpriteDebugDescriptors(remotePets) {
-      return [...remotePets.values()]
+    remoteCharacterDebugDescriptors(remoteCharacters) {
+      return [...remoteCharacters.values()]
         .map((remote) => remote.debugSpriteDescriptor)
         .filter(Boolean);
     }
@@ -469,13 +469,13 @@
       );
     }
 
-    drawRemotePets(remotePets, now) {
+    drawRemoteCharacters(remoteCharacters, now) {
       const ctx = this.context;
       const t = now / 1000;
       const activeScene = this.getActiveScene();
-      for (const remote of remotePets.values()) {
+      for (const remote of remoteCharacters.values()) {
         remote.debugSpriteDescriptor = null;
-        if (activeScene?.gameId !== 'default' &&
+        if (activeScene?.sceneId !== 'default' &&
             (remote.presentationMode !== 'scene' ||
              !this.isSameSceneSession(activeScene, remote))) continue;
         const image = this.remoteFrame(remote, now);
@@ -600,15 +600,15 @@
       }
     }
 
-    drawRemotePlayerIndicators(remotePets, {
+    drawRemoteCharacterIndicators(remoteCharacters, {
       now = performance.now(),
       viewport,
       localTransform,
       activeScene = this.getActiveScene()
     } = {}) {
-      if (!activeScene || activeScene.gameId === 'default') return [];
+      if (!activeScene || activeScene.sceneId === 'default') return [];
       const candidates = [];
-      for (const remote of remotePets.values()) {
+      for (const remote of remoteCharacters.values()) {
         if (remote.presentationMode !== 'scene' ||
             !this.isSameSceneSession(activeScene, remote) ||
             remote.opacity <= 0) continue;

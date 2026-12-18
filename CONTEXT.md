@@ -1,37 +1,106 @@
-# Pethop Scene Context
+# Pethop 领域模型
 
-Pethop presents one local pet across mutually exclusive desktop and shared-world contexts while preserving its identity and assets between them.
+本文定义 Pethop 运行时统一的抽象语言。代码、测试和文档使用下列术语；历史协议字段（`petId`、`pet.snapshot`、`gameId` 等）继续作为 v21 线协议的兼容名称，不改变本模型的含义。
 
-## Language
+## 分层关系
 
-**Scene**:
-A coordinate space and rule set in which pets are simulated and presented.
-_Avoid_: Mode, page, main scene
+```text
+World（环境与坐标）
+  └── Scene（一次运行中的场景实例）
+        ├── SceneDefinition（该场景的规则与行为实现）
+        ├── SceneContext（sceneId + sessionId + authority + lifecycle）
+        └── Character（场景内的宠物实体，0..N）
+              ├── Replica（本地保留的权威状态记录）
+              └── Presentation（插值/渲染投影）
+```
 
-**Default Desktop Scene**:
-The persistent owner-authoritative scene representing pets on physical displays when no shared game scene is active.
-_Avoid_: Main scene, lobby
+`World` 不依赖 `Scene`；`Scene` 组合一个 `World`、一个 `SceneDefinition` 和若干 `Character`；`Character` 通过 `Replica` 接收权威状态，再通过 `Presentation` 绘制。网络传输只负责把 `Character` 的权威状态编码为协议消息，不参与上述对象的业务解释。
 
-**Shared Game Session**:
-Historical term for a non-desktop shared scene. The current desktop release does not ship playable mini-games; the transport layer keeps `game.event` envelope compatibility for future scene extensions.
-_Avoid_: Room
+## 术语
 
-**Scene Context**:
-The identity, lifecycle, and authority policy of the single scene currently active on a client.
-_Avoid_: Active game
+**World（世界）**:
+一个场景运行所依赖的环境与坐标系，包括显示拓扑、边界和坐标映射。它不拥有角色、规则、会话或渲染。当前唯一的实现是运行时的桌面显示世界；`World` 只回答“在哪里”和“如何把显示局部位置映射为协议位置”，不回答“谁在这里”或“发生了什么”。
+- 代码：`src/engine/scene/world.js` 的 `World`，在 renderer 中以 `world` 持有；宿主窗口和 GPU 绘制仍由 Canvas 视图负责。
+- 避免：把 `World` 当作共享游戏状态；共享场景自己的模拟状态属于该场景的 `SceneDefinition` / `Replica`，不是 `World`。
 
-**Authority**:
-The participant entitled to decide an actor's canonical state in a scene context; this is the pet owner on the desktop and the session host in a shared game.
-_Avoid_: Sender, controller
+**Scene（场景实例）**:
+一次正在运行的场景生命周期，绑定一个 `World`、一个 `SceneDefinition`、一个 `SceneContext` 和当前的 `Character` 集合。客户端同一时刻只有一个活动 `Scene`。当前桌面版本只运行 `default` 桌面场景；共享场景能力保留在协议和引擎接口中，但客户端不注册可玩的小游戏。
+- 代码：`SceneRuntime` 管理活动 `Scene`；`active` 对象使用 `sceneId`、`sessionId`、`definition`、`characters` 等字段。
+- 避免：用 `game` 表示内部场景实例；把场景当作单个 UI 页面或坐标空间。
 
-**Replica**:
-A locally retained authoritative state stream for one pet in one scene context.
-_Avoid_: Remote pet, display object
+**SceneDefinition（场景定义）**:
+某一种场景的规则与行为实现，提供 `update / draw / handleInput / publicPose` 等生命周期入口，但不直接访问网络、IPC 或渲染管线。`DefaultDesktopScene` 是默认桌面场景的 `SceneDefinition`。
+- 代码：`src/engine/scene/default.js` 的 `DefaultDesktopScene`；`SceneRegistry` 按 `sceneId` 注册和创建定义实例。
+- 避免：在 `SceneRuntime` 中直接写入具体场景规则；把资源、Canvas 或绝对桌面像素放入协议姿态。
 
-**Presentation**:
-The interpolated and optionally predicted visual projection of a replica.
-_Avoid_: State, replica
+**SceneContext（场景上下文）**:
+活动场景的身份、生命周期和权威策略：`sceneId`、`sessionId`、`authorityMode`、`authorityPetId`、`authorityEpoch`。它描述“当前是哪一个场景、谁拥有最终决定权”，不持有角色数据或物理状态。
+- 代码：`src/engine/scene/context.js` 的 `createSceneContext` / `SceneContext`。
+- 避免：使用 “active game” 或把房间连接状态等同于场景上下文。
 
-**Scene Command**:
-A structured input intention addressed to an actor in a scene context.
-_Avoid_: Action string, transform update
+**Session（会话）**:
+共享场景的一次具体实例标识（`sessionId`）。默认桌面场景使用固定 `desktop-default`；共享场景必须用 `sessionId` 区分同一 `sceneId` 的不同对局。会话不等同于房间：房间是传输/成员容器，一个房间可以承载场景会话，但模型上分开。
+- 避免：把 `Room` 当场景或把 `sessionId` 当网络连接 ID。
+
+**Authority（权威）**:
+被授权决定一个 `Character` 规范状态的参与者。默认桌面场景采用 `owner` 权威（宠物所有者自己的客户端）；共享场景采用 `session-host` 权威（会话主客户端）。`authorityEpoch` 只在主客户端切换时递增。
+- 避免：将“发送者”或“渲染端”直接当作权威；接收端本地碰撞或预览不得回写远程权威位置。
+
+**Character（角色）**:
+场景中的一个宠物运行时实体。它拥有稳定身份（线协议 `petId`）、所有者（`ownerId`）、显示名（`displayName`）、当前素材/皮肤、状态和变换。Character 是场景模拟与展示的主体；本地角色和远程角色只是同一实体的两种关系，不是两套类型。
+- 代码：`SceneCharacterRegistry` 按 `petId` 维护场景角色元数据与持键状态；renderer 中使用本地角色状态和 `RemoteCharacterPresentationSystem` 管理的远程角色集合；远程角色记录保留 `petId` 作为线协议身份。
+- 避免：把网络包中的 `actor` 当成第二套角色类型；把多个场景里同一只宠物的副本当成新的宠物身份。
+
+**Pet（宠物）**:
+用户拥有的产品对象与持久身份：宠物包/profile、素材哈希、默认显示名和本地库记录。Pet 在进入场景后表现为该场景中的 `Character`；`petId` 在 v21 协议中同时承载 Character 的稳定身份，`ownerId` 指向所属用户/设备。素材与动画 profile 属于 Pet/宠物包，不属于 World 或 Scene。
+- 代码：`src/pet-state-model.js`、`src/pet-state-profile.js`、`src/pet-library.js`、`src/built-in-pets.js`、`src/remote-asset-cache.js` 以及 `pet.snapshot` 的素材字段。
+- 避免：在不同场景切换时改变 `petId`；把素材图片放进每个高频状态帧。
+
+**Actor（权威记录）**:
+`Character` 在权威帧或共享场景权威模拟中的记录/副本，不是独立于 Character 的第三种实体。协议字段 `actorPetId`、`actorOwnerId`、`actor` 和 `authorityActors` 是 Character 权威记录的历史名称；内部只在共享场景兼容路径保留该术语，描述“某个 Character 在当前 authority epoch 下的模拟记录”。
+- 代码：`SceneRuntime` 的 `authorityActors` 映射与 `authorityActorRecords()`；`engine/network/interpolation.js` 插值的是角色样本。
+- 避免：把 Actor 当作可以独立于 Character 存在的身份；为 Actor 另建一套素材或 UI。
+
+**Replica（副本）**:
+本地保留的某个 `Character` 在某个场景上下文中的权威状态流（最后桌面快照、存在性提示或权威 actor 记录）。Replica 不是远程宠物本身，也不拥有渲染坐标变换之外的业务规则。
+- 代码：`SceneReplicaStore`（`src/engine/scene/context.js`）；`RemoteCharacterPresentationSystem.replicas`。
+- 避免：把本地插值/预测后的位置回写为 Replica；把桌面快照和共享场景权威帧混成一条流。
+
+**Presentation（表现）**:
+把 `Replica` 投影为当前帧可绘制状态的只读结果，包括网络插值、外推上限、动画选择和场景坐标到 Canvas 的投影。Presentation 可以为了流畅提前/延迟显示，但不能改变权威状态。
+- 代码：`RemoteCharacterPresentationSystem`、`src/engine/player/presentation.js`、`src/pet-canvas-renderer.js`。
+- 避免：把 Presentation 当作状态源；在 Presentation 中直接发送网络事件或修改远程权威位置。
+
+**SceneCommand（场景命令）**:
+发往某个 `Character` 的结构化输入意图，格式为 `{ control, phase, value?, data?, targetPetId? }`。传输层不解释 `jump`、`pet-grab` 等具体控制名，只按通用命令路由。
+- 代码：`normalizeSceneInput` 与 `SceneCharacterRegistry.applyInput`。
+- 避免：恢复字符串动作或 `game.input(action)` 旧入口。
+
+**Interaction（互动）**:
+桌面层的公开动作消息，当前白名单为 `punch`、`heart`、`grab`、`slingshot`；由发送方发往目标 `Character` 的所有者，最终状态仍由所有者通过后续 `pet.snapshot` 发布。Interaction 不是 `SceneCommand`，也不创建共享场景会话。
+
+## 代码命名映射
+
+| 模型概念 | 当前代码入口 | 说明 |
+| --- | --- | --- |
+| World | `src/engine/scene/world.js` → `World` | 显示拓扑、边界和显示局部坐标映射 |
+| Scene | `src/engine/scene/runtime.js` → `SceneRuntime`（活动实例 `sceneId`） | 唯一活动场景与生命周期 |
+| SceneDefinition | `DefaultDesktopScene`；`SceneRegistry` | 规则、update/draw/input 实现 |
+| SceneContext | `createSceneContext` | sceneId/sessionId/authority/lifecycle |
+| Character | `SceneCharacterRegistry`；本地角色状态；`RemoteCharacterPresentationSystem.characters` | `petId` 是 Character 的线协议 ID |
+| Pet | `pet-state-profile.js`、`pet-library.js`、宠物包资源缓存 | 持久身份与素材/profile |
+| Replica | `SceneReplicaStore`；`RemoteCharacterPresentationSystem.replicas` | 权威状态缓存 |
+| Presentation | `RemoteCharacterPresentationSystem`；`pet-canvas-renderer.js` | 插值与渲染投影 |
+| SceneCommand | `normalizeSceneInput`；`SceneCharacterRegistry.applyInput` | 通用结构化输入 |
+| Interaction | `PetNetworkManager.sendInteraction` / `validInteraction` | 桌面互动事件 |
+
+## 兼容性边界
+
+v21 线协议保留以下历史字段名，不在本版本重命名或升级协议：
+
+- `hello.userId/petId` 和 `petId`：Character 的稳定线协议 ID。
+- `pet.snapshot` / `pet.pose` / `pet.remove` / `pet.interaction`：消息类型名称。
+- `game.event`、`gameId`、`actorPetId`、`actorOwnerId`、`authorityPetId`、`authorityEpoch`：共享场景协议的历史字段名；内部统一转换为 `sceneId` 和 Character 语义。
+- `space.u/v`：默认桌面场景相对显示器活动矩形的归一化坐标；不是 World 像素坐标，也不是共享场景 transform。
+
+后续若修改上述消息结构或改变字段语义，必须按协议兼容规则递增 `PROTOCOL_VERSION` 并同步更新 `docs/NETWORK_PROTOCOL.md`、`scripts/mock-client.js` 与 `scripts/network-smoke.js`。

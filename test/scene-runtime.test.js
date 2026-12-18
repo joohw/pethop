@@ -3,13 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
-  GameModeRuntime,
-  SceneCoordinator,
-  GameRegistry,
-  RemoteScenePoseBuffer,
+  CharacterPoseBinding,
+  RemoteCharacterPoseBuffer,
+  SceneCharacterRegistry,
   SceneCoordinateSystem,
-  SceneAvatarBinding,
-  ScenePetRegistry,
+  SceneRegistry,
+  SceneRuntime,
   blinkOpacity,
   isSameSceneSession,
   normalizeSceneInput
@@ -23,7 +22,7 @@ function localInput(game, control, phase = 'trigger') {
 }
 
 function scenePose(game) {
-  return game.sceneAvatar.snapshot();
+  return game.characterPose.snapshot();
 }
 
 test('network mock slingshot uses the shared production motion lifecycle', () => {
@@ -48,15 +47,14 @@ function localInput(game, control, phase = 'trigger') {
 }
 
 function scenePose(game) {
-  return game.sceneAvatar.snapshot();
+  return game.characterPose.snapshot();
 }
 
 test('scene coordinator exposes one explicit authority context for the active scene', () => {
-  assert.equal(GameModeRuntime, SceneCoordinator);
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('default', () => ({}));
   registry.register('runner', () => ({}));
-  const runtime = new SceneCoordinator({ registry, localPetId: 'local-pet' });
+  const runtime = new SceneRuntime({ registry, localPetId: 'local-pet' });
 
   runtime.start('default', { sessionId: 'desktop-default', announce: false });
   assert.deepEqual(runtime.activeContext(), {
@@ -87,14 +85,14 @@ test('scene coordinator exposes one explicit authority context for the active sc
 });
 
 test('registry creates isolated game implementations', () => {
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('test-game', (options) => ({ options }));
   assert.equal(registry.has('test-game'), true);
   assert.equal(registry.create('test-game', { value: 7 }).options.value, 7);
   assert.throws(() => registry.register('test-game', () => ({})), /already registered/);
 });
 
-test('scene avatar binding derives the public pose from a local entity', () => {
+test('character pose binding derives the public pose from a local entity', () => {
   const player = {
     x: 40,
     y: 70,
@@ -104,14 +102,14 @@ test('scene avatar binding derives the public pose from a local entity', () => {
     height: 80,
     rotation: 0.25
   };
-  const avatar = new SceneAvatarBinding({
+  const poseBinding = new CharacterPoseBinding({
     entity: player,
     scenePose: () => 'test-jump',
     basePose: () => 'jump',
     opacity: () => blinkOpacity(0.2)
   });
 
-  assert.deepEqual(avatar.snapshot(), {
+  assert.deepEqual(poseBinding.snapshot(), {
     scenePose: 'test-jump',
     basePose: 'jump',
     transform: {
@@ -136,7 +134,7 @@ test('scene avatar binding derives the public pose from a local entity', () => {
 
 test('runtime calls an optional scene collision hook without knowing its physics engine', () => {
   const calls = [];
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('freeform-scene', () => ({
     resolveActorCollisions(context) {
       calls.push(context);
@@ -144,7 +142,7 @@ test('runtime calls an optional scene collision hook without knowing its physics
     }
   }));
   registry.register('no-physics-scene', () => ({}));
-  const runtime = new GameModeRuntime({ registry });
+  const runtime = new SceneRuntime({ registry });
   runtime.start('freeform-scene', { announce: false, sessionId: 'freeform-session' });
   const localEntity = { id: 'local' };
   const candidates = new Map([['other', { id: 'other' }]]);
@@ -155,7 +153,7 @@ test('runtime calls an optional scene collision hook without knowing its physics
   assert.equal(calls[0].localEntity, localEntity);
   assert.equal(calls[0].candidates, candidates);
   assert.equal(calls[0].speed, 12);
-  assert.equal(calls[0].gameId, 'freeform-scene');
+  assert.equal(calls[0].sceneId, 'freeform-scene');
   assert.equal(calls[0].sessionId, 'freeform-session');
 
   runtime.start('no-physics-scene', { announce: false });
@@ -177,7 +175,7 @@ test('scene runtime delegates network transforms to the active coordinate system
       vy: transform.vy
     })
   });
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('coordinate-test', () => ({
     coordinates,
     publicPose: () => ({
@@ -196,7 +194,7 @@ test('scene runtime delegates network transforms to the active coordinate system
       }
     })
   }));
-  const runtime = new GameModeRuntime({ registry, makeSessionId: () => 'coordinate-session' });
+  const runtime = new SceneRuntime({ registry, makeSessionId: () => 'coordinate-session' });
   runtime.start('coordinate-test', { announce: false });
 
   const networkPose = runtime.publicNetworkPose();
@@ -214,14 +212,14 @@ test('scene runtime delegates network transforms to the active coordinate system
 test('runtime emits ordered session and input events', () => {
   const events = [];
   const inputs = [];
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('test-game', () => ({
     handleInput(input) {
       inputs.push(input);
       return true;
     }
   }));
-  const runtime = new GameModeRuntime({
+  const runtime = new SceneRuntime({
     registry,
     makeSessionId: () => 'session-test',
     publish: (event) => events.push(event)
@@ -245,7 +243,7 @@ test('runtime emits ordered session and input events', () => {
 });
 
 test('remote scene poses stay buffered until the local pet joins the same session', () => {
-  const poses = new RemoteScenePoseBuffer();
+  const poses = new RemoteCharacterPoseBuffer();
   const pose = {
     petId: 'remote-pet',
     sceneId: 'ski-adventure',
@@ -255,21 +253,21 @@ test('remote scene poses stay buffered until the local pet joins the same sessio
 
   assert.equal(poses.update(pose), true);
   assert.equal(isSameSceneSession({
-    gameId: 'default',
+    sceneId: 'default',
     sessionId: 'desktop-default'
   }, pose), false);
   assert.deepEqual(poses.matching({
-    gameId: 'default',
+    sceneId: 'default',
     sessionId: 'desktop-default'
   }), []);
   assert.deepEqual(poses.matching({
-    gameId: 'ski-adventure',
+    sceneId: 'ski-adventure',
     sessionId: 'shared-slope'
   }), [pose]);
 });
 
 test('remote scene pose buffer rejects stale poses and clears ended sessions', () => {
-  const poses = new RemoteScenePoseBuffer();
+  const poses = new RemoteCharacterPoseBuffer();
   assert.equal(poses.update({
     petId: 'remote-pet',
     sceneId: 'runner',
@@ -285,13 +283,13 @@ test('remote scene pose buffer rejects stale poses and clears ended sessions', (
 
   poses.clearSession('runner', 'shared-run');
   assert.deepEqual(poses.matching({
-    gameId: 'runner',
+    sceneId: 'runner',
     sessionId: 'shared-run'
   }), []);
 });
 
 test('remote scene pose buffer exposes the latest pose independently of scene matching', () => {
-  const poses = new RemoteScenePoseBuffer();
+  const poses = new RemoteCharacterPoseBuffer();
   const pose = {
     petId: 'remote-pet',
     sceneId: 'runner',
@@ -306,12 +304,12 @@ test('remote scene pose buffer exposes the latest pose independently of scene ma
 test('runtime joins a remote session with the advertised seed and session id', () => {
   const events = [];
   let createdOptions = null;
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('runner', (options) => {
     createdOptions = options;
     return {};
   });
-  const runtime = new GameModeRuntime({
+  const runtime = new SceneRuntime({
     registry,
     publish: (event) => events.push(event)
   });
@@ -332,7 +330,7 @@ test('runtime joins a remote session with the advertised seed and session id', (
   });
 
   assert.equal(joined, true);
-  assert.equal(runtime.active.gameId, 'runner');
+  assert.equal(runtime.active.sceneId, 'runner');
   assert.equal(runtime.active.sessionId, 'shared-runner');
   assert.equal(createdOptions.seed, 71642);
   assert.deepEqual(events.map((event) => event.kind), ['session.join']);
@@ -340,7 +338,7 @@ test('runtime joins a remote session with the advertised seed and session id', (
 
 test('runtime restores newer authority checkpoints and rejects stale ticks', () => {
   const applied = [];
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('runner', () => ({
     sceneTick: 0,
     coordinates: new SceneCoordinateSystem(),
@@ -351,7 +349,7 @@ test('runtime restores newer authority checkpoints and rejects stale ticks', () 
     },
     applyActorState: () => true
   }));
-  const runtime = new GameModeRuntime({ registry });
+  const runtime = new SceneRuntime({ registry });
   const startEvent = {
     gameId: 'runner',
     sessionId: 'shared-runner',
@@ -403,7 +401,7 @@ test('scene authority publishes checkpoints and state frames', () => {
   const localFrames = [];
   let sceneTick = 12;
   let publishedGrabReleases = 0;
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('runner', () => ({
     sceneTick,
     coordinates: new SceneCoordinateSystem(),
@@ -424,7 +422,7 @@ test('scene authority publishes checkpoints and state frames', () => {
       this.sceneTick = sceneTick;
     }
   }));
-  const runtime = new GameModeRuntime({
+  const runtime = new SceneRuntime({
     registry,
     makeSessionId: () => 'host-session',
     publish: (event) => events.push(event),
@@ -460,9 +458,9 @@ test('scene authority publishes checkpoints and state frames', () => {
 
 test('runtime converges an already-started game to the advertised session', () => {
   const events = [];
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('runner', () => ({}));
-  const runtime = new GameModeRuntime({
+  const runtime = new SceneRuntime({
     registry,
     publish: (event) => events.push(event),
     makeSessionId: () => 'local-runner'
@@ -495,9 +493,9 @@ test('runtime converges an already-started game to the advertised session', () =
 
 test('every participant announces its own scene exit to the server', () => {
   const events = [];
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('runner', () => ({}));
-  const runtime = new GameModeRuntime({
+  const runtime = new SceneRuntime({
     registry,
     publish: (event) => events.push(event)
   });
@@ -526,9 +524,9 @@ test('every participant announces its own scene exit to the server', () => {
 
 test('a closed remote session releases the active game without echoing a leave event', () => {
   const events = [];
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('runner', () => ({ stop() {} }));
-  const runtime = new GameModeRuntime({
+  const runtime = new SceneRuntime({
     registry,
     publish: (event) => events.push(event),
     makeSessionId: () => 'shared-runner'
@@ -570,23 +568,23 @@ test('scene inputs accept only structured controls', () => {
   }), /targetPetId/);
 });
 
-test('scene pet registry tracks held controls by petId', () => {
-  const pets = new ScenePetRegistry();
-  pets.applyInput('pet-a', {
+test('scene character registry tracks held controls by petId', () => {
+  const characters = new SceneCharacterRegistry();
+  characters.applyInput('pet-a', {
     control: 'move-left',
     phase: 'start'
   }, { ownerId: 'owner-a' });
-  assert.equal(pets.get('pet-a').controls.has('move-left'), true);
-  pets.applyInput('pet-a', {
+  assert.equal(characters.get('pet-a').controls.has('move-left'), true);
+  characters.applyInput('pet-a', {
     control: 'move-left',
     phase: 'stop'
   });
-  assert.equal(pets.get('pet-a').controls.has('move-left'), false);
+  assert.equal(characters.get('pet-a').controls.has('move-left'), false);
 });
 
 test('scene authority queues remote input on the actor replica', () => {
   const received = [];
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('test-game', () => ({
     sceneTick: 0,
     coordinates: new SceneCoordinateSystem(),
@@ -598,7 +596,7 @@ test('scene authority queues remote input on the actor replica', () => {
       return true;
     }
   }));
-  const runtime = new GameModeRuntime({ registry, localPetId: 'host-pet' });
+  const runtime = new SceneRuntime({ registry, localPetId: 'host-pet' });
   runtime.start('test-game', {
     sessionId: 'shared',
     seed: 1,
@@ -636,14 +634,14 @@ test('scene authority queues remote input on the actor replica', () => {
 });
 
 test('scene authority reuses only a vacant multiplayer actor lane', () => {
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('test-game', () => ({
     sceneTick: 0,
     exportSceneState: () => ({ version: 1, sceneTick: 0 }),
     applySceneState: () => true,
     queueAuthorityInput: () => true
   }));
-  const runtime = new GameModeRuntime({ registry, localPetId: 'host-pet' });
+  const runtime = new SceneRuntime({ registry, localPetId: 'host-pet' });
   runtime.start('test-game', { sessionId: 'shared', seed: 1, announce: false });
   const first = runtime.ensureAuthorityActor('first');
   const second = runtime.ensureAuthorityActor('second');
@@ -656,7 +654,7 @@ test('scene authority reuses only a vacant multiplayer actor lane', () => {
 test('non-authority runtime presents one delayed authority timeline for every actor', () => {
   const presented = [];
   const presentationActors = [];
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('timeline-game', () => ({
     sceneTick: 0,
     presentation: {
@@ -668,7 +666,7 @@ test('non-authority runtime presents one delayed authority timeline for every ac
       this.sceneTick += 2;
     }
   }));
-  const runtime = new GameModeRuntime({
+  const runtime = new SceneRuntime({
     registry,
     localPetId: 'guest-pet',
     onAuthorityFrame: (frame) => presented.push(frame)
@@ -711,7 +709,7 @@ test('non-authority runtime presents one delayed authority timeline for every ac
 test('scene authority routes targeted grab input to the target actor', () => {
   const received = [];
   const events = [];
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('test-game', () => ({
     sceneTick: 7,
     coordinates: new SceneCoordinateSystem(),
@@ -723,7 +721,7 @@ test('scene authority routes targeted grab input to the target actor', () => {
       return true;
     }
   }));
-  const runtime = new GameModeRuntime({
+  const runtime = new SceneRuntime({
     registry,
     localPetId: 'host-pet',
     publish: (event) => events.push(event)
@@ -755,7 +753,7 @@ test('scene authority routes targeted grab input to the target actor', () => {
 
 test('runtime rejects duplicate or stale remote events per actor', () => {
   let receives = 0;
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   registry.register('test-game', () => ({
     sceneTick: 0,
     exportSceneState: () => ({ version: 1, sceneTick: 0 }),
@@ -765,7 +763,7 @@ test('runtime rejects duplicate or stale remote events per actor', () => {
       return true;
     }
   }));
-  const runtime = new GameModeRuntime({ registry, localPetId: 'host-pet' });
+  const runtime = new SceneRuntime({ registry, localPetId: 'host-pet' });
   runtime.start('test-game', {
     sessionId: 'shared',
     seed: 1,
@@ -795,7 +793,7 @@ test('runtime rejects duplicate or stale remote events per actor', () => {
 });
 
 test('a scene can request its own exit through the runtime', () => {
-  const registry = new GameRegistry();
+  const registry = new SceneRegistry();
   const exits = [];
   registry.register('self-exit', ({ requestExit }) => ({
     start() {
@@ -805,7 +803,7 @@ test('a scene can request its own exit through the runtime', () => {
       this.requestExit('complete');
     }
   }));
-  const runtime = new GameModeRuntime({
+  const runtime = new SceneRuntime({
     registry,
     onExit: (event) => exits.push(event)
   });
@@ -815,7 +813,7 @@ test('a scene can request its own exit through the runtime', () => {
 
   assert.equal(runtime.active, null);
   assert.deepEqual(exits, [{
-    gameId: 'self-exit',
+    sceneId: 'self-exit',
     sessionId: 'exit-test',
     reason: 'complete'
   }]);

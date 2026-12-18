@@ -37,7 +37,7 @@ function actor(petId, tick, x, extra = {}) {
 
 function frame(tick, x, extra = {}) {
   return {
-    gameId: 'runner',
+    sceneId: 'runner',
     sessionId: 'shared',
     sceneTick: tick,
     actors: [actor('pet-a', tick, x, extra)]

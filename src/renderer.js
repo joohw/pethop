@@ -122,7 +122,7 @@
     State.IMPACT, State.PUNCHED_LEFT, State.PUNCHED_RIGHT
   ]);
 
-  let desktop = {
+  const world = new window.PetSceneWorld.World({
     x: 0,
     y: 0,
     width: window.innerWidth,
@@ -138,7 +138,7 @@
       height: window.innerHeight,
       scaleFactor: 1
     }]
-  };
+  });
   let dpr = Math.max(1, window.devicePixelRatio || 1);
   let interactive = false;
   let petPackageDragActive = false;
@@ -183,8 +183,8 @@
     offsetX: 0,
     offsetY: 0
   };
-  const remotePetSystem = new window.PetRemoteSystem.RemotePetPresentationSystem({
-    poseBuffer: new window.PetSceneRuntime.RemoteScenePoseBuffer(),
+  const remoteCharacterSystem = new window.PetCharacterSystem.RemoteCharacterPresentationSystem({
+    poseBuffer: new window.PetSceneRuntime.RemoteCharacterPoseBuffer(),
     defaultImage: remoteFallbackSprite,
     defaultCollider: petCollider,
     petSize: PET_SIZE,
@@ -193,11 +193,11 @@
     basePoseForState,
     targetForRemote,
     applyAsset: applyRemoteAsset,
-    getActiveScene: () => gameRuntime.active,
+    getActiveScene: () => sceneRuntime.active,
     isSameSceneSession: window.PetSceneRuntime.isSameSceneSession,
     isNetworkSyncedScene: () => false
   });
-  const remotePets = remotePetSystem.pets;
+  const remoteCharacters = remoteCharacterSystem.characters;
 
   const initialPetPoint = desktopMockMode ? { x: 320, y: 423 } : { x: 94, y: 423 };
   const launchAnchorPoint = { ...initialPetPoint };
@@ -325,7 +325,7 @@
   }
 
   const fsm = new PetStateMachine();
-  const gameRegistry = new window.PetSceneRuntime.GameRegistry();
+  const sceneRegistry = new window.PetSceneRuntime.SceneRegistry();
   const desktopSceneCoordinates = new window.PetSceneRuntime.SceneCoordinateSystem({
     encodePosition: (transform) => {
       const space = pointToNetworkSpace(
@@ -348,7 +348,7 @@
       velocityV: transform.vy
     })
   });
-  gameRegistry.register('default', () => new window.PetDefaultScene.DefaultDesktopScene({
+  sceneRegistry.register('default', () => new window.PetDefaultScene.DefaultDesktopScene({
     update: updateDefaultDesktop,
     draw: drawDefaultDesktop,
     publicPose: defaultDesktopPublicPose,
@@ -360,13 +360,13 @@
         velocityOverride || null
       ) || []
   }));
-  const gameRuntime = new window.PetSceneRuntime.SceneCoordinator({
-    registry: gameRegistry,
+  const sceneRuntime = new window.PetSceneRuntime.SceneRuntime({
+    registry: sceneRegistry,
     publish: () => {},
     localPetId,
     onAuthorityFrame: () => {}
   });
-  gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
+  sceneRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
   const petCanvasRenderer = new window.PetCanvasRenderer.PetCanvasRenderer({
     context: ctx,
     petSize: PET_SIZE,
@@ -377,7 +377,7 @@
     airborneStates,
     frameFromAnimation,
     basePoseForState,
-    getActiveScene: () => gameRuntime.active,
+    getActiveScene: () => sceneRuntime.active,
     isSameSceneSession: window.PetSceneRuntime.isSameSceneSession,
     drawSceneAccessory: () => null
   });
@@ -389,7 +389,7 @@
 
   function syncWorldCamera() {
     const viewport = window.PetScreenSpace.movementBounds(selectedDisplay());
-    const sceneCamera = gameRuntime.publicCamera();
+    const sceneCamera = sceneRuntime.publicCamera();
     worldCamera.setOrigin(
       sceneCamera ? sceneCamera.x : viewport.x,
       sceneCamera ? sceneCamera.y : viewport.y
@@ -405,18 +405,18 @@
     });
   }
   const spriteEngine = new window.PetAnimation.SpriteEngine({
-    isDebugEnabled: () => desktop.developmentMode === true,
+    isDebugEnabled: () => world.developmentMode === true,
     getSprites: () => {
-      const pose = gameRuntime.publicPose();
-      const remoteSprites = petCanvasRenderer.remoteSpriteDebugDescriptors(
-        remotePetSystem.visiblePets()
+      const pose = sceneRuntime.publicPose();
+      const remoteSprites = petCanvasRenderer.remoteCharacterDebugDescriptors(
+        remoteCharacterSystem.visibleCharacters()
       );
       const spriteGeometry = pose?.transform ? {
         transform: pose.transform,
         grid: localSpriteGrid,
         anchor: localSpriteGrid.anchor
       } : null;
-      if (gameRuntime.active?.gameId === 'default') {
+      if (sceneRuntime.active?.sceneId === 'default') {
         const descriptor = petCanvasRenderer.localSpriteDebugDescriptor(
           canvasPhysics.shapeFor(pet),
           localSpriteGrid
@@ -501,7 +501,7 @@
   };
 
   function traceRemoteGrab(stage, details = {}) {
-    if (desktop.developmentMode !== true) return;
+    if (world.developmentMode !== true) return;
     const entry = {
       stage,
       at: Math.round(performance.now() * 1000) / 1000,
@@ -513,51 +513,27 @@
   }
 
   function displays() {
-    return Array.isArray(desktop.displays) && desktop.displays.length
-      ? desktop.displays
-      : [{
-          index: 0,
-          role: 'primary',
-          x: desktop.primary.x,
-          y: desktop.primary.y,
-          width: desktop.primary.width,
-          height: desktop.primary.height,
-          scaleFactor: 1
-        }];
+    return world.displays;
   }
 
   function displayAtPoint(x, y) {
-    return displays().find((display) =>
-      x >= display.x && x < display.x + display.width &&
-      y >= display.y && y < display.y + display.height
-    ) || displays()[0];
+    return world.displayAtPoint(x, y);
   }
 
   function selectedDisplay() {
-    return displays().find((display) =>
-      String(display.id) === String(desktop.selectedDisplayId)
-    ) || displays().find((display) => display.role === 'primary') || displays()[0];
+    return world.selectedDisplay();
   }
 
   function relativePositionInDisplay(point, display, collider = petCollider) {
-    return window.PetScreenSpace.pointToRelative(point, display, collider, PET_SIZE / 2);
+    return world.pointToRelative(point, display, collider, PET_SIZE / 2);
   }
 
   function displayForRemote(remote) {
-    return displays().find((display) => String(display.id) === String(remote?.targetDisplayId)) ||
-      selectedDisplay();
+    return world.displayForRemote(remote);
   }
 
   function movePointToDisplay(point, relativePosition, display, collider = petCollider) {
-    Object.assign(
-      point,
-      window.PetScreenSpace.relativeToPoint(
-        relativePosition,
-        display,
-        collider,
-        PET_SIZE / 2
-      )
-    );
+    Object.assign(point, world.relativeToPoint(relativePosition, display, collider, PET_SIZE / 2));
   }
 
   function measureImageCollider(image) {
@@ -726,58 +702,30 @@
   }
 
   function travelBounds(display, collider) {
-    return window.PetScreenSpace.travelBounds(display, collider, PET_SIZE / 2);
+    return world.travelBounds(display, collider, PET_SIZE / 2);
   }
 
   function pointToNetworkSpace(x, y, vx, vy) {
     // Local pets are owned by the selected display. Do not infer the display
     // from virtual-desktop coordinates: gaps and macOS display origins can
     // otherwise select a different screen.
-    const display = selectedDisplay();
-    const travel = travelBounds(display, petCollider);
-    return {
-      displayIndex: display.index,
-      displayRole: display.role,
-      displayWidth: display.width,
-      displayHeight: display.height,
-      petWidth: petCollider.radiusX * 2,
-      petHeight: petCollider.radiusY * 2,
-      u: Math.max(0, Math.min(1, (x - travel.minX) / travel.width)),
-      v: Math.max(0, Math.min(1, (y - travel.minY) / travel.height)),
-      velocityU: vx / travel.width,
-      velocityV: vy / travel.height
-    };
+    return world.encodeDisplaySpace({
+      x,
+      y,
+      vx,
+      vy,
+      display: selectedDisplay(),
+      collider: petCollider,
+      fallbackRadius: PET_SIZE / 2
+    });
   }
 
   function mapNetworkSpaceToDisplay(space, display, collider) {
-    return window.PetScreenSpace.mapNetworkSpace(
-      space,
-      display,
-      collider,
-      PET_SIZE / 2
-    );
+    return world.mapToDisplay(space, display, collider, PET_SIZE / 2);
   }
 
   function networkSpaceToPoint(space, targetDisplayId = null, collider = petCollider) {
-    const available = displays();
-    let display = targetDisplayId === null
-      ? null
-      : available.find((candidate) => candidate.id === targetDisplayId);
-    if (!display) {
-      display = available.find((candidate) =>
-        candidate.role === space.displayRole && candidate.index === space.displayIndex
-      );
-    }
-    if (!display && space.displayRole === 'primary') {
-      display = available.find((candidate) => candidate.role === 'primary');
-    }
-    if (!display) {
-      const secondary = available.filter((candidate) => candidate.role === 'secondary');
-      display = secondary[Math.min(Number(space.displayIndex) || 0, secondary.length - 1)] ||
-        available.find((candidate) => candidate.role === 'primary') ||
-        available[0];
-    }
-    return mapNetworkSpaceToDisplay(space, display, collider);
+    return world.decodeDisplaySpace(space, targetDisplayId, collider, PET_SIZE / 2);
   }
 
   function targetForRemote(remote) {
@@ -880,7 +828,7 @@
       remote.targetY = corrected.y;
       remote.vx = corrected.vx;
       remote.vy = corrected.vy;
-      window.PetRemoteSystem.completeRemoteAssetStatus(remote, {
+      window.PetCharacterSystem.completeRemoteAssetStatus(remote, {
         changedExistingAsset,
         skinName: asset.profile?.name,
         now: performance.now()
@@ -888,7 +836,7 @@
     }).catch(() => {
       if (remote.pendingAssetHash !== assetHash) return;
       remote.pendingAssetHash = null;
-      window.PetRemoteSystem.failRemoteAssetStatus(remote, {
+      window.PetCharacterSystem.failRemoteAssetStatus(remote, {
         changedExistingAsset,
         now: performance.now()
       });
@@ -896,10 +844,10 @@
     return true;
   }
 
-  function receiveRemotePet(snapshot, options = {}) {
-    const received = remotePetSystem.receive(snapshot, options);
+  function receiveRemoteCharacter(snapshot, options = {}) {
+    const received = remoteCharacterSystem.receive(snapshot, options);
     if (received) {
-      const remote = remotePets.get(snapshot.petId);
+      const remote = remoteCharacters.get(snapshot.petId);
       syncRemoteActiveCollider(remote);
       const preview = releasedRemoteGrabPreview;
       const newerThanPreview = preview?.mode !== 'scene' && preview &&
@@ -965,8 +913,8 @@
     sprite.src = profile.pet.dataUrl;
   }
 
-  function remotePetAt(x, y) {
-    return remotePetSystem.hitTest(x, y);
+  function remoteCharacterAt(x, y) {
+    return remoteCharacterSystem.hitTest(x, y);
   }
 
   function publishNetworkSnapshot(now) {
@@ -988,8 +936,8 @@
     let topologyChanged = false;
     if (networkTopologyDirty || !networkTopology) {
       networkTopology = {
-        virtualWidth: desktop.width,
-        virtualHeight: desktop.height,
+        virtualWidth: world.width,
+        virtualHeight: world.height,
         displays: displays().map((display) => ({
           index: display.index,
           role: display.role,
@@ -1095,11 +1043,11 @@
     if (event.targetLocal) {
       if (exclusiveReactionActive()) return;
       if (event.action === 'heart' || event.action === 'punch') {
-        const actor = remotePets.get(event.actorPetId);
+        const actor = remoteCharacters.get(event.actorPetId);
         applyLocalDesktopInteraction(event.action, actor?.x, 'remote');
       } else if ((event.action === 'grab' || event.action === 'slingshot') &&
-          gameRuntime.active?.gameId === 'default') {
-        const actor = remotePets.get(event.actorPetId);
+          sceneRuntime.active?.sceneId === 'default') {
+        const actor = remoteCharacters.get(event.actorPetId);
         if (!actor || actor.presentationMode !== 'desktop') return;
         if (event.phase === 'start' && !remoteGrab) {
           traceRemoteGrab('owner-receive-start', {
@@ -1153,7 +1101,7 @@
       }
       return;
     }
-    const target = remotePets.get(event.targetPetId);
+    const target = remoteCharacters.get(event.targetPetId);
     if (!target) return;
     if (event.action === 'slingshot') observeRemoteSlingshot(event, target);
     if (event.action === 'heart') spawnHearts(target.x, target.y);
@@ -1242,7 +1190,7 @@
 
   function updateRemoteGrab(dt) {
     if (!remoteGrab) return false;
-    const actor = remotePets.get(remoteGrab.actorPetId);
+    const actor = remoteCharacters.get(remoteGrab.actorPetId);
     if (!actor || actor.presentationMode !== 'desktop') {
       return remoteGrab.action === 'slingshot'
         ? finishReceivedRemoteSlingshot('remote-slingshot-disconnected')
@@ -1412,7 +1360,7 @@
   }
 
   function hitTest(x, y) {
-    return updatePromptHitTest(x, y) || petHitTest(x, y) || Boolean(remotePetAt(x, y));
+    return updatePromptHitTest(x, y) || petHitTest(x, y) || Boolean(remoteCharacterAt(x, y));
   }
 
   function updatePromptHitTest(x, y) {
@@ -1439,10 +1387,10 @@
     const exclusiveReaction = exclusiveReactionActive();
     const cursorEnabled = !exclusiveReaction;
     const pointerAction = window.PetStateModel.capabilitiesFor(fsm.state).pointerAction;
-    const hoveredRemote = remoteHovered ? remotePets.get(remoteHovered) : null;
+    const hoveredRemote = remoteHovered ? remoteCharacters.get(remoteHovered) : null;
     const desktopTargetHovered = !isDesktopInteractionLocked() && (
       isDefaultDesktopRemote(hoveredRemote) ||
-        (gameRuntime.active?.gameId === 'default' && petHovered)
+        (sceneRuntime.active?.sceneId === 'default' && petHovered)
     );
     const desktopMode = desktopTargetHovered
       ? desktopInteractionModes[desktopInteractionModeIndex]
@@ -1475,7 +1423,7 @@
   }
 
   function isDefaultDesktopRemote(remote) {
-    return gameRuntime.active?.gameId === 'default' &&
+    return sceneRuntime.active?.sceneId === 'default' &&
       remote?.presentationMode === 'desktop';
   }
 
@@ -1508,7 +1456,7 @@
 
   function activateDesktopInteraction(event, remote = null) {
     if (remote ? !isDefaultDesktopRemote(remote) :
-      gameRuntime.active?.gameId !== 'default' ||
+      sceneRuntime.active?.sceneId !== 'default' ||
         !petHitTest(event.clientX, event.clientY)) return false;
     const mode = desktopInteractionModes[desktopInteractionModeIndex];
     if (mode.action === 'grab') {
@@ -1540,7 +1488,7 @@
 
   function previewRemoteGrab() {
     const gesture = remoteGrabGesture || releasedRemoteGrabPreview;
-    const remote = gesture && remotePets.get(gesture.targetPetId);
+    const remote = gesture && remoteCharacters.get(gesture.targetPetId);
     if (!remote) return;
     const point = window.PetScreenSpace.relativeToPoint(
       gesture.space,
@@ -1608,7 +1556,7 @@
   function finishRemoteGrabGesture() {
     if (!remoteGrabGesture) return false;
     const action = remoteGrabGesture.action;
-    const remote = remotePets.get(remoteGrabGesture.targetPetId);
+    const remote = remoteCharacters.get(remoteGrabGesture.targetPetId);
     cancelPendingRemoteGrabChange();
     sendRemoteGrabPhase('stop');
     releasedRemoteGrabPreview = {
@@ -1629,7 +1577,7 @@
   }
 
   function beginRemoteGrab(event, remote, action = 'grab') {
-    if (gameRuntime.active?.gameId !== 'default' ||
+    if (sceneRuntime.active?.sceneId !== 'default' ||
         remote.presentationMode !== 'desktop') {
       return false;
     }
@@ -1680,7 +1628,7 @@
 
   function updateRemoteGrabPoint(canvasX, canvasY) {
     if (!remoteGrabGesture) return false;
-    const remote = remotePets.get(remoteGrabGesture.targetPetId);
+    const remote = remoteCharacters.get(remoteGrabGesture.targetPetId);
     if (!remote) return false;
     let pointerDelta = {
       x: canvasX - remoteGrabGesture.startPointer.x,
@@ -1715,7 +1663,7 @@
 
     if (exclusiveReactionActive()) return;
 
-    const remote = remotePetAt(event.clientX, event.clientY);
+    const remote = remoteCharacterAt(event.clientX, event.clientY);
     if (slingshotActive && remote) return;
     if (!slingshotActive && remote && activateDesktopInteraction(event, remote)) return;
     if (!slingshotActive && remote && beginRemoteGrab(event, remote)) return;
@@ -1777,7 +1725,7 @@
     }
 
     if (pointerMode === 'remote-pet' && remoteGrabGesture) {
-      const remote = remotePets.get(remoteGrabGesture.targetPetId);
+      const remote = remoteCharacters.get(remoteGrabGesture.targetPetId);
       if (!remote) {
         finishRemoteGrabGesture();
         return;
@@ -1817,15 +1765,15 @@
   window.addEventListener('mousemove', (event) => {
     updatePromptHovered = updatePromptHitTest(event.clientX, event.clientY);
     setPetHovered(petHitTest(event.clientX, event.clientY));
-    remoteHovered = remotePetAt(event.clientX, event.clientY)?.petId || null;
+    remoteHovered = remoteCharacterAt(event.clientX, event.clientY)?.petId || null;
     if (pointerMode) updatePointer(event);
     else setInteractive(updatePromptHovered || petHovered || Boolean(remoteHovered));
     syncPetCursor();
   });
 
   window.addEventListener('wheel', (event) => {
-    const remote = remotePetAt(event.clientX, event.clientY);
-    const local = gameRuntime.active?.gameId === 'default' &&
+    const remote = remoteCharacterAt(event.clientX, event.clientY);
+    const local = sceneRuntime.active?.sceneId === 'default' &&
       petHitTest(event.clientX, event.clientY);
     if ((!isDefaultDesktopRemote(remote) && !local) || pointerMode ||
         isDesktopInteractionLocked()) return;
@@ -1880,7 +1828,7 @@
   window.addEventListener('contextmenu', (event) => {
     if (!hitTest(event.clientX, event.clientY)) return;
     event.preventDefault();
-    const remote = remotePetAt(event.clientX, event.clientY);
+    const remote = remoteCharacterAt(event.clientX, event.clientY);
     if (remote) {
       window.desktopPet.showRemoteMenu({
         targetPetId: remote.petId
@@ -1996,7 +1944,7 @@
       canvasContacts = canvasPhysics.resolveBounds(pet);
     }
     if (!slingshotFlight &&
-        gameRuntime.active?.gameId === 'default' &&
+        sceneRuntime.active?.sceneId === 'default' &&
         (canvasContacts.left || canvasContacts.right)) {
       pet.wallClingAirborne = true;
       fsm.transition(
@@ -2124,11 +2072,11 @@
   }
 
   function updateRemotePresentations(dt, now) {
-    remotePetSystem.update(dt);
+    remoteCharacterSystem.update(dt);
     // Remote scene poses arrive through the global multiplayer playback path.
     // Refresh their resolved animation in every scene, not only during the
     // default desktop physics tick.
-    for (const remote of remotePets.values()) syncRemoteActiveCollider(remote);
+    for (const remote of remoteCharacters.values()) syncRemoteActiveCollider(remote);
     previewRemoteGrab();
 
     for (let index = interactionParticles.length - 1; index >= 0; index -= 1) {
@@ -2192,9 +2140,9 @@
 
     const contacts = punchRecoveringBeforeUpdate || grabActiveBeforeUpdate
       ? []
-      : gameRuntime.resolveActorCollisions(
+      : sceneRuntime.resolveActorCollisions(
         pet,
-        remotePetSystem.visiblePets(),
+        remoteCharacterSystem.visibleCharacters(),
         {
           velocityOverride: walkingBeforeUpdate
             ? { vx: walkingDirection * 36, vy: 0 }
@@ -2237,7 +2185,7 @@
   function drawDefaultDesktop() {
     const now = performance.now();
     drawLaunchStates();
-    drawRemotePets(now);
+    drawRemoteCharacters(now);
     drawPet(now);
     drawInteractionParticles();
   }
@@ -2245,10 +2193,10 @@
   function positionHintAboveLaunchPoint() {
     const hintWidth = Math.max(120, hint.offsetWidth);
     const hintHeight = Math.max(32, hint.offsetHeight);
-    const halfWidth = Math.min(hintWidth / 2, desktop.width / 2 - 12);
+    const halfWidth = Math.min(hintWidth / 2, world.width / 2 - 12);
     const x = Math.max(
       halfWidth + 12,
-      Math.min(desktop.width - halfWidth - 12, launchAnchorPoint.x)
+      Math.min(world.width - halfWidth - 12, launchAnchorPoint.x)
     );
     const y = Math.max(10, launchAnchorPoint.y - 120 - hintHeight);
     hint.style.left = `${x}px`;
@@ -2312,10 +2260,10 @@
     }
     const now = performance.now();
     for (const [key, observed] of observedRemoteSlingshots) {
-      const actor = remotePets.get(observed.actorPetId);
+      const actor = remoteCharacters.get(observed.actorPetId);
       if (now >= observed.expiresAt ||
           (actor && actor.presentationMode !== 'desktop') ||
-          !remotePets.has(observed.targetPetId)) {
+          !remoteCharacters.has(observed.targetPetId)) {
         observedRemoteSlingshots.delete(key);
         continue;
       }
@@ -2330,7 +2278,7 @@
   }
 
   function drawLaunchStates() {
-    for (const remote of remotePets.values()) {
+    for (const remote of remoteCharacters.values()) {
       const slingshot = activeRemoteSlingshot(remote);
       if (slingshot) {
         drawStateSlingshot(slingshot.anchor, remote, slingshot.state, 0.62);
@@ -2501,9 +2449,9 @@
       grid: localSpriteGrid,
       collider: localPetCollisionShape2D?.shape || petCollider,
       displayName: localDisplayName,
-      showName: gameRuntime.active?.gameId === 'default'
+      showName: sceneRuntime.active?.sceneId === 'default'
     });
-    if (gameRuntime.active?.gameId === 'default') {
+    if (sceneRuntime.active?.sceneId === 'default') {
       updatePromptBounds = desktopUpdateStatus.available
         ? petCanvasRenderer.drawLocalUpdatePrompt(
             desktopUpdateStatus,
@@ -2514,8 +2462,8 @@
     }
   }
 
-  function drawRemotePets(now) {
-    petCanvasRenderer.drawRemotePets(remotePetSystem.visiblePets(), now);
+  function drawRemoteCharacters(now) {
+    petCanvasRenderer.drawRemoteCharacters(remoteCharacterSystem.visibleCharacters(), now);
   }
 
   function drawInteractionParticles() {
@@ -2535,8 +2483,8 @@
     window.__petDebug.frames += 1;
     window.__petDebug.spriteLoaded = sprite.complete && sprite.naturalWidth > 0;
     window.__petDebug.state = fsm.state;
-    window.__petDebug.sceneId = gameRuntime.active?.gameId || null;
-    window.__petDebug.sceneContext = gameRuntime.activeContext();
+    window.__petDebug.sceneId = sceneRuntime.active?.sceneId || null;
+    window.__petDebug.sceneContext = sceneRuntime.activeContext();
     window.__petDebug.transitionCount = fsm.transitionCount;
     window.__petDebug.launchObjectVisible = slingshotActive && isLaunchState(fsm.state);
     window.__petDebug.slingshotActive = slingshotActive;
@@ -2546,8 +2494,8 @@
     window.__petDebug.trajectoryGuideVisible = false;
     window.__petDebug.launchPoint = { x: launchAnchorPoint.x, y: launchAnchorPoint.y };
     window.__petDebug.pet = { x: pet.x, y: pet.y };
-    window.__petDebug.remotePetCount = remotePets.size;
-    window.__petDebug.remotePets = [...remotePets.values()].map((remote) => ({
+    window.__petDebug.remotePetCount = remoteCharacters.size;
+    window.__petDebug.remoteCharacters = [...remoteCharacters.values()].map((remote) => ({
       petId: remote.petId,
       x: remote.x,
       y: remote.y,
@@ -2572,7 +2520,7 @@
   function drawDevelopmentDisplayBoundary() {
     const visible = petCanvasRenderer.drawDevelopmentDisplayBoundary(
       window.PetScreenSpace.movementBounds(selectedDisplay()),
-      desktop.developmentMode === true,
+      world.developmentMode === true,
       { width: window.innerWidth, height: window.innerHeight }
     );
     window.__petDebug.developmentDisplayBoundaryVisible = visible;
@@ -2581,8 +2529,8 @@
   const renderEngine = new window.PetRenderEngine.CanvasRenderEngine({
     context: ctx,
     canvas: worldCanvas,
-    runtime: gameRuntime,
-    getBounds: () => desktop,
+    runtime: sceneRuntime,
+    getBounds: () => world.bounds,
     updateGlobal: updateRemotePresentations,
     beforeDraw: prepareSceneDraw,
     requestFrame: requestRenderFrame,
@@ -2593,7 +2541,7 @@
   });
   renderEngine.registerBranch({
     id: 'desktop',
-    matches: (activeScene) => activeScene?.gameId === 'default',
+    matches: (activeScene) => activeScene?.sceneId === 'default',
     afterDraw: ({ now }) => publishNetworkSnapshot(now)
   });
   renderEngine.registerOverlay({
@@ -2613,7 +2561,7 @@
     const petRelativePosition = previousDisplay
       ? relativePositionInDisplay(pet, previousDisplay)
       : null;
-    desktop = value;
+    world.update(value);
     networkTopologyDirty = true;
     receivedDesktopBounds = true;
     resize();
@@ -2625,7 +2573,7 @@
     }
     clampPetToSelectedDisplay();
     if (wasMounted) resetSlingshot(false);
-    remotePetSystem.retargetAll();
+    remoteCharacterSystem.retargetAll();
   });
 
   window.desktopPet.onPetProfile(applyPetProfile);
@@ -2635,7 +2583,7 @@
   window.desktopPet.getPetId().then((value) => {
     if (typeof value !== 'string' || !value) return;
     localPetId = value;
-    gameRuntime.setLocalPetId(value);
+    sceneRuntime.setLocalPetId(value);
   });
   window.desktopPet.onDisplayName((value) => {
     if (typeof value === 'string' && value.trim()) localDisplayName = value.trim();
@@ -2654,13 +2602,13 @@
     }
   });
 
-  window.desktopPet.onRemotePet(receiveRemotePet);
+  window.desktopPet.onRemotePet(receiveRemoteCharacter);
   window.desktopPet.onRemotePetAssetFailed((failure) => {
-    if (failure) remotePetSystem.failAsset(failure.petId, failure.assetHash);
+    if (failure) remoteCharacterSystem.failAsset(failure.petId, failure.assetHash);
   });
   window.desktopPet.onRemotePetAssetProgress((progress) => {
     if (progress) {
-      remotePetSystem.updateAssetProgress(progress.petId, progress.assetHash, progress);
+      remoteCharacterSystem.updateAssetProgress(progress.petId, progress.assetHash, progress);
     }
   });
   window.desktopPet.onRemotePetRemoved((petId) => {
@@ -2668,7 +2616,7 @@
       releasedRemoteGrabPreview = null;
     }
     clearObservedRemoteSlingshots(petId);
-    remotePetSystem.remove(petId);
+    remoteCharacterSystem.remove(petId);
   });
   window.desktopPet.onPetInteraction(applyInteraction);
   window.desktopPet.onRemoteInteractionCommand(({ targetPetId, action }) => {

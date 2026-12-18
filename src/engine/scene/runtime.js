@@ -107,7 +107,7 @@
     }
   }
 
-  class SceneAvatarBinding {
+  class CharacterPoseBinding {
     constructor({
       entity,
       scenePose,
@@ -118,9 +118,9 @@
       opacity,
       collider
     }) {
-      if (!entity) throw new TypeError('A scene avatar requires an entity');
+      if (!entity) throw new TypeError('A character pose binding requires an entity');
       if (typeof scenePose !== 'function' || typeof basePose !== 'function') {
-        throw new TypeError('A scene avatar requires scenePose and basePose readers');
+        throw new TypeError('A character pose binding requires scenePose and basePose readers');
       }
       this.entity = entity;
       this.readScenePose = scenePose;
@@ -167,95 +167,95 @@
     }
   }
 
-  class ScenePetRegistry {
+  class SceneCharacterRegistry {
     constructor() {
-      this.pets = new Map();
+      this.characters = new Map();
     }
 
     ensure(petId, metadata = {}) {
       if (typeof petId !== 'string' || !petId || petId.length > 100) {
-        throw new Error('A scene pet requires a valid petId');
+        throw new Error('A scene character requires a valid petId');
       }
-      let pet = this.pets.get(petId);
-      if (!pet) {
-        pet = {
+      let character = this.characters.get(petId);
+      if (!character) {
+        character = {
           petId,
           ownerId: metadata.ownerId || null,
           local: Boolean(metadata.local),
           connected: true,
           controls: new Map()
         };
-        this.pets.set(petId, pet);
+        this.characters.set(petId, character);
       } else {
-        Object.assign(pet, metadata, { petId, connected: true });
+        Object.assign(character, metadata, { petId, connected: true });
       }
-      return pet;
+      return character;
     }
 
     remove(petId) {
-      return this.pets.delete(petId);
+      return this.characters.delete(petId);
     }
 
     get(petId) {
-      return this.pets.get(petId) || null;
+      return this.characters.get(petId) || null;
     }
 
     applyInput(petId, input, metadata = {}) {
-      const pet = this.ensure(petId, metadata);
+      const character = this.ensure(petId, metadata);
       if (input.phase === InputPhase.STOP) {
-        pet.controls.delete(input.control);
+        character.controls.delete(input.control);
       } else if (input.phase === InputPhase.START || input.phase === InputPhase.CHANGE) {
-        pet.controls.set(input.control, {
+        character.controls.set(input.control, {
           phase: input.phase,
           value: input.value,
           data: input.data
         });
       }
-      pet.lastInput = input;
-      return pet;
+      character.lastInput = input;
+      return character;
     }
 
     values() {
-      return this.pets.values();
+      return this.characters.values();
     }
   }
 
-  class GameRegistry {
+  class SceneRegistry {
     constructor() {
       this.factories = new Map();
     }
 
-    register(gameId, factory) {
-      if (!/^[a-z][a-z0-9-]{0,39}$/.test(gameId)) {
-        throw new Error(`Invalid game id: ${gameId}`);
+    register(sceneId, factory) {
+      if (!/^[a-z][a-z0-9-]{0,39}$/.test(sceneId)) {
+        throw new Error(`Invalid scene id: ${sceneId}`);
       }
-      if (typeof factory !== 'function') throw new TypeError('Game factory must be a function');
-      if (this.factories.has(gameId)) throw new Error(`Game already registered: ${gameId}`);
-      this.factories.set(gameId, factory);
+      if (typeof factory !== 'function') throw new TypeError('Scene definition factory must be a function');
+      if (this.factories.has(sceneId)) throw new Error(`Scene already registered: ${sceneId}`);
+      this.factories.set(sceneId, factory);
     }
 
-    create(gameId, options = {}) {
-      const factory = this.factories.get(gameId);
-      if (!factory) throw new Error(`Unknown game: ${gameId}`);
+    create(sceneId, options = {}) {
+      const factory = this.factories.get(sceneId);
+      if (!factory) throw new Error(`Unknown scene: ${sceneId}`);
       return factory(options);
     }
 
-    has(gameId) {
-      return this.factories.has(gameId);
+    has(sceneId) {
+      return this.factories.has(sceneId);
     }
   }
 
   function isSameSceneSession(active, value) {
     return Boolean(
       active &&
-      active.gameId !== 'default' &&
+      active.sceneId !== 'default' &&
       value &&
-      value.sceneId === active.gameId &&
+      value.sceneId === active.sceneId &&
       value.sessionId === active.sessionId
     );
   }
 
-  class RemoteScenePoseBuffer {
+  class RemoteCharacterPoseBuffer {
     constructor() {
       this.poses = new Map();
     }
@@ -284,9 +284,9 @@
       return [...this.poses.values()];
     }
 
-    clearSession(gameId, sessionId) {
+    clearSession(sceneId, sessionId) {
       for (const [petId, pose] of this.poses) {
-        if (pose.sceneId === gameId && pose.sessionId === sessionId) {
+        if (pose.sceneId === sceneId && pose.sessionId === sessionId) {
           this.poses.delete(petId);
         }
       }
@@ -299,7 +299,7 @@
     }
   }
 
-  class SceneCoordinator {
+  class SceneRuntime {
     constructor({
       registry,
       publish = () => {},
@@ -329,25 +329,25 @@
       return true;
     }
 
-    start(gameId, options = {}) {
+    start(sceneId, options = {}) {
       this.stop('replaced');
       const sessionId = options.sessionId || this.makeSessionId();
       const seed = Number.isInteger(options.seed) ? options.seed >>> 0 : randomSeed();
       const sceneContextApi = loadSceneContext();
       const context = sceneContextApi.createSceneContext({
-        sceneId: gameId,
+        sceneId,
         sessionId,
         authorityPetId: options.authorityPetId || this.localPetId,
         authorityEpoch: Number(options.authorityEpoch) || 1
       });
-      const pets = new ScenePetRegistry();
-      pets.ensure(this.localPetId, { local: true });
-      const game = this.registry.create(gameId, {
+      const characters = new SceneCharacterRegistry();
+      characters.ensure(this.localPetId, { local: true });
+      const definition = this.registry.create(sceneId, {
         ...options,
         sessionId,
         seed,
         actorIndex: 0,
-        pets,
+        characters,
         resolveRespawnWorldX: () => this.respawnWorldXFor(this.localPetId),
         requestExit: (reason = 'scene-complete') => {
           if (this.active?.sessionId !== sessionId) return false;
@@ -357,7 +357,7 @@
       });
       this.active = {
         context,
-        gameId,
+        sceneId,
         sessionId,
         seed,
         localEventSeq: 0,
@@ -376,15 +376,15 @@
           tickRate: 120,
           now: this.now
         }),
-        pets,
-        game
+        characters,
+        definition
       };
-      game.start?.();
+      definition.start?.();
       if (options.announce !== false) {
         this.emit('session.start', {
           seed,
           fixedHz: 120,
-          rules: game.rules?.() || {}
+          rules: definition.rules?.() || {}
         });
         this.publishCheckpoint();
       }
@@ -396,7 +396,7 @@
       const current = this.active;
       this.stop(reason);
       this.onExit?.({
-        gameId: current.gameId,
+        sceneId: current.sceneId,
         sessionId: current.sessionId,
         reason
       });
@@ -412,11 +412,11 @@
           lifecycle: loadSceneContext().SceneLifecycle.LEAVING
         };
       }
-      if (current.gameId !== 'default' &&
+      if (current.sceneId !== 'default' &&
           reason !== 'remote-ended') {
         this.emit('session.end', { reason });
       }
-      current.game.stop?.(reason);
+      current.definition.stop?.(reason);
       this.active = null;
     }
 
@@ -426,13 +426,13 @@
       const context = {
         source: 'local',
         petId: this.localPetId,
-        pets: this.active.pets
+        characters: this.active.characters
       };
       const accepted = this.dispatchInput(normalized, context);
       if (accepted) {
-        this.active.pets.applyInput(this.localPetId, normalized, { local: true });
+        this.active.characters.applyInput(this.localPetId, normalized, { local: true });
         const clientSeq = ++this.active.localInputSeq;
-        const targetTick = Math.max(0, Number(this.active.game.sceneTick) || 0) + 2;
+        const targetTick = Math.max(0, Number(this.active.definition.sceneTick) || 0) + 2;
         this.emit('input', {
           ...normalized,
           clientSeq,
@@ -451,7 +451,7 @@
       }
       const normalized = normalizeSceneInput({ ...input, targetPetId });
       const clientSeq = ++this.active.localInputSeq;
-      const targetTick = Math.max(0, Number(this.active.game.sceneTick) || 0) + 2;
+      const targetTick = Math.max(0, Number(this.active.definition.sceneTick) || 0) + 2;
       const payload = {
         ...normalized,
         clientSeq,
@@ -470,24 +470,24 @@
 
     dispatchInput(input, context) {
       if (!this.active) return false;
-      if (typeof this.active.game.handleInput !== 'function') return false;
-      return this.active.game.handleInput(input, context) !== false;
+      if (typeof this.active.definition.handleInput !== 'function') return false;
+      return this.active.definition.handleInput(input, context) !== false;
     }
 
     update(dt) {
       if (!this.active) return;
-      this.active.game.update?.(dt);
+      this.active.definition.update?.(dt);
       if (!this.active) return;
       if (!this.isAuthority()) {
         this.presentAuthorityPlayback(this.active.multiplayerPlayback.update(
           dt,
-          this.active.game.presentation
+          this.active.definition.presentation
         ));
         return;
       }
       for (const actor of this.active.authorityActors.values()) {
-        actor.game.update?.(dt);
-        const tick = Number(actor.game.sceneTick) || 0;
+        actor.simulation.update?.(dt);
+        const tick = Number(actor.simulation.sceneTick) || 0;
         const acknowledged = actor.pendingInputs
           .filter((pending) => pending.targetTick <= tick);
         if (acknowledged.length > 0) {
@@ -541,11 +541,11 @@
       };
     }
 
-    actorPose(game, petId, ownerId = null, displayName = null,
+    actorPose(simulation, petId, ownerId = null, displayName = null,
       visualCorrection = null) {
-      const pose = game.sceneAvatar?.snapshot?.() || game.publicPose?.();
-      const state = game.exportActorState?.();
-      if (!pose?.transform || !state || !game.coordinates?.encode) return null;
+      const pose = simulation.characterPose?.snapshot?.() || simulation.publicPose?.();
+      const state = simulation.exportActorState?.();
+      if (!pose?.transform || !state || !simulation.coordinates?.encode) return null;
       const transform = {
         ...pose.transform,
         x: finiteNumber(pose.transform.x) + finiteNumber(visualCorrection?.x),
@@ -559,7 +559,7 @@
         pose: {
           scenePose: pose.scenePose,
           basePose: pose.basePose,
-          transform: game.coordinates.encode(transform),
+          transform: simulation.coordinates.encode(transform),
           ...(pose.collider ? { collider: { ...pose.collider } } : {})
         }
       };
@@ -567,13 +567,13 @@
 
     authorityActorRecords({ includeLocalOnly = true } = {}) {
       if (!this.active) return [];
-      const local = this.actorPose(this.active.game, this.localPetId);
+      const local = this.actorPose(this.active.definition, this.localPetId);
       if (local) local.ackClientSeq = this.active.localInputSeq;
       const actors = local ? [local] : [];
       for (const [petId, actor] of this.active.authorityActors) {
         if (!includeLocalOnly && actor.localOnly) continue;
         const record = this.actorPose(
-          actor.game,
+          actor.simulation,
           petId,
           actor.ownerId,
           actor.displayName
@@ -586,14 +586,14 @@
     }
 
     releasePublishedSceneGrabs() {
-      this.active?.game?.releaseSceneGrabAfterPublish?.();
+      this.active?.definition?.releaseSceneGrabAfterPublish?.();
       for (const actor of this.active?.authorityActors.values() || []) {
-        actor.game.releaseSceneGrabAfterPublish?.();
+        actor.simulation.releaseSceneGrabAfterPublish?.();
       }
     }
 
     presentSimulatedActors() {
-      if (!this.active || this.active.gameId === 'default' || !this.isAuthority()) return false;
+      if (!this.active || this.active.sceneId === 'default' || !this.isAuthority()) return false;
       const records = this.authorityActorRecords();
       if (records.length === 0) return false;
       const sceneTick = Math.max(
@@ -601,7 +601,7 @@
         ...records.map((actor) => Number(actor.state?.sceneTick) || 0)
       );
       this.onAuthorityFrame?.({
-        gameId: this.active.gameId,
+        sceneId: this.active.sceneId,
         sessionId: this.active.sessionId,
         sceneTick,
         actors: records
@@ -612,7 +612,7 @@
     bufferAuthorityFrame(actors, sceneTick) {
       if (!this.active || !Array.isArray(actors)) return false;
       return this.active.multiplayerPlayback.push({
-        gameId: this.active.gameId,
+        sceneId: this.active.sceneId,
         sessionId: this.active.sessionId,
         sceneTick,
         actors
@@ -627,7 +627,7 @@
 
     publishAuthorityFrame() {
       if (!this.isAuthority()) return false;
-      const sceneTick = Number(this.active.game.sceneTick);
+      const sceneTick = Number(this.active.definition.sceneTick);
       if (!Number.isInteger(sceneTick) || sceneTick < 0) return false;
       this.active.latestSceneTick = Math.max(this.active.latestSceneTick, sceneTick);
       const actors = this.authorityActorRecords({ includeLocalOnly: false });
@@ -638,7 +638,7 @@
         actors
       });
       this.onAuthorityFrame?.({
-        gameId: this.active.gameId,
+        sceneId: this.active.sceneId,
         sessionId: this.active.sessionId,
         sceneTick,
         actors: localActors
@@ -649,8 +649,8 @@
 
     publishCheckpoint() {
       if (!this.isAuthority() ||
-          typeof this.active.game.exportSceneState !== 'function') return false;
-      const world = this.active.game.exportSceneState();
+          typeof this.active.definition.exportSceneState !== 'function') return false;
+      const world = this.active.definition.exportSceneState();
       const sceneTick = Number(world?.sceneTick);
       if (!world || !Number.isInteger(sceneTick) || sceneTick < 0) return false;
       this.active.latestSceneTick = Math.max(this.active.latestSceneTick, sceneTick);
@@ -664,7 +664,7 @@
         actors
       });
       this.onAuthorityFrame?.({
-        gameId: this.active.gameId,
+        sceneId: this.active.sceneId,
         sessionId: this.active.sessionId,
         sceneTick,
         actors: localActors
@@ -677,7 +677,7 @@
       if (!this.isAuthority() || !/^[a-z][a-z0-9.-]{0,63}$/.test(eventType)) return false;
       this.emit('scene.event', {
         ...this.authorityEnvelope(),
-        sceneTick: Math.max(0, Number(this.active.game.sceneTick) || 0),
+        sceneTick: Math.max(0, Number(this.active.definition.sceneTick) || 0),
         eventType,
         data
       });
@@ -685,14 +685,14 @@
     }
 
     draw(context) {
-      this.active?.game.draw?.(context);
+      this.active?.definition.draw?.(context);
     }
 
     drawRemoteAccessory(context, remote) {
-      if (!this.active || remote?.sceneId !== this.active.gameId ||
+      if (!this.active || remote?.sceneId !== this.active.sceneId ||
           remote?.sessionId !== this.active.sessionId) return false;
-      if (typeof this.active.game.drawRemoteAccessory !== 'function') return false;
-      this.active.game.drawRemoteAccessory(context, remote);
+      if (typeof this.active.definition.drawRemoteAccessory !== 'function') return false;
+      this.active.definition.drawRemoteAccessory(context, remote);
       return true;
     }
 
@@ -702,17 +702,17 @@
         const actor = this.active.multiplayerPlayback.localActor;
         if (actor?.pose) {
           return {
-            sceneId: this.active.gameId,
+            sceneId: this.active.sceneId,
             sessionId: this.active.sessionId,
             ...actor.pose
           };
         }
       }
-      const pose = this.active.game.sceneAvatar?.snapshot?.() ||
-        this.active.game.publicPose?.();
+      const pose = this.active.definition.characterPose?.snapshot?.() ||
+        this.active.definition.publicPose?.();
       if (!pose) return null;
       return {
-        sceneId: this.active.gameId,
+        sceneId: this.active.sceneId,
         sessionId: this.active.sessionId,
         ...pose
       };
@@ -720,24 +720,24 @@
 
     publicNetworkPose() {
       const pose = this.publicPose();
-      if (!pose?.transform || !this.active?.game?.coordinates?.encode) return null;
+      if (!pose?.transform || !this.active?.definition?.coordinates?.encode) return null;
       return {
         ...pose,
-        transform: this.active.game.coordinates.encode(pose.transform)
+        transform: this.active.definition.coordinates.encode(pose.transform)
       };
     }
 
     decodeRemoteTransform(pose) {
       if (!this.active || !pose ||
-          pose.sceneId !== this.active.gameId ||
+          pose.sceneId !== this.active.sceneId ||
           pose.sessionId !== this.active.sessionId ||
-          !this.active.game.coordinates?.decode) return null;
-      return this.active.game.coordinates.decode(pose.transform);
+          !this.active.definition.coordinates?.decode) return null;
+      return this.active.definition.coordinates.decode(pose.transform);
     }
 
     publicCamera() {
-      if (!this.active || typeof this.active.game.publicCamera !== 'function') return null;
-      const camera = this.active.game.publicCamera();
+      if (!this.active || typeof this.active.definition.publicCamera !== 'function') return null;
+      const camera = this.active.definition.publicCamera();
       if (!camera || !Number.isFinite(Number(camera.x)) ||
           !Number.isFinite(Number(camera.y))) return null;
       return {
@@ -749,13 +749,13 @@
     }
 
     resolveActorCollisions(localEntity, candidates, context = {}) {
-      const game = this.active?.game || null;
-      if (typeof game?.resolveActorCollisions !== 'function') return [];
-      const contacts = game.resolveActorCollisions({
+      const definition = this.active?.definition || null;
+      if (typeof definition?.resolveActorCollisions !== 'function') return [];
+      const contacts = definition.resolveActorCollisions({
         localEntity,
         candidates,
         ...context,
-        gameId: this.active?.gameId || null,
+        sceneId: this.active?.sceneId || null,
         sessionId: this.active?.sessionId || null
       });
       return Array.isArray(contacts) ? contacts : [];
@@ -777,13 +777,13 @@
     respawnWorldXFor(petId) {
       if (!this.active) return null;
       const records = new Map();
-      const addGame = (actorPetId, game) => {
-        const state = game?.exportActorState?.();
+      const addSimulation = (actorPetId, simulation) => {
+        const state = simulation?.exportActorState?.();
         if (state) records.set(actorPetId, state);
       };
-      addGame(this.localPetId, this.active.game);
+      addSimulation(this.localPetId, this.active.definition);
       for (const [actorPetId, actor] of this.active.authorityActors) {
-        addGame(actorPetId, actor.game);
+        addSimulation(actorPetId, actor.simulation);
       }
       for (const [actorPetId, actor] of this.active.latestAuthorityActors) {
         if (this.active.participants.has(actorPetId) &&
@@ -807,34 +807,34 @@
       const existing = this.active.authorityActors.get(petId);
       if (existing) {
         if (ownerId) existing.ownerId = ownerId;
-        if (actorState) existing.game.applyActorState?.(actorState);
+        if (actorState) existing.simulation.applyActorState?.(actorState);
         return existing;
       }
-      const pets = new ScenePetRegistry();
-      pets.ensure(petId, { ownerId, local: true });
+      const characters = new SceneCharacterRegistry();
+      characters.ensure(petId, { ownerId, local: true });
       const actorIndex = this.nextAuthorityActorIndex(
         actorState?.actorIndex ?? options.actorIndex
       );
-      const game = this.registry.create(this.active.gameId, {
+      const simulation = this.registry.create(this.active.sceneId, {
         sessionId: this.active.sessionId,
         seed: this.active.seed,
         actorIndex,
-        pets,
+        characters,
         authorityReplica: true,
         resolveRespawnWorldX: () => this.respawnWorldXFor(petId),
         requestExit: () => false
       });
-      game.start?.();
-      const world = this.active.game.exportSceneState?.();
-      if (world) game.applySceneState?.(world);
-      if (!actorState && game.initializeLateJoin?.() === false) return null;
-      if (actorState) game.applyActorState?.(
+      simulation.start?.();
+      const world = this.active.definition.exportSceneState?.();
+      if (world) simulation.applySceneState?.(world);
+      if (!actorState && simulation.initializeLateJoin?.() === false) return null;
+      if (actorState) simulation.applyActorState?.(
         actorState.actorIndex === undefined ? actorState : { ...actorState, actorIndex }
       );
       const actor = {
         ownerId,
         actorIndex,
-        game,
+        simulation,
         localOnly: options.localOnly === true,
         displayName: options.displayName || null,
         lastClientSeq: 0,
@@ -857,7 +857,7 @@
         }
       );
       if (!actor?.localOnly) return null;
-      options.setup?.(actor.game);
+      options.setup?.(actor.simulation);
       return actor;
     }
 
@@ -872,7 +872,7 @@
         this.active.participants.add(actor.petId);
         if (actor.petId === this.localPetId) {
           if (!this.isAuthority()) {
-            this.active.game.applyActorState?.(actor.state);
+            this.active.definition.applyActorState?.(actor.state);
           }
         } else if (this.isAuthority()) {
           this.ensureAuthorityActor(actor.petId, actor.ownerId, actor.state);
@@ -886,7 +886,7 @@
           !this.registry.has(event.gameId) ||
           typeof event.sessionId !== 'string' ||
           !event.sessionId) return false;
-      if (this.active?.gameId === event.gameId &&
+      if (this.active?.sceneId === event.gameId &&
           this.active?.sessionId === event.sessionId) {
         this.receive(event);
         this.emit('session.join', {});
@@ -920,7 +920,7 @@
         event.payload.authorityPetId
       ]);
       this.active.authorityActors.clear();
-      this.active.multiplayerPlayback.reset(this.active.game.presentation);
+      this.active.multiplayerPlayback.reset(this.active.definition.presentation);
       if (this.isAuthority()) {
         for (const petId of this.active.participants) {
           if (petId === this.localPetId) continue;
@@ -944,11 +944,11 @@
           Number(payload.authorityEpoch) !== this.active.authorityEpoch ||
           !Number.isInteger(tick) || tick < this.active.latestSceneTick ||
           payload.world?.sceneTick !== tick ||
-          typeof this.active.game.applySceneState !== 'function') return false;
-      const accepted = this.active.game.applySceneState(payload.world);
+          typeof this.active.definition.applySceneState !== 'function') return false;
+      const accepted = this.active.definition.applySceneState(payload.world);
       if (!accepted || !this.applyAuthorityActors(payload.actors, tick)) return false;
       if (initialRecovery && !includesLocalActor &&
-          this.active.game.initializeLateJoin?.() === false) return false;
+          this.active.definition.initializeLateJoin?.() === false) return false;
       this.active.latestSceneTick = tick;
       this.bufferAuthorityFrame(payload.actors, tick);
       return true;
@@ -982,16 +982,16 @@
       if (!this.active.participants.has(targetPetId)) return false;
       const targetIsLocal = targetPetId === this.localPetId;
       const actor = targetIsLocal
-        ? { game: this.active.game }
+        ? { simulation: this.active.definition }
         : this.ensureAuthorityActor(targetPetId, targetPetId === event.actorPetId
           ? event.actorOwnerId
           : targetPetId);
       if (!actor) return false;
       const targetTick = Math.max(
-        Number(actor.game.sceneTick) + 1,
+        Number(actor.simulation.sceneTick) + 1,
         Number(event.payload.targetTick)
       );
-      const queued = actor.game.queueAuthorityInput?.(input, targetTick, {
+      const queued = actor.simulation.queueAuthorityInput?.(input, targetTick, {
         petId: targetPetId,
         sourcePetId: event.actorPetId,
         ownerId: targetPetId === event.actorPetId ? event.actorOwnerId : targetPetId,
@@ -1010,7 +1010,7 @@
     emit(kind, payload) {
       if (!this.active) return;
       const event = {
-        gameId: this.active.gameId,
+        gameId: this.active.sceneId,
         sessionId: this.active.sessionId,
         seq: ++this.active.localEventSeq,
         kind,
@@ -1023,7 +1023,7 @@
     receive(event) {
       if (!event || typeof event !== 'object') return false;
       if (!this.active ||
-          event.gameId !== this.active.gameId ||
+          event.gameId !== this.active.sceneId ||
           event.sessionId !== this.active.sessionId) return false;
       if (event.kind === 'authority.change') return this.acceptAuthorityChange(event);
       if (event.kind === 'session.start') {
@@ -1038,7 +1038,7 @@
             event.payload.authorityPetId
           ]);
           this.active.authorityActors.clear();
-          this.active.multiplayerPlayback.reset(this.active.game.presentation);
+          this.active.multiplayerPlayback.reset(this.active.definition.presentation);
         }
         this.active.authorityPetId = event.payload.authorityPetId;
         this.active.authorityEpoch = epoch;
@@ -1088,8 +1088,8 @@
       if (event.kind === 'input') return this.isAuthority()
         ? this.queueAuthorityInput(event)
         : true;
-      if (event.kind === 'scene.event') return this.active.game.receive?.(event) !== false;
-      return this.active.game.receive?.(event) !== false;
+      if (event.kind === 'scene.event') return this.active.definition.receive?.(event) !== false;
+      return this.active.definition.receive?.(event) !== false;
     }
   }
 
@@ -1134,14 +1134,13 @@
   }
 
   return {
-    GameModeRuntime: SceneCoordinator,
-    GameRegistry,
+    CharacterPoseBinding,
     InputPhase,
-    RemoteScenePoseBuffer,
+    RemoteCharacterPoseBuffer,
+    SceneCharacterRegistry,
     SceneCoordinateSystem,
-    SceneCoordinator,
-    SceneAvatarBinding,
-    ScenePetRegistry,
+    SceneRegistry,
+    SceneRuntime,
     SessionState,
     blinkOpacity,
     isSameSceneSession,
