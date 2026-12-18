@@ -80,7 +80,7 @@ test('scene multiplayer playback adapts delay and owns presentation binding', ()
   const received = [];
   const presentation = { setActor: (value) => received.push(value), reset() {} };
   const frame = (sceneTick, x) => ({
-    gameId: 'runner',
+    sceneId: 'runner',
     sessionId: 'shared',
     sceneTick,
     actors: [actor('guest', sceneTick, x), actor('host', sceneTick, x + 100)]

@@ -47,7 +47,7 @@ test('replica store isolates desktop state, presence, and authority actors', () 
     transform: { x: 50, y: 60 }
   }), true);
   assert.equal(store.rememberAuthorityActor({
-    gameId: 'runner',
+    sceneId: 'runner',
     sessionId: 'shared',
     sceneTick: 12
   }, {
@@ -58,13 +58,13 @@ test('replica store isolates desktop state, presence, and authority actors', () 
   assert.equal(store.desktopSnapshot('pet-b').space.u, 0.2);
   assert.equal(store.authorityActor('runner', 'shared', 'pet-b').actor.pose.transform.x, 90);
   assert.equal(store.rememberAuthorityActor({
-    gameId: 'runner',
+    sceneId: 'runner',
     sessionId: 'shared',
     sceneTick: 11
   }, { petId: 'pet-b', pose: { transform: { x: 500, y: 500 } } }), false);
   assert.equal(store.authorityActor('runner', 'shared', 'pet-b').actor.pose.transform.x, 90);
 
-  store.removeScenePet('runner', 'shared', 'pet-b');
+  store.removeSceneCharacter('runner', 'shared', 'pet-b');
   assert.equal(store.authorityActor('runner', 'shared', 'pet-b'), null);
   assert.equal(store.desktopSnapshot('pet-b').space.u, 0.2);
 });

@@ -95,7 +95,7 @@
       if (actor) actors.push(actor);
     }
     return {
-      gameId: to?.gameId || from?.gameId,
+      sceneId: to?.sceneId || from?.sceneId,
       sessionId: to?.sessionId || from?.sessionId,
       sceneTick: Math.floor(
         finiteNumber(from?.sceneTick) +

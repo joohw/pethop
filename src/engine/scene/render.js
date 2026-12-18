@@ -69,7 +69,7 @@
       this.context.clearRect(0, 0, bounds.width, bounds.height);
       const activeScene = this.runtime.active || null;
       const branch = this.resolveBranch(activeScene);
-      if (!branch) throw new Error(`No render branch for scene: ${activeScene?.gameId || 'none'}`);
+      if (!branch) throw new Error(`No render branch for scene: ${activeScene?.sceneId || 'none'}`);
       const drawWorld = () => {
         this.runtime.draw(this.context);
         const frame = { activeScene, branchId: branch.id, context: this.context, dt, now };

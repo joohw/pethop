@@ -48,19 +48,21 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 
 - `renderer.js` 是组合根和桌面领域适配器：注册场景、处理输入、提供当前 Canvas 视口，并把网络快照转换为远程宠物副本；它不再实现重力、边界反弹或宠物碰撞公式。
 - `engine/scene/context.js` 定义唯一活动的 `SceneContext`、桌面 owner / 共享场景 host 两种 authority policy，以及按 `sceneId + sessionId + petId` 隔离的 `SceneReplicaStore`。每个场景 actor 只能有一个权威位置流；Presence 只描述远端所在场景，不拥有位置。
-- `engine/scene/render.js` 拥有唯一的帧循环。它先推进跨场景表现系统，再更新当前 `GameModeRuntime` 场景，然后通过 Canvas camera 绘制场景，最后执行对应的合成、发布和引擎 overlay。
+- `engine/scene/render.js` 拥有唯一的帧循环。它先推进跨场景表现系统，再更新当前 `SceneRuntime` 的活动场景定义，然后通过 Canvas camera 绘制场景，最后执行对应的合成、发布和引擎 overlay。
 - `engine/scene/canvas.js` 定义角色局部坐标、世界坐标、Canvas 坐标和 `CanvasCamera` 观察起点之间的投影，并负责将 camera 变换应用到一次世界绘制。
 - `engine/scene/graph.js` 按 Godot 的 2D 职责提供 `Node2D`、可绘制的 `CanvasItem`、`Actor2D`、`SpriteNode` 和非绘制的 `CollisionShape2D`。宠物由“Actor2D → Sprite / CollisionShape2D / 道具”组成：Sprite 的 `grid/anchor` 只决定视觉局部画布，CollisionShape2D 持有独立的本地 Shape 并沿 Actor 的平移、旋转、缩放和翻转转换为世界形状。物理与网络位置仍表示角色实体中心，不改变协议坐标语义。
-- 场景可通过 `SceneCoordinator.publicCamera()` 提供 camera 世界原点。当前默认桌面场景把 camera 原点设为所选显示器活动区域原点；保留接口以便未来场景提供自己的世界坐标原点。
+- `engine/scene/world.js` 的 `World` 负责显示拓扑、界面边界和显示局部坐标映射；renderer 用它替换分散的桌面显示判断，不把角色、规则或网络状态放进世界对象。
+- 场景可通过 `SceneRuntime.publicCamera()` 提供 camera 世界原点。当前默认桌面场景把 camera 原点设为所选显示器活动区域原点；保留接口以便未来场景提供自己的世界坐标原点。
 - `engine/scene/physics.js` 在 camera 对应的世界区域内以固定 120 Hz 推进重力、速度积分、边界反弹和本地权威的椭圆碰撞；它不持有 DOM、Electron 显示器或网络对象。
 - renderer 当前只注册 `desktop` 分支，绘制本地/远程桌面宠物并发布普通桌面快照；协议中保留的 `pet.pose` 和跨场景展示能力不在本版本启用。
 - `engine/player/sprite.js` 负责 v4 独立帧加载、v3 atlas 帧切分、动画回退、播放索引，以及 sprite 原生的 `grid / anchor` 几何。v5 的 `collisionShapes + collisionTrack` 独立于 SpriteFrames；运行时由 Actor 的 CollisionShape2D 持有 track 当前 shape；开发调试层从 CollisionShape2D 读取世界碰撞体、从 Sprite 节点读取逻辑网格和锚点。Sprite engine 不感知网络传输。
 - `pet-canvas-renderer.js` 使用场景树组合本地/远程宠物与 Sprite，并绘制名称、状态标签和爱心粒子；它不修改宠物位置或网络状态。
-- `remote-pet-system.js` 管理远程展示、命中测试和约 100 ms 桌面网络插值，并通过 `SceneReplicaStore` 保留最后桌面快照。旧协议或未来共享场景的 Presence/authority 隔离结构继续保留，但当前桌面客户端只使用桌面快照并忽略远程 `pet.pose`。
+- `remote-character-system.js` 的 `RemoteCharacterPresentationSystem` 管理远程角色展示、命中测试和约 100 ms 桌面网络插值，并通过 `SceneReplicaStore` 保留最后桌面快照。旧协议或未来共享场景的 Presence/authority 隔离结构继续保留，但当前桌面客户端只使用桌面快照并忽略远程 `pet.pose`。
 - `engine/network/interpolation.js` 提供与游戏规则无关的权威快照时间轴：按 `sceneTick` 缓冲和排序，延迟播放已知状态，递归插值连续字段、切换离散字段并识别大幅传送；它不创建场景实例，也不调用物理或碰撞。
 - `engine/network/multiplayer-playback.js` 保留通用快照时间轴与抖动缓冲实现，供协议兼容测试和未来场景使用；当前桌面客户端不启动多人 authority 时间轴。
 - `engine/player/presentation.js` 把统一的 actor `pose.transform + state` 投影为只读展示 entity，供协议兼容和未来场景使用。
-- `engine/scene/runtime.js` 的顶层 `SceneCoordinator` 负责活动场景、`SceneContext` 生命周期和默认桌面场景的 update/draw/input 转发；保留会话与 authority policy 数据结构以兼容协议。它不持有 Canvas、插值算法或具体物理引擎。
+- `engine/scene/runtime.js` 的顶层 `SceneRuntime` 负责活动场景、`SceneContext` 生命周期和默认桌面场景的 update/draw/input 转发；`SceneRegistry` 注册场景定义，`SceneCharacterRegistry` 管理场景角色，`CharacterPoseBinding` 绑定角色姿态，`RemoteCharacterPoseBuffer` 缓存远程角色姿态；保留会话与 authority policy 数据结构以兼容协议。它不持有 Canvas、插值算法或具体物理引擎。
+- 统一的领域模型（World、Scene、SceneDefinition、Character、Pet、Actor、Replica、Presentation、SceneCommand）及其代码映射见 [CONTEXT.md](../CONTEXT.md)。
 
 跨场景系统必须在引擎公共 update 阶段推进，例如远程宠物插值和远程拖拽预览不能塞进默认桌面物理 tick。场景分支只负责合成与发布策略，不拥有桌面物理和协议解析。
 

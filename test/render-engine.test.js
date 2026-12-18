@@ -26,11 +26,11 @@ const {
 const {
   INTERPOLATION_DELAY_MS,
   MAX_EXTRAPOLATION_MS,
-  RemotePetPresentationSystem,
+  RemoteCharacterPresentationSystem,
   completeRemoteAssetStatus,
   failRemoteAssetStatus,
   sampleMotion
-} = require('../src/remote-pet-system');
+} = require('../src/remote-character-system');
 
 const {
   PetCanvasRenderer,
@@ -52,7 +52,7 @@ test('remote animation resolution runs in the global update for every active sce
     path.join(__dirname, '..', 'src', 'renderer.js'),
     'utf8'
   );
-  assert.match(source, /function updateRemotePresentations\(dt, now\)\s*\{[\s\S]*?remotePetSystem\.update\(dt\);[\s\S]*?for \(const remote of remotePets\.values\(\)\) syncRemoteActiveCollider\(remote\);/);
+  assert.match(source, /function updateRemotePresentations\(dt, now\)\s*\{[\s\S]*?remoteCharacterSystem\.update\(dt\);[\s\S]*?for \(const remote of remoteCharacters\.values\(\)\) syncRemoteActiveCollider\(remote\);/);
 });
 
 test('offscreen player indicators use camera bounds and world-space distance', () => {
@@ -129,7 +129,7 @@ test('shared scenes draw circular avatars and distance only for offscreen sessio
     measureText: (label) => ({ width: String(label).length * 8 }),
     drawImage: (...args) => images.push(args)
   };
-  const activeScene = { gameId: 'runner', sessionId: 'shared-session' };
+  const activeScene = { sceneId: 'runner', sessionId: 'shared-session' };
   const renderer = new PetCanvasRenderer({
     context,
     petSize: 88,
@@ -140,7 +140,7 @@ test('shared scenes draw circular avatars and distance only for offscreen sessio
     basePoseForState: () => 'idle',
     getActiveScene: () => activeScene,
     isSameSceneSession: (scene, remote) =>
-      scene.gameId === remote.sceneId && scene.sessionId === remote.sessionId
+      scene.sceneId === remote.sceneId && scene.sessionId === remote.sessionId
   });
   const remote = (overrides) => ({
     x: 1200,
@@ -159,7 +159,7 @@ test('shared scenes draw circular avatars and distance only for offscreen sessio
     displayName: 'Beta',
     ...overrides
   });
-  const indicators = renderer.drawRemotePlayerIndicators(new Map([
+  const indicators = renderer.drawRemoteCharacterIndicators(new Map([
     ['offscreen', remote()],
     ['visible', remote({ x: 300, y: 200 })],
     ['vertical-only', remote({ x: 300, y: -200 })],
@@ -294,11 +294,11 @@ test('remote desktop wandering stays upright', () => {
     airborneStates: new Set(),
     frameFromAnimation: () => ({ width: 128, height: 128 }),
     basePoseForState: () => 'walk',
-    getActiveScene: () => ({ gameId: 'default' }),
+    getActiveScene: () => ({ sceneId: 'default' }),
     isSameSceneSession: () => false
   });
   renderer.drawBadge = () => null;
-  renderer.drawRemotePets(new Map([['pet-b', {
+  renderer.drawRemoteCharacters(new Map([['pet-b', {
     petId: 'pet-b',
     state: 'walk-left',
     x: 40,
@@ -321,7 +321,7 @@ test('remote desktop wandering stays upright', () => {
 
 function createRemoteSystem({ now = () => 0 } = {}) {
   const poses = new Map();
-  return new RemotePetPresentationSystem({
+  return new RemoteCharacterPresentationSystem({
     poseBuffer: {
       update: () => true,
       get: (petId) => poses.get(petId) || null,
@@ -335,7 +335,7 @@ function createRemoteSystem({ now = () => 0 } = {}) {
     basePoseForState: () => 'idle',
     targetForRemote: () => ({ x: 0, y: 0, vx: 0, vy: 0 }),
     applyAsset: () => false,
-    getActiveScene: () => ({ gameId: 'default', sessionId: 'desktop-default' }),
+    getActiveScene: () => ({ sceneId: 'default', sessionId: 'desktop-default' }),
     isSameSceneSession: () => false,
     isNetworkSyncedScene: () => false,
     now
@@ -343,14 +343,14 @@ function createRemoteSystem({ now = () => 0 } = {}) {
 }
 
 test('remote presentation exposes exactly one active scene to render and input systems', () => {
-  let active = { gameId: 'default', sessionId: 'desktop-default' };
+  let active = { sceneId: 'default', sessionId: 'desktop-default' };
   const system = createRemoteSystem();
   system.getActiveScene = () => active;
   system.isSameSceneSession = (scene, remote) =>
-    scene?.gameId !== 'default' &&
-    scene?.gameId === remote.sceneId &&
+    scene?.sceneId !== 'default' &&
+    scene?.sceneId === remote.sceneId &&
     scene?.sessionId === remote.sessionId;
-  system.pets = new Map([
+  system.characters = new Map([
     ['desktop', { petId: 'desktop', presentationMode: 'desktop' }],
     ['runner-current', {
       petId: 'runner-current',
@@ -372,11 +372,11 @@ test('remote presentation exposes exactly one active scene to render and input s
     }]
   ]);
 
-  assert.deepEqual([...system.visiblePets().keys()], ['desktop']);
-  active = { gameId: 'runner', sessionId: 'runner-a' };
-  assert.deepEqual([...system.visiblePets().keys()], ['runner-current']);
-  active = { gameId: 'ski-adventure', sessionId: 'ski-a' };
-  assert.deepEqual([...system.visiblePets().keys()], ['ski-current']);
+  assert.deepEqual([...system.visibleCharacters().keys()], ['desktop']);
+  active = { sceneId: 'runner', sessionId: 'runner-a' };
+  assert.deepEqual([...system.visibleCharacters().keys()], ['runner-current']);
+  active = { sceneId: 'ski-adventure', sessionId: 'ski-a' };
+  assert.deepEqual([...system.visibleCharacters().keys()], ['ski-current']);
 });
 
 test('render engine runs global systems before the active scene and selects one branch', () => {
@@ -385,7 +385,7 @@ test('render engine runs global systems before the active scene and selects one 
     clearRect: (...args) => calls.push(['clear', ...args])
   };
   const runtime = {
-    active: { gameId: 'default' },
+    active: { sceneId: 'default' },
     update: (dt) => calls.push(['scene-update', dt]),
     draw: () => calls.push(['scene-draw'])
   };
@@ -401,7 +401,7 @@ test('render engine runs global systems before the active scene and selects one 
   });
   engine.registerBranch({
     id: 'desktop',
-    matches: (scene) => scene?.gameId === 'default',
+    matches: (scene) => scene?.sceneId === 'default',
     afterDraw: () => calls.push(['desktop-after-draw'])
   });
   engine.registerBranch({
@@ -411,7 +411,7 @@ test('render engine runs global systems before the active scene and selects one 
   });
 
   assert.equal(engine.frame(1000), 'desktop');
-  runtime.active = { gameId: 'runner' };
+  runtime.active = { sceneId: 'runner' };
   assert.equal(engine.frame(1100), 'scene');
   assert.deepEqual(branches, ['desktop', 'scene']);
   assert.deepEqual(calls.slice(0, 5).map((entry) => entry[0]), [
@@ -437,7 +437,7 @@ test('render engine draws the scene and composition branch through the canvas ca
       }
     },
     runtime: {
-      active: { gameId: 'default' },
+      active: { sceneId: 'default' },
       update: () => {},
       draw: () => calls.push('scene-draw')
     },
@@ -473,7 +473,7 @@ test('sprite engine derives and draws scene colliders independently of game mode
     getSprites: ({ activeScene }) => [{
       transform: { x: 100, y: 80, width: 60, height: 40, rotation: Math.PI / 2 },
       collider: { radiusX: 20, radiusY: 12, offsetX: 4, offsetY: 0 },
-      sceneId: activeScene.gameId
+      sceneId: activeScene.sceneId
     }],
     drawCollisionEllipse: (shape) => {
       shapes.push(shape);
@@ -481,7 +481,7 @@ test('sprite engine derives and draws scene colliders independently of game mode
     }
   });
 
-  assert.equal(spriteEngine.drawDebug({ activeScene: { gameId: 'runner' } }), 1);
+  assert.equal(spriteEngine.drawDebug({ activeScene: { sceneId: 'runner' } }), 1);
   assert.ok(Math.abs(shapes[0].x - 100) < 1e-9);
   assert.ok(Math.abs(shapes[0].y - 84) < 1e-9);
   assert.equal(shapes[0].radiusX, 20);
@@ -851,12 +851,12 @@ test('network scene presence waits for authority and desktop snapshots cannot st
       }
     }
   };
-  let active = { gameId: 'default', sessionId: 'desktop-default' };
+  let active = { sceneId: 'default', sessionId: 'desktop-default' };
   const sameSession = (scene, value) =>
-    scene?.gameId !== 'default' &&
-    scene?.gameId === value.sceneId &&
+    scene?.sceneId !== 'default' &&
+    scene?.sceneId === value.sceneId &&
     scene?.sessionId === value.sessionId;
-  const system = new RemotePetPresentationSystem({
+  const system = new RemoteCharacterPresentationSystem({
     poseBuffer,
     defaultImage: {},
     defaultCollider: { radiusX: 40, radiusY: 40, offsetX: 0, offsetY: 0 },
@@ -911,13 +911,13 @@ test('network scene presence waits for authority and desktop snapshots cannot st
     space: { u: 0.1, v: 0.2 }
   }), true);
   assert.equal(system.receivePose(pose), true);
-  assert.equal(system.pets.get('pet-b').presentationMode, 'desktop');
-  assert.equal(system.pets.get('pet-b').x, 10);
-  active = { gameId: 'runner', sessionId: 'shared' };
+  assert.equal(system.characters.get('pet-b').presentationMode, 'desktop');
+  assert.equal(system.characters.get('pet-b').x, 10);
+  active = { sceneId: 'runner', sessionId: 'shared' };
   system.sync();
-  assert.equal(system.pets.get('pet-b').presentationMode, 'desktop');
-  assert.equal(system.pets.get('pet-b').x, 10);
-  assert.equal(system.visiblePets().has('pet-b'), false);
+  assert.equal(system.characters.get('pet-b').presentationMode, 'desktop');
+  assert.equal(system.characters.get('pet-b').x, 10);
+  assert.equal(system.visibleCharacters().has('pet-b'), false);
 
   assert.equal(system.receivePose({
     ...pose,
@@ -925,11 +925,11 @@ test('network scene presence waits for authority and desktop snapshots cannot st
     transform: { ...pose.transform, x: 90, y: 60 }
   }), true);
   system.update(1 / 13);
-  assert.equal(system.pets.get('pet-b').x, 10);
-  assert.equal(system.pets.get('pet-b').y, 20);
+  assert.equal(system.characters.get('pet-b').x, 10);
+  assert.equal(system.characters.get('pet-b').y, 20);
 
   assert.equal(system.applyAuthorityFrame({
-    gameId: 'runner',
+    sceneId: 'runner',
     sessionId: 'shared',
     sceneTick: 24,
     localPetId: 'pet-a',
@@ -946,12 +946,12 @@ test('network scene presence waits for authority and desktop snapshots cannot st
       }
     }]
   }), true);
-  assert.equal(system.pets.get('pet-b').authoritySceneTick, 24);
-  assert.equal(system.pets.get('pet-b').sceneTransform.x, 120);
-  assert.equal(system.pets.get('pet-b').presentationMode, 'scene');
-  assert.equal(system.pets.get('pet-b').renderWidth, 62);
-  assert.equal(system.pets.get('pet-b').renderHeight, 68);
-  assert.deepEqual(system.pets.get('pet-b').sceneCollider,
+  assert.equal(system.characters.get('pet-b').authoritySceneTick, 24);
+  assert.equal(system.characters.get('pet-b').sceneTransform.x, 120);
+  assert.equal(system.characters.get('pet-b').presentationMode, 'scene');
+  assert.equal(system.characters.get('pet-b').renderWidth, 62);
+  assert.equal(system.characters.get('pet-b').renderHeight, 68);
+  assert.deepEqual(system.characters.get('pet-b').sceneCollider,
     { radiusX: 25, radiusY: 29, offsetX: 1, offsetY: 2 });
   assert.equal(system.receivePose({
     ...pose,
@@ -959,9 +959,9 @@ test('network scene presence waits for authority and desktop snapshots cannot st
     transform: { ...pose.transform, x: 500, y: 500 }
   }), true);
   system.sync();
-  assert.equal(system.pets.get('pet-b').sceneTransform.x, 120);
+  assert.equal(system.characters.get('pet-b').sceneTransform.x, 120);
 
-  system.pets.get('pet-b').assetHash = 'old-asset';
+  system.characters.get('pet-b').assetHash = 'old-asset';
   assert.equal(system.receive({
     petId: 'pet-b',
     ownerId: 'user-b',
@@ -971,24 +971,24 @@ test('network scene presence waits for authority and desktop snapshots cannot st
     assetHash: 'new-asset',
     space: { u: 0.2, v: 0.3 }
   }), true);
-  assert.equal(system.pets.get('pet-b').presentationMode, 'scene');
-  assert.equal(system.pets.get('pet-b').sceneTransform.x, 120);
-  assert.equal(system.pets.get('pet-b').statusLabel, '正在切换宠物…');
-  assert.equal(system.pets.get('pet-b').statusExpiresAt, 16000);
+  assert.equal(system.characters.get('pet-b').presentationMode, 'scene');
+  assert.equal(system.characters.get('pet-b').sceneTransform.x, 120);
+  assert.equal(system.characters.get('pet-b').statusLabel, '正在切换宠物…');
+  assert.equal(system.characters.get('pet-b').statusExpiresAt, 16000);
   assert.equal(system.leaveSession('pet-b', 'runner', 'shared'), true);
   assert.equal(poses.has('pet-b'), false);
-  assert.equal(system.pets.get('pet-b').presentationMode, 'desktop');
-  assert.equal(system.pets.get('pet-b').sceneId, null);
-  assert.equal(system.pets.get('pet-b').state, 'idle');
+  assert.equal(system.characters.get('pet-b').presentationMode, 'desktop');
+  assert.equal(system.characters.get('pet-b').sceneId, null);
+  assert.equal(system.characters.get('pet-b').state, 'idle');
   system.sync();
-  assert.equal(system.pets.get('pet-b').state, 'idle');
+  assert.equal(system.characters.get('pet-b').state, 'idle');
 });
 
 test('a local simulation visitor restores its cached desktop presence after leaving Runner', () => {
-  let active = { gameId: 'default', sessionId: 'desktop-default' };
+  let active = { sceneId: 'default', sessionId: 'desktop-default' };
   const system = createRemoteSystem();
   system.getActiveScene = () => active;
-  system.targetForRemote = (remote) => active.gameId === 'runner'
+  system.targetForRemote = (remote) => active.sceneId === 'runner'
     ? {
         x: remote.sceneTransform.x,
         y: remote.sceneTransform.y,
@@ -1011,12 +1011,12 @@ test('a local simulation visitor restores its cached desktop presence after leav
     direction: -1,
     space: { u: 0.68, v: 0.72 }
   }), true);
-  assert.equal(system.pets.get('remote-runner-visitor').presentationMode, 'desktop');
-  assert.equal(system.pets.get('remote-runner-visitor').x, 68);
+  assert.equal(system.characters.get('remote-runner-visitor').presentationMode, 'desktop');
+  assert.equal(system.characters.get('remote-runner-visitor').x, 68);
 
-  active = { gameId: 'runner', sessionId: 'runner-local' };
+  active = { sceneId: 'runner', sessionId: 'runner-local' };
   assert.equal(system.applyAuthorityFrame({
-    gameId: 'runner',
+    sceneId: 'runner',
     sessionId: 'runner-local',
     sceneTick: 12,
     localPetId: 'local-pet',
@@ -1039,12 +1039,12 @@ test('a local simulation visitor restores its cached desktop presence after leav
       }
     }]
   }), true);
-  assert.equal(system.pets.get('remote-runner-visitor').presentationMode, 'scene');
-  assert.equal(system.pets.get('remote-runner-visitor').x, 900);
+  assert.equal(system.characters.get('remote-runner-visitor').presentationMode, 'scene');
+  assert.equal(system.characters.get('remote-runner-visitor').x, 900);
 
-  active = { gameId: 'default', sessionId: 'desktop-default' };
+  active = { sceneId: 'default', sessionId: 'desktop-default' };
   system.sync();
-  const restored = system.pets.get('remote-runner-visitor');
+  const restored = system.characters.get('remote-runner-visitor');
   assert.equal(restored.presentationMode, 'desktop');
   assert.equal(restored.sceneId, null);
   assert.equal(restored.sessionId, null);
@@ -1098,9 +1098,9 @@ test('remote motion samples interpolate at render time and cap extrapolation', (
 test('non-network scenes use the latest owner pose without interpolation', () => {
   let now = 1000;
   const system = createRemoteSystem({ now: () => now });
-  system.getActiveScene = () => ({ gameId: 'photo-booth', sessionId: 'shared' });
+  system.getActiveScene = () => ({ sceneId: 'photo-booth', sessionId: 'shared' });
   system.isSameSceneSession = (scene, value) =>
-    scene.gameId === value.sceneId && scene.sessionId === value.sessionId;
+    scene.sceneId === value.sceneId && scene.sessionId === value.sessionId;
   system.isNetworkSyncedScene = () => false;
   system.sceneRenderSize = () => ({ width: 66, height: 68 });
   system.targetForRemote = (remote) => ({
@@ -1137,10 +1137,10 @@ test('non-network scenes use the latest owner pose without interpolation', () =>
   system.receivePose(pose(3, 1));
   now = 1125;
   system.update(1 / 60);
-  assert.equal(system.pets.get('pet-b').x, 100);
+  assert.equal(system.characters.get('pet-b').x, 100);
 
   system.update(1 / 60);
-  assert.equal(system.pets.get('pet-b').x, 100);
+  assert.equal(system.characters.get('pet-b').x, 100);
 });
 
 test('scene hit testing inherits collider rotation and scale from the sprite parent', () => {
@@ -1172,7 +1172,7 @@ test('remote asset failure ends the pending switch and ignores stale failures', 
     direction: 1,
     space: { u: 0.2, v: 0.3 }
   });
-  const remote = system.pets.get('pet-b');
+  const remote = system.characters.get('pet-b');
   remote.assetHash = 'old-asset';
   remote.pendingAssetHash = 'new-asset';
   remote.statusLabel = '正在切换宠物…';
@@ -1196,7 +1196,7 @@ test('remote asset progress replaces switching status with a live percentage', (
     direction: 1,
     space: { u: 0.2, v: 0.3 }
   });
-  const remote = system.pets.get('pet-b');
+  const remote = system.characters.get('pet-b');
 
   assert.equal(system.updateAssetProgress('pet-b', 'new-asset', { percent: 37.6 }), true);
   assert.equal(remote.pendingAssetHash, 'new-asset');
@@ -1275,13 +1275,13 @@ test('remote pet switch status is drawn above the player and stacks with playing
     airborneStates: new Set(),
     frameFromAnimation: () => ({ width: 88, height: 88 }),
     basePoseForState: () => 'idle',
-    getActiveScene: () => ({ gameId: 'default', sessionId: 'desktop-default' }),
+    getActiveScene: () => ({ sceneId: 'default', sessionId: 'desktop-default' }),
     isSameSceneSession: () => false,
     sceneLabelForId: () => '跳跃模式'
   });
   const now = performance.now();
 
-  renderer.drawRemotePets(new Map([['pet-b', {
+  renderer.drawRemoteCharacters(new Map([['pet-b', {
     displayName: 'Beta',
     x: 100,
     y: 120,
@@ -1339,12 +1339,12 @@ test('remote pets use their orange placeholder instead of the local animation fa
       return fallback;
     },
     basePoseForState: () => 'idle',
-    getActiveScene: () => ({ gameId: 'default', sessionId: 'desktop-default' }),
+    getActiveScene: () => ({ sceneId: 'default', sessionId: 'desktop-default' }),
     isSameSceneSession: () => false,
     sceneLabelForId: () => ''
   });
   const now = performance.now();
-  renderer.drawRemotePets(new Map([['pet-placeholder', {
+  renderer.drawRemoteCharacters(new Map([['pet-placeholder', {
     displayName: 'Loading',
     x: 80,
     y: 90,
@@ -1398,11 +1398,11 @@ test('remote scene pets use the active scene render dimensions', () => {
     airborneStates: new Set(),
     frameFromAnimation: () => ({ width: 192, height: 208 }),
     basePoseForState: () => 'idle',
-    getActiveScene: () => ({ gameId: 'runner', sessionId: 'shared' }),
+    getActiveScene: () => ({ sceneId: 'runner', sessionId: 'shared' }),
     isSameSceneSession: () => true,
     drawSceneAccessory: (_context, remote) => accessories.push(remote.petId)
   });
-  renderer.drawRemotePets(new Map([['pet-b', {
+  renderer.drawRemoteCharacters(new Map([['pet-b', {
     petId: 'pet-b',
     displayName: 'Beta',
     x: 100,
@@ -1452,7 +1452,7 @@ test('remote sprite debug descriptors reuse the rendered sprite transform and co
     airborneStates: new Set(),
     frameFromAnimation: (_animations, _name, _elapsed, _direction, image) => image,
     basePoseForState: () => 'idle',
-    getActiveScene: () => ({ gameId: 'runner', sessionId: 'shared' }),
+    getActiveScene: () => ({ sceneId: 'runner', sessionId: 'shared' }),
     isSameSceneSession: () => true
   });
   renderer.drawBadge = noop;
@@ -1477,11 +1477,11 @@ test('remote sprite debug descriptors reuse the rendered sprite transform and co
     sceneCollider: { type: 'ellipse', radiusX: 32, radiusY: 24, offsetX: 8, offsetY: -4 },
     image: { width: 192, height: 208 }
   };
-  const remotePets = new Map([['pet-b', remote]]);
+  const remoteCharacters = new Map([['pet-b', remote]]);
 
-  renderer.drawRemotePets(remotePets, 1000);
+  renderer.drawRemoteCharacters(remoteCharacters, 1000);
 
-  const descriptors = renderer.remoteSpriteDebugDescriptors(remotePets);
+  const descriptors = renderer.remoteCharacterDebugDescriptors(remoteCharacters);
   assert.equal(descriptors.length, 1);
   assert.equal(descriptors[0].spriteNode, remote.debugSpriteDescriptor.spriteNode);
   assert.equal(descriptors[0].collider, remote.sceneCollider);
@@ -1513,16 +1513,16 @@ test('renderer includes drawn remote sprites in the development sprite overlay',
   );
   assert.match(
     source,
-    /remoteSpriteDebugDescriptors\(\s*remotePetSystem\.visiblePets\(\)\s*\)/
+    /remoteCharacterDebugDescriptors\(\s*remoteCharacterSystem\.visibleCharacters\(\)\s*\)/
   );
-  assert.doesNotMatch(source, /remoteSpriteDebugDescriptors\(remotePets\)/);
+  assert.doesNotMatch(source, /remoteCharacterDebugDescriptors\(remoteCharacters\)/);
   assert.match(source, /\[descriptor, \.\.\.remoteSprites\]/);
 });
 
 test('game scenes draw only remote pets from the active scene session', () => {
   const drawnPets = [];
   const noop = () => {};
-  const activeScene = { gameId: 'runner', sessionId: 'shared' };
+  const activeScene = { sceneId: 'runner', sessionId: 'shared' };
   const renderer = new PetCanvasRenderer({
     context: {
       save: noop,
@@ -1540,7 +1540,7 @@ test('game scenes draw only remote pets from the active scene session', () => {
     basePoseForState: () => 'idle',
     getActiveScene: () => activeScene,
     isSameSceneSession: (scene, remote) =>
-      scene.gameId === remote.sceneId && scene.sessionId === remote.sessionId
+      scene.sceneId === remote.sceneId && scene.sessionId === remote.sessionId
   });
   renderer.drawBadge = noop;
   const remote = (petId, overrides = {}) => ({
@@ -1566,7 +1566,7 @@ test('game scenes draw only remote pets from the active scene session', () => {
     ...overrides
   });
 
-  renderer.drawRemotePets(new Map([
+  renderer.drawRemoteCharacters(new Map([
     ['same-session', remote('same-session')],
     ['desktop', remote('desktop', { presentationMode: 'desktop' })],
     ['other-game', remote('other-game', { sceneId: 'ski-adventure' })],
@@ -1607,12 +1607,12 @@ test('remote playing badge names the advertised game', () => {
     airborneStates: new Set(),
     frameFromAnimation: () => ({ width: 88, height: 88 }),
     basePoseForState: () => 'idle',
-    getActiveScene: () => ({ gameId: 'default', sessionId: 'desktop-default' }),
+    getActiveScene: () => ({ sceneId: 'default', sessionId: 'desktop-default' }),
     isSameSceneSession: () => false,
     sceneLabelForId: (sceneId) => sceneId === 'runner' ? '跳跃模式' : null
   });
 
-  renderer.drawRemotePets(new Map([['pet-b', {
+  renderer.drawRemoteCharacters(new Map([['pet-b', {
     petId: 'pet-b',
     displayName: 'Beta',
     x: 100,

@@ -167,7 +167,7 @@ async function runZeroDeltaRemoteGrabDebugTest() {
   if (app.isPackaged || !overlay || overlay.isDestroyed()) return false;
   try {
     const target = await overlay.webContents.executeJavaScript(`
-      (window.__petDebug.remotePets || []).find((pet) => pet.presentationMode === 'desktop') || null
+      (window.__petDebug.remoteCharacters || []).find((pet) => pet.presentationMode === 'desktop') || null
     `);
     if (!target || !Number.isFinite(target.x) || !Number.isFinite(target.y)) {
       console.error('REMOTE_GRAB_ZERO_DELTA_SKIPPED no-desktop-remote');

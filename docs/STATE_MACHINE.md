@@ -217,6 +217,6 @@ stateDiagram-v2
 1. `State` 与 `stateLabels`。
 2. `src/pet-state-model.js` 中的状态分组与四项能力。
 3. 输入守卫、物理和计时转换。
-4. `poseForState()`、`drawRemotePets()` 和弹弓派生逻辑。
+4. `poseForState()`、`drawRemoteCharacters()` 和弹弓派生逻辑。
 5. `runFsmSelfTest()`。
 6. `scripts/mock-client.js`、网络兼容性和本文档。

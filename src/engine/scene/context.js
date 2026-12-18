@@ -57,9 +57,7 @@
 
   function isSameSceneContext(left, right) {
     if (!left || !right) return false;
-    const leftSceneId = left.sceneId || left.gameId;
-    const rightSceneId = right.sceneId || right.gameId;
-    return leftSceneId === rightSceneId && left.sessionId === right.sessionId;
+    return left.sceneId === right.sceneId && left.sessionId === right.sessionId;
   }
 
   class SceneReplicaStore {
@@ -90,13 +88,13 @@
     }
 
     rememberAuthorityActor(frame, actor) {
-      if (!frame?.gameId || !frame.sessionId || !actor?.petId ||
+      if (!frame?.sceneId || !frame.sessionId || !actor?.petId ||
           !Number.isInteger(frame.sceneTick)) return false;
-      const key = `${sceneKey(frame.gameId, frame.sessionId)}:${actor.petId}`;
+      const key = `${sceneKey(frame.sceneId, frame.sessionId)}:${actor.petId}`;
       const previous = this.authority.get(key);
       if (previous && frame.sceneTick <= previous.sceneTick) return false;
       this.authority.set(key, {
-        sceneId: frame.gameId,
+        sceneId: frame.sceneId,
         sessionId: frame.sessionId,
         sceneTick: frame.sceneTick,
         actor
@@ -124,7 +122,7 @@
       }
     }
 
-    removeScenePet(sceneId, sessionId, petId) {
+    removeSceneCharacter(sceneId, sessionId, petId) {
       this.authority.delete(`${sceneKey(sceneId, sessionId)}:${petId}`);
       const pose = this.presence.get(petId);
       if (pose?.sceneId === sceneId && pose.sessionId === sessionId) {

@@ -181,7 +181,8 @@ src/
 ├── engine/
 │   ├── network/         快照插值与多人回放
 │   ├── player/          角色 Sprite 与展示投影
-│   └── scene/           场景运行时、Canvas、渲染和 default 桌面场景
+│   └── scene/           World、SceneRuntime、Scene/Character 模型、Canvas、渲染和 default 桌面场景
+├── remote-character-system.js 远程角色副本、展示与插值
 ├── screen-space.js      相对显示器活动范围与联机坐标映射
 ├── network-manager.js   WebSocket v21 的通用中继、客户端、权威 lease 与校验
 ├── preload.js           桌宠覆盖层的安全 IPC 桥
@@ -208,7 +209,7 @@ docs/                    架构、状态机、协议和发布文档
 
 - [`DESIGN.md`](DESIGN.md)：产品取舍、窗口边界、权威归属和网络模型。
 - [`CONTRIBUTING.md`](CONTRIBUTING.md)：本地运行、分支模型、提交前检查和 PR 约定。
-- [`CONTEXT.md`](CONTEXT.md)：Scene、Authority、Replica、Presentation 等统一术语。
+- [`CONTEXT.md`](CONTEXT.md)：World、Scene、Character、Pet、Actor、Replica、Presentation 统一领域模型及代码映射。
 - [`docs/README.md`](docs/README.md)：按设计约定、协议格式、架构演进和服务端部署分类的完整索引。
 - [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md)：22 个宠物状态、转换条件和副作用。
 - [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v21 消息与处理规则。
