@@ -5,7 +5,7 @@
 ## 设计约定
 
 - [设计说明](../DESIGN.md)：产品取舍、窗口边界、权威归属和共享世界模型。
-- [场景上下文词汇表](../CONTEXT.md)：Scene、Authority、Replica、Presentation 等统一术语。
+- [领域模型与词汇表](../CONTEXT.md)：World、Scene、Character、Client、ClientChannel、HUD 等统一术语。
 - [单权威场景流 ADR](adr/0001-single-authoritative-scene-stream.md)：同一场景只保留一个位置来源的决策记录。
 
 ## 状态与协议
@@ -33,6 +33,7 @@
 
 ## 开发流程
 
+- [Agent 协作约定](../AGENTS.md)：Agent 职责范围，以及所有 UI 必须由人工在真实桌面环境验收的规则。
 - [贡献指南](../CONTRIBUTING.md)：本地运行、`dev`/`main` 分支模型、提交前检查和 PR 约定。
 - [更新日志](../CHANGELOG.md)：面向用户和开发者的重要变更记录。
 

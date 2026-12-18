@@ -2,10 +2,8 @@ const {
   app,
   BrowserWindow,
   Menu,
-  Tray,
   ipcMain,
   screen,
-  nativeImage,
   dialog,
   clipboard
 } = require('electron');
@@ -66,6 +64,8 @@ const {
   recentPetnetRoomSummary,
   saveRecentPetnetRoom
 } = require('./recent-petnet-room');
+const { ClientControlCenter } = require('./client-control');
+const clientTools = require('./client-tools');
 
 const isWindows = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
@@ -90,10 +90,16 @@ if (isWindows) app.disableHardwareAcceleration();
 if (isMac) app.setActivationPolicy('accessory');
 
 let overlay;
-let tray;
 let managementWindow;
 let networkManager;
 let remoteAssetCache;
+let clientControl = null;
+let rendererToolState = {
+  activeId: clientTools.DEFAULT_CLIENT_TOOL_ID,
+  locked: false
+};
+let clientProviderSequence = 0;
+const pendingClientProviderRequests = new Map();
 let lanDiscoveryEnabled = true;
 let avoidSystemBars = true;
 let petnetControlServerUrl = PRODUCTION_PETNET_CONTROL_SERVER_URL;
@@ -159,7 +165,7 @@ function showPrimaryInstance() {
   if (overlay && !overlay.isDestroyed()) {
     overlay.showInactive();
     sendDesktopBounds();
-    refreshTrayMenu();
+    publishClientState();
   }
 }
 
@@ -316,6 +322,7 @@ function sendDesktopUpdateStatus() {
   if (overlay && !overlay.isDestroyed()) {
     overlay.webContents.send('desktop-update:status', status);
   }
+  publishClientState();
 }
 
 function selectDisplay(displayId) {
@@ -327,18 +334,7 @@ function selectDisplay(displayId) {
   remoteDisplayAssignments.clear();
   saveDisplayPreference();
   sendDesktopBounds();
-  refreshTrayMenu();
-}
-
-function displayMenuItems() {
-  const primaryId = screen.getPrimaryDisplay().id;
-  return screen.getAllDisplays().map((display, index) => ({
-    label: `显示器 ${index + 1}${display.id === primaryId ? '（主显示器）' : ''} · ` +
-      `${display.bounds.width}×${display.bounds.height}`,
-    type: 'radio',
-    checked: String(display.id) === String(selectedDisplayId),
-    click: () => selectDisplay(display.id)
-  }));
+  publishClientState();
 }
 
 function loadNetworkIdentity() {
@@ -865,7 +861,6 @@ function setDesktopUpdateInstallProgress(progress) {
     : desktopUpdateInstallProgress?.percent ?? null;
   if (desktopUpdateInstallProgress?.phase === phase && desktopUpdateInstallProgress?.percent === percent) return;
   desktopUpdateInstallProgress = { phase, percent };
-  refreshTrayMenu();
   sendDesktopUpdateStatus();
 }
 
@@ -880,7 +875,7 @@ function importPetProfileResult(filePath) {
       throw new Error('请选择 .pethop 宠物包');
     }
     const imported = importPetProfileFromPath(filePath);
-    refreshTrayMenu();
+    publishClientState();
     const pets = petManagementEntries();
     sendPetLibraryChanged();
     return {
@@ -950,7 +945,7 @@ function activatePetProfile(profile, preference, selection) {
     }
   }
   sendPetProfile();
-  refreshTrayMenu();
+  publishClientState();
   sendPetLibraryChanged();
 }
 
@@ -1003,7 +998,7 @@ async function importPetProfile() {
   if (result.canceled || !result.filePaths[0]) return;
   try {
     importPetProfileFromPath(result.filePaths[0]);
-    refreshTrayMenu();
+    publishClientState();
     sendPetLibraryChanged();
     await dialog.showMessageBox({
       type: 'info',
@@ -1054,6 +1049,7 @@ function sendNetworkStatus(status = networkManager?.status()) {
   if (managementWindow && !managementWindow.isDestroyed()) {
     managementWindow.webContents.send('network:status', value);
   }
+  publishClientState();
 }
 
 function createNetworkManager() {
@@ -1245,6 +1241,261 @@ function showManagementWindow(
   managementWindow.on('closed', () => { managementWindow = null; });
 }
 
+function clientPetItems() {
+  const items = BUILT_IN_PETS.map((pet) => ({
+    key: `built-in:${pet.id}`,
+    kind: 'built-in',
+    id: pet.id,
+    name: pet.name,
+    selected: petProfileSelection.kind === 'built-in' && petProfileSelection.id === pet.id
+  }));
+  let installed = [];
+  try {
+    installed = installedPetProfiles();
+  } catch (error) {
+    console.error(`CLIENT_PET_LIST_FAILED ${error.message}`);
+  }
+  for (const pet of installed) {
+    items.push({
+      key: `installed:${pet.id}`,
+      kind: 'installed',
+      id: pet.id,
+      name: pet.profile.name,
+      selected: petProfileSelection.kind === 'installed' && petProfileSelection.id === pet.id
+    });
+  }
+  if (petProfileSelection.kind === 'external' && petProfile) {
+    items.push({
+      key: `external:${petProfile.id}`,
+      kind: 'external',
+      id: petProfile.id,
+      name: petProfile.name,
+      selected: true
+    });
+  }
+  return items;
+}
+
+function clientDisplayItems() {
+  const primaryId = screen.getPrimaryDisplay().id;
+  const activeId = selectedDisplayId ?? primaryId;
+  return screen.getAllDisplays().map((display, index) => ({
+    id: display.id,
+    label: `显示器 ${index + 1}${display.id === primaryId ? ' · 主显示器' : ''}`,
+    detail: `${display.bounds.width}×${display.bounds.height}`,
+    selected: String(display.id) === String(activeId)
+  }));
+}
+
+function clientNetworkSnapshot() {
+  if (!networkManager) {
+    return { connected: false, petnetConnected: false, remotePetCount: 0 };
+  }
+  let status = null;
+  try {
+    status = networkManager.status();
+  } catch (error) {
+    console.error(`CLIENT_NETWORK_STATUS_FAILED ${error.message}`);
+  }
+  return {
+    connected: networkManager.hasActiveRoomConnection() === true,
+    petnetConnected: Boolean(status?.outbound?.some((connection) =>
+      connection.networkMode === 'petnet' &&
+      (connection.state === 'OPEN' || connection.state === 'CONNECTING')
+    )),
+    remotePetCount: Math.max(0, Number(status?.remotePetCount) || 0)
+  };
+}
+
+function clientStateSnapshot() {
+  const pets = clientPetItems();
+  const activePet = pets.find((pet) => pet.selected) || null;
+  const displays = clientDisplayItems();
+  const activeDisplay = displays.find((display) => display.selected) || displays[0] || null;
+  return {
+    version: app.getVersion(),
+    tools: {
+      items: clientTools.CLIENT_TOOLS.map((tool) => clientTools.publicToolDescriptor(tool)),
+      activeId: clientTools.isClientToolId(rendererToolState.activeId)
+        ? rendererToolState.activeId
+        : clientTools.DEFAULT_CLIENT_TOOL_ID,
+      locked: rendererToolState.locked === true
+    },
+    pets: {
+      items: pets,
+      activeKey: activePet?.key || ''
+    },
+    displays: {
+      items: displays,
+      activeId: activeDisplay?.id ?? null
+    },
+    network: clientNetworkSnapshot(),
+    update: desktopUpdateStatus()
+  };
+}
+
+function publishClientState() {
+  if (!clientControl) return null;
+  return clientControl.publish();
+}
+
+function isTrustedClientSender(sender) {
+  return Boolean(
+    (overlay && !overlay.isDestroyed() && sender === overlay.webContents) ||
+    (managementWindow && !managementWindow.isDestroyed() &&
+      sender === managementWindow.webContents)
+  );
+}
+
+function updateRendererToolState(state, { publish = true } = {}) {
+  if (!state || typeof state !== 'object' ||
+      !clientTools.isClientToolId(state.activeId) ||
+      typeof state.locked !== 'boolean') return false;
+  if (rendererToolState.activeId === state.activeId &&
+      rendererToolState.locked === state.locked) return false;
+  rendererToolState = { activeId: state.activeId, locked: state.locked };
+  if (publish) publishClientState();
+  return true;
+}
+
+function rejectPendingClientProviderRequests(message) {
+  for (const pending of pendingClientProviderRequests.values()) {
+    clearTimeout(pending.timer);
+    pending.reject(new Error(message));
+  }
+  pendingClientProviderRequests.clear();
+}
+
+function requestOverlayClientProvider(method, payload) {
+  if (!overlay || overlay.isDestroyed() || overlay.webContents.isDestroyed()) {
+    return Promise.reject(new Error('桌面交互尚未就绪'));
+  }
+  return new Promise((resolve, reject) => {
+    const id = `client-provider-${++clientProviderSequence}`;
+    const timer = setTimeout(() => {
+      pendingClientProviderRequests.delete(id);
+      reject(new Error('桌面交互响应超时'));
+    }, 4000);
+    pendingClientProviderRequests.set(id, { resolve, reject, timer });
+    overlay.webContents.send('client:provider-command', { id, method, payload });
+  });
+}
+
+function setupClientControl() {
+  if (clientControl) return clientControl;
+  clientControl = new ClientControlCenter({ getSnapshot: clientStateSnapshot });
+
+  clientControl.register('tools.activate', (payload) => {
+    if (!clientTools.isClientToolId(payload.toolId)) {
+      throw new Error('未知的桌面工具');
+    }
+    return requestOverlayClientProvider('tools.activate', { toolId: payload.toolId });
+  });
+  clientControl.register('tools.cycle', (payload) => {
+    const direction = Number(payload.direction) < 0 ? -1 : 1;
+    return requestOverlayClientProvider('tools.cycle', { direction });
+  });
+  clientControl.register('pet.activate', (payload) => {
+    const kind = payload.kind;
+    const id = payload.id;
+    if ((kind !== 'built-in' && kind !== 'installed') ||
+        typeof id !== 'string' || !id || id.length > 100) {
+      throw new Error('宠物选择无效');
+    }
+    activateManagedPet(kind, id);
+    return { activeKey: `${kind}:${id}` };
+  });
+  clientControl.register('display.activate', (payload) => {
+    if (payload.id === undefined || payload.id === null ||
+        String(payload.id).length > 100) {
+      throw new Error('显示器选择无效');
+    }
+    const display = screen.getAllDisplays().find((candidate) =>
+      String(candidate.id) === String(payload.id)
+    );
+    if (!display) throw new Error('显示器不存在');
+    selectDisplay(display.id);
+    return { id: display.id };
+  });
+  clientControl.register('management.open', (payload) => {
+    const route = String(payload.route || '');
+    if (!['/petnet', '/lan', '/pet', '/pets', '/settings'].includes(route)) {
+      throw new Error('管理页面无效');
+    }
+    showManagementWindow(route);
+    return { route };
+  });
+  clientControl.register('network.leave', () => {
+    if (!networkManager?.hasActiveRoomConnection()) {
+      throw new Error('当前不在房间中');
+    }
+    networkManager.disconnectActiveRoom();
+    return { disconnected: true };
+  });
+  clientControl.register('update.install', (payload) => {
+    if (!availableDesktopUpdate) throw new Error('当前没有可用更新');
+    if (desktopUpdateDialogOpen || desktopUpdateInstallInProgress) {
+      return { alreadyStarted: true };
+    }
+    void installAvailableDesktopUpdate({
+      confirmed: payload.confirmed === true
+    }).catch((error) => {
+      console.error(`UPDATE_OFFER_FAILED ${error.message}`);
+    });
+    return { started: true };
+  });
+  clientControl.register('app.quit', () => {
+    isQuitting = true;
+    setTimeout(() => app.quit(), 0);
+    return { quitting: true };
+  });
+
+  clientControl.subscribe((snapshot) => {
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.webContents.send('client:snapshot', snapshot);
+    }
+    if (managementWindow && !managementWindow.isDestroyed()) {
+      managementWindow.webContents.send('client:snapshot', snapshot);
+    }
+  });
+
+  ipcMain.handle('client:invoke', (event, method, payload) => {
+    if (!isTrustedClientSender(event.sender)) {
+      return { ok: false, error: '客户端请求来源无效' };
+    }
+    return clientControl.invoke(method, payload);
+  });
+  ipcMain.handle('client:snapshot', (event) => {
+    if (!isTrustedClientSender(event.sender)) return null;
+    return clientControl.snapshot();
+  });
+  ipcMain.on('client:tool-state', (event, state) => {
+    if (!overlay || overlay.isDestroyed() ||
+        event.sender !== overlay.webContents) return;
+    updateRendererToolState(state);
+  });
+  ipcMain.on('client:provider-result', (event, message) => {
+    if (!overlay || overlay.isDestroyed() ||
+        event.sender !== overlay.webContents) return;
+    const id = typeof message?.id === 'string' ? message.id : '';
+    const pending = pendingClientProviderRequests.get(id);
+    if (!pending) return;
+    pendingClientProviderRequests.delete(id);
+    clearTimeout(pending.timer);
+    if (message.ok) {
+      updateRendererToolState(message.value, { publish: false });
+      pending.resolve(message.value);
+    } else {
+      pending.reject(new Error(
+        typeof message.error === 'string' && message.error
+          ? message.error
+          : '桌面交互失败'
+      ));
+    }
+  });
+  return clientControl;
+}
+
 function sendDesktopBounds() {
   if (!overlay || overlay.isDestroyed()) return;
   const bounds = virtualDesktopBounds();
@@ -1393,11 +1644,6 @@ function createOverlay() {
           if (!settingsItem || typeof settingsItem.click !== 'function') {
             throw new Error('Pet context menu is missing the settings action');
           }
-          const contextHidePetItem = petContextMenuItems()
-            .find((item) => item.label === '隐藏桌宠');
-          if (!contextHidePetItem || typeof contextHidePetItem.click !== 'function') {
-            throw new Error('Pet context menu is missing the hide action');
-          }
           const contextItems = petContextMenuItems();
           const contextFirstSeparator = contextItems.findIndex((item) => item.type === 'separator');
           const packageManagementIndex = contextItems
@@ -1416,19 +1662,22 @@ function createOverlay() {
               exitRoomMenuItem({ hasActiveRoomConnection: () => false }) !== null) {
             throw new Error('Pet context menu room exit action is invalid');
           }
-          const trayItems = trayMenuItems();
-          const traySettingsItem = trayItems.find((item) => item.label === '设置');
-          if (!traySettingsItem || typeof traySettingsItem.click !== 'function' ||
-              trayItems.some((item) => [
-                '导入宠物包…',
-                '宠物属性…',
-                '宠物包管理…',
-                '修改显示名称…'
-              ].includes(item.label))) {
-            throw new Error('Tray management actions were not simplified to settings');
+          const clientCapabilities = [
+            'tools.activate',
+            'tools.cycle',
+            'pet.activate',
+            'display.activate',
+            'management.open',
+            'network.leave',
+            'update.install',
+            'app.quit'
+          ];
+          if (!clientCapabilities.every((method) => clientControl?.has(method)) ||
+              clientControl.snapshot().tools.items.length !== 4) {
+            throw new Error('Client control capabilities are incomplete');
           }
           state.petSettingsMenuPassed = true;
-          state.trayMenuSimplifiedPassed = true;
+          state.clientCapabilitiesPassed = true;
           const petBeforeImport = petProfile.id;
           const importFixture = BUILT_IN_PETS
             .find((pet) => pet.id !== DEFAULT_BUILT_IN_PET_ID) || BUILT_IN_PETS[0];
@@ -1462,7 +1711,7 @@ function createOverlay() {
           const lastRadio = petRadioGroup.findLastIndex((item) => item.type === 'radio');
           if (petRadioGroup.slice(firstRadio, lastRadio + 1)
             .some((item) => item.type === 'separator')) {
-            throw new Error('Tray pet radio group is split by a separator');
+            throw new Error('Pet context menu radio group is split by a separator');
           }
           installedFixtureItem.click();
           const selectedInstalledFixture = petSwitchMenuItems()
@@ -1470,19 +1719,19 @@ function createOverlay() {
           if (petProfile.id !== importFixture.id ||
               petProfileSelection.kind !== 'installed' ||
               !selectedInstalledFixture?.checked) {
-            throw new Error('Tray pet switch did not activate the imported pet');
+            throw new Error('Pet context menu switch did not activate the imported pet');
           }
           for (const [index, expectedPet] of BUILT_IN_PETS.entries()) {
             const item = petSwitchMenuItems()[index];
             if (!item || item.label !== expectedPet.name || item.type !== 'radio' ||
                 typeof item.click !== 'function') {
-              throw new Error(`Tray pet switch menu is missing ${expectedPet.name}`);
+              throw new Error(`Pet context menu switch is missing ${expectedPet.name}`);
             }
             item.click();
             const selected = petSwitchMenuItems()[index];
             if (petProfile.id !== expectedPet.id ||
                 petProfileSelection.kind !== 'built-in' || !selected?.checked) {
-              throw new Error(`Tray pet switch did not activate ${expectedPet.name}`);
+              throw new Error(`Pet context menu switch did not activate ${expectedPet.name}`);
             }
           }
           const defaultPetIndex = BUILT_IN_PETS
@@ -1491,51 +1740,37 @@ function createOverlay() {
           defaultPetItem?.click();
           const selectedDefaultPet = petSwitchMenuItems()[defaultPetIndex];
           if (petProfile.id !== DEFAULT_BUILT_IN_PET_ID || !selectedDefaultPet?.checked) {
-            throw new Error('Tray pet switch did not restore the default pet');
+            throw new Error('Pet context menu switch did not restore the default pet');
           }
           if (petSwitchMenuItems().some((item) => item.label === '导入宠物包…')) {
-            throw new Error('Tray pet import action is mixed into the switch submenu');
+            throw new Error('Pet context menu import action is mixed into the switch submenu');
           }
           state.petSwitchPassed = true;
           state.petImportInstallOnly = true;
           state.petInstalledSwitchPassed = true;
           state.petImportSeparated = true;
-          const hidePetItem = desktopPetVisibilityMenuItem();
-          if (hidePetItem.label !== '隐藏桌宠' || typeof hidePetItem.click !== 'function') {
-            throw new Error('Tray pet visibility action does not offer hiding');
-          }
-          hidePetItem.click();
-          const showPetItem = desktopPetVisibilityMenuItem();
-          if (overlay.isVisible() || showPetItem.label !== '显示桌宠') {
-            throw new Error('Tray pet visibility action did not hide the pet');
-          }
-          showPetItem.click();
-          if (!overlay.isVisible() || desktopPetVisibilityMenuItem().label !== '隐藏桌宠') {
-            throw new Error('Tray pet visibility action did not restore the pet');
-          }
-          state.petVisibilityTogglePassed = true;
-          if (desktopUpdateMenuItem() !== null) {
-            throw new Error('Tray update action is visible without an available update');
+          if (clientControl.snapshot().update.available) {
+            throw new Error('Client update state is visible without an available update');
           }
           availableDesktopUpdate = {
             latestTag: 'v9.9.9',
             latestVersion: '9.9.9',
             currentVersion: app.getVersion()
           };
-          const updateItem = desktopUpdateMenuItem();
-          if (updateItem?.label !== '更新到 v9.9.9…' || typeof updateItem.click !== 'function') {
-            throw new Error('Tray update action is missing for an available update');
+          if (!clientControl.snapshot().update.available ||
+              clientControl.snapshot().update.latestVersion !== '9.9.9') {
+            throw new Error('Client update state is missing for an available update');
           }
           desktopUpdateInstallInProgress = true;
           desktopUpdateInstallProgress = { phase: 'downloading', percent: 42 };
-          const downloadingItem = desktopUpdateMenuItem();
-          if (downloadingItem?.label !== '正在下载更新 v9.9.9 · 42%' || downloadingItem.enabled !== false) {
-            throw new Error('Tray update action does not show download progress');
+          if (!clientControl.snapshot().update.installing ||
+              clientControl.snapshot().update.percent !== 42) {
+            throw new Error('Client update state does not expose download progress');
           }
           desktopUpdateInstallInProgress = false;
           desktopUpdateInstallProgress = null;
           availableDesktopUpdate = null;
-          state.desktopUpdateTrayPassed = true;
+          state.clientUpdateStatePassed = true;
           availableDesktopUpdate = {
             latestTag: 'v9.9.9',
             latestVersion: '9.9.9',
@@ -1718,14 +1953,15 @@ function createOverlay() {
   });
   overlay.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   overlay.webContents.on('will-navigate', (event) => event.preventDefault());
-  overlay.on('close', (event) => {
-    if (!isQuitting) {
-      event.preventDefault();
-      overlay.hide();
-    }
+  overlay.webContents.on('destroyed', () => {
+    rejectPendingClientProviderRequests('桌面交互已关闭');
   });
-  overlay.on('show', refreshTrayMenu);
-  overlay.on('hide', refreshTrayMenu);
+  overlay.on('close', (event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    isQuitting = true;
+    app.quit();
+  });
 }
 
 async function installAvailableDesktopUpdate({ confirmed = false } = {}) {
@@ -1748,7 +1984,6 @@ async function installAvailableDesktopUpdate({ confirmed = false } = {}) {
 
     desktopUpdateInstallInProgress = true;
     desktopUpdateInstallProgress = { phase: 'downloading', percent: 0 };
-    refreshTrayMenu();
     sendDesktopUpdateStatus();
     let installerLaunched = false;
     try {
@@ -1770,7 +2005,6 @@ async function installAvailableDesktopUpdate({ confirmed = false } = {}) {
       if (!installerLaunched) {
         desktopUpdateInstallInProgress = false;
         desktopUpdateInstallProgress = null;
-        refreshTrayMenu();
         sendDesktopUpdateStatus();
       }
     }
@@ -1788,7 +2022,6 @@ async function discoverDesktopUpdate({ offer = false } = {}) {
     return;
   }
   availableDesktopUpdate = update.ok && !update.upToDate ? update : null;
-  refreshTrayMenu();
   sendDesktopUpdateStatus();
   if (offer && availableDesktopUpdate) await installAvailableDesktopUpdate();
 }
@@ -1815,62 +2048,6 @@ function maybeOfferDesktopUpdate() {
   }, DESKTOP_UPDATE_INITIAL_DELAY_MS);
 }
 
-function createTray() {
-  const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'app-icon.png')).resize({
-    width: 20,
-    height: 20,
-    quality: 'best'
-  });
-  tray = new Tray(icon);
-  tray.setToolTip(`pethop v${app.getVersion()}`);
-  refreshTrayMenu();
-  tray.on('double-click', () =>
-    overlay.webContents.send('pet-command', 'default:slingshot:start')
-  );
-}
-
-function desktopPetVisibilityMenuItem() {
-  const isVisible = Boolean(overlay && !overlay.isDestroyed() && overlay.isVisible());
-  return {
-    label: isVisible ? '隐藏桌宠' : '显示桌宠',
-    click: () => {
-      if (!overlay || overlay.isDestroyed()) return;
-      if (overlay.isVisible()) {
-        overlay.hide();
-        return;
-      }
-      overlay.showInactive();
-      sendDesktopBounds();
-    }
-  };
-}
-
-function desktopUpdateMenuItem() {
-  if (!availableDesktopUpdate) return null;
-  const version = availableDesktopUpdate.latestVersion;
-  let installingLabel = `正在准备更新 v${version}…`;
-  if (desktopUpdateInstallProgress?.phase === 'downloading') {
-    installingLabel = Number.isFinite(desktopUpdateInstallProgress.percent)
-      ? `正在下载更新 v${version} · ${desktopUpdateInstallProgress.percent}%`
-      : `正在下载更新 v${version}…`;
-  } else if (desktopUpdateInstallProgress?.phase === 'verifying' || desktopUpdateInstallProgress?.phase === 'ready') {
-    installingLabel = `正在校验更新 v${version}…`;
-  } else if (desktopUpdateInstallProgress?.phase === 'launching') {
-    installingLabel = `正在启动安装 v${version}…`;
-  }
-  return {
-    label: desktopUpdateInstallInProgress
-      ? installingLabel
-      : `更新到 v${version}…`,
-    enabled: !desktopUpdateInstallInProgress,
-    click: () => {
-      void installAvailableDesktopUpdate().catch((error) => {
-        console.error(`UPDATE_OFFER_FAILED ${error.message}`);
-      });
-    }
-  };
-}
-
 function exitRoomMenuItem(manager = networkManager) {
   if (!manager?.hasActiveRoomConnection()) return null;
   return {
@@ -1891,35 +2068,8 @@ function petContextMenuItems() {
     { label: '宠联网', click: () => showManagementWindow('/petnet') },
     ...(exitRoomItem ? [exitRoomItem] : []),
     { type: 'separator' },
-    desktopPetVisibilityMenuItem(),
     { label: '设置', click: () => showManagementWindow('/settings') }
   ];
-}
-
-function trayMenuItems() {
-  const displays = screen.getAllDisplays();
-  return [
-    desktopPetVisibilityMenuItem(),
-    {
-      label: `切换宠物（当前：${petProfile?.name || '默认宠物'}）`,
-      submenu: petSwitchMenuItems()
-    },
-    ...(displays.length > 1
-      ? [{ label: '切换显示器', submenu: displayMenuItems() }]
-      : []),
-    { label: '宠联网', click: () => showManagementWindow('/petnet') },
-    { label: '设置', click: () => showManagementWindow('/settings') },
-    { type: 'separator' },
-    ...(availableDesktopUpdate ? [desktopUpdateMenuItem()] : []),
-    { label: `版本 v${app.getVersion()}`, enabled: false },
-    { type: 'separator' },
-    { label: '退出', click: () => { isQuitting = true; app.quit(); } }
-  ];
-}
-
-function refreshTrayMenu() {
-  if (!tray || tray.isDestroyed()) return;
-  tray.setContextMenu(Menu.buildFromTemplate(trayMenuItems()));
 }
 
 ipcMain.on('pointer-mode', (_event, interactive) => {
@@ -2056,7 +2206,7 @@ ipcMain.handle('pets:remove', (_event, id) => {
     if (!removeInstalledPet(petLibraryPath(), installedPetDirectory(), id)) {
       throw new Error(`无法删除宠物：${id}`);
     }
-    refreshTrayMenu();
+    publishClientState();
     const pets = petManagementEntries();
     sendPetLibraryChanged();
     return { ok: true, pets };
@@ -2099,7 +2249,6 @@ ipcMain.handle('network:set-display-name', (_event, value) => {
     if (overlay && !overlay.isDestroyed()) {
       overlay.webContents.send('identity:display-name', displayName);
     }
-    refreshTrayMenu();
     sendNetworkStatus();
     return { ok: true, displayName };
   } catch (error) {
@@ -2606,8 +2755,8 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   petnetControlServerUrl = loadPetnetControlServerUrl();
   petProfile = loadPetProfile();
   createNetworkManager();
+  setupClientControl();
   createOverlay();
-  if (!smokeTest && !desktopMock) createTray();
   if (!desktopMock) maybeOfferDesktopUpdate();
   if (pendingRoomInvite) showManagementWindow('/petnet');
   if (!smokeTest && !desktopMock) {
@@ -2639,7 +2788,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   }
   const handleDisplayChange = () => {
     sendDesktopBounds();
-    refreshTrayMenu();
+    publishClientState();
   };
   screen.on('display-added', handleDisplayChange);
   screen.on('display-removed', handleDisplayChange);
@@ -2647,8 +2796,8 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
 });
 
 if (hasSingleInstanceLock) app.on('window-all-closed', () => {
-  // Tray application: remain alive until the explicit Quit action.
-  if (desktopMock) app.quit();
+  // The HUD overlay is the primary client surface; closing it ends the app.
+  app.quit();
 });
 
 if (hasSingleInstanceLock) app.on('before-quit', () => {
@@ -2661,5 +2810,8 @@ if (hasSingleInstanceLock) app.on('before-quit', () => {
 });
 
 if (hasSingleInstanceLock) app.on('activate', () => {
-  if (overlay && !desktopMock) overlay.showInactive();
+  if (overlay && !desktopMock) {
+    overlay.showInactive();
+    publishClientState();
+  }
 });

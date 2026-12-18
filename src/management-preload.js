@@ -6,6 +6,12 @@ function subscribe(channel, callback) {
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
+contextBridge.exposeInMainWorld('pethopClient', {
+  invoke: (method, payload) => ipcRenderer.invoke('client:invoke', method, payload),
+  snapshot: () => ipcRenderer.invoke('client:snapshot'),
+  subscribe: (callback) => subscribe('client:snapshot', callback)
+});
+
 contextBridge.exposeInMainWorld('pethopAdmin', {
   getVersion: () => ipcRenderer.invoke('app:get-version'),
   getAppSettings: () => ipcRenderer.invoke('app:get-settings'),

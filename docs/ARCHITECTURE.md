@@ -23,9 +23,21 @@
 
 该实现用于可信局域网验证玩法。它不具备账号认证、访问控制、TLS、NAT 穿透、邀请撤销和服务端反作弊能力，因此不应直接把端口暴露到公网。
 
-Electron 主进程在初始化窗口和网络服务前获取单实例锁。后续启动不会创建第二套托盘、WebSocket 监听或桌宠状态机；它只通知已有实例显示桌宠，若管理窗口已经打开则显示并聚焦该窗口。
+Electron 主进程在初始化窗口和网络服务前获取单实例锁。后续启动不会创建第二套 HUD、窗口、WebSocket 监听或桌宠状态机；它只通知已有实例显示桌宠，若管理窗口已经打开则显示并聚焦该窗口。
 
-开发用无 UI 客户端通过 `npm run mock:desktop` 启动同一个 Electron 入口，但在请求单实例锁前切换到按 mock ID 隔离的临时 `userData`。它保留正式 preload、隐藏的桌宠 renderer、状态机、Canvas 物理及网络发布路径，仅在主进程生命周期适配层禁用窗口显示、托盘、管理中心、更新检查、本地中继和 UDP 发现，并主动连接指定 WebSocket。隐藏页面的 `requestAnimationFrame` 会被 Chromium 限频，因此无 UI 模式只为同一个 `CanvasRenderEngine` 注入 60 Hz timer 帧时钟，避免状态机、闲逛和远程弹弓物理变慢，不复制行为实现。这样远程拖拽和弹弓测试复用真实客户端代码；`scripts/mock-client.js` 仍保留为不运行 renderer 的协议级 Node 冒烟客户端。
+开发用无 UI 客户端通过 `npm run mock:desktop` 启动同一个 Electron 入口，但在请求单实例锁前切换到按 mock ID 隔离的临时 `userData`。它保留正式 preload、隐藏的桌宠 renderer、状态机、Canvas 物理及网络发布路径，仅在主进程生命周期适配层禁用窗口显示、HUD 交互、管理中心、更新检查、本地中继和 UDP 发现，并主动连接指定 WebSocket。隐藏页面的 `requestAnimationFrame` 会被 Chromium 限频，因此无 UI 模式只为同一个 `CanvasRenderEngine` 注入 60 Hz timer 帧时钟，避免状态机、闲逛和远程弹弓物理变慢，不复制行为实现。这样远程拖拽和弹弓测试复用真实客户端代码；`scripts/mock-client.js` 仍保留为不运行 renderer 的协议级 Node 冒烟客户端。
+
+## 客户端通道与 HUD
+
+系统托盘已完全移除，HUD 是透明覆盖层内的主要交互入口。两者不互相拥有状态：切换宠物、显示器、打开管理中心、退出房间、安装更新、退出应用和选择交互工具都是 `Client` 能力；HUD 只是通过统一通道调用能力并渲染快照的入口。
+
+- 主进程 `src/client-control.js` 的 `ClientControlCenter` 注册能力，统一返回 `{ ok, value }` 或 `{ ok: false, error }`，生成带递增 `revision` 的客户端快照并广播给已授权的 preload。
+- `src/preload.js` 和 `src/management-preload.js` 都暴露 `window.pethopClient`，提供 `invoke(method, payload)`、`snapshot()` 和 `subscribe(listener)`。HUD、调试控制台或未来的原生 MVC 只需实现这三个方法即可复用同一能力集。
+- 渲染进程专属的能力（当前为 `tools.activate`、`tools.cycle`）由主进程作为代理，把请求通过 preload 转给渲染侧注册的 provider；`ClientControlCenter` 不直接调用 Canvas 或状态机内部函数。
+- 工具目录位于 `src/client-tools.js`：`move / slingshot / punch / heart` 映射到既有桌面互动动作 `grab / slingshot / punch / heart`。工具选择是客户端输入意图，仍由默认桌面场景、状态机和物理产生实际效果。
+- HUD 拆为 `src/hud-model.js` 的 `HudModel` 与 `src/hud.js` 的 `PetHudView`：前者只持有客户端快照、面板开合、pending 和错误提示等视图状态，并只调用注入的客户端通道；后者只负责 DOM 投影和点击映射。HUD 不直接访问 Electron、Canvas 或渲染函数。
+- HUD 常驻选中显示器的底部居中位置（在 `workArea` 内避开任务栏和 Dock）。透明窗口默认保持点击穿透，只有鼠标移入 HUD 或宠物等可交互区域时才暂时接管点击；HUD 的悬停、工具切换和面板展开不触发宠物输入或滚轮切换。
+- 系统托盘 API 已从主进程移除。关闭透明覆盖层或选择 HUD 的“退出”都会结束应用；旧的“隐藏桌宠后从托盘恢复”路径不再存在。
 
 ## 管理中心
 

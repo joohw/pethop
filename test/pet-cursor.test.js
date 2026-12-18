@@ -103,8 +103,10 @@ test('hit reactions preserve local and remote sprite scale', () => {
   assert.doesNotMatch(petCanvasRenderer, /scale[XY]: sceneScale[XY] \* \(1 [+-] hitReaction/);
 });
 
-test('desktop interactions cycle between grab, punch, heart, and slingshot with the wheel', () => {
-  assert.match(renderer, /const desktopInteractionModes = \[[\s\S]*?action: 'grab'[\s\S]*?action: 'punch'[\s\S]*?action: 'heart'[\s\S]*?action: 'slingshot'/);
+test('desktop interactions use the shared client tool catalog and cycle with the wheel', () => {
+  const clientTools = fs.readFileSync(path.join(root, 'src', 'client-tools.js'), 'utf8');
+  assert.match(clientTools, /id: 'move',[\s\S]*?action: 'grab'[\s\S]*?id: 'slingshot',[\s\S]*?action: 'slingshot'[\s\S]*?id: 'punch',[\s\S]*?action: 'punch'[\s\S]*?id: 'heart',[\s\S]*?action: 'heart'/);
+  assert.match(renderer, /const desktopInteractionModes = window\.PetClientTools\.CLIENT_TOOLS\.map/);
   assert.match(renderer, /window\.addEventListener\('wheel',[\s\S]*?cycleDesktopInteractionMode/);
   assert.match(renderer, /isDefaultDesktopRemote\(remote\)/);
   assert.match(renderer, /activateDesktopInteraction\(event, remote\)/);

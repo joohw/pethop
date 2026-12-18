@@ -9,6 +9,8 @@
 ### Added
 
 - 新增 `CONTEXT.md`、`DESIGN.md`、`CONTRIBUTING.md`、`CHANGELOG.md` 和完善后的 `docs/README.md`。
+- 新增主进程 `ClientControlCenter` 统一客户端能力通道（`invoke / snapshot / subscribe`）、`src/client-tools.js` 客户端工具目录，以及只依赖该通道的 `HudModel` / `PetHudView`。
+- 新增 `AGENTS.md`：明确所有 UI 变更必须由人工在真实桌面环境验收，Agent 只负责代码、非交互式检查和自动化逻辑测试。
 
 ### Changed
 
@@ -16,6 +18,9 @@
 - `npm run dev` 启动 Vite 与 Electron 子进程时移除继承的 `ELECTRON_RUN_AS_NODE`，避免 Electron 被误作 Node 运行。
 - 统一领域模型：新增 `World` 显示拓扑与坐标抽象，将 `SceneCoordinator`/`GameRegistry`/`ScenePetRegistry`/`SceneAvatarBinding`/`RemoteScenePoseBuffer` 重命名为 `SceneRuntime`/`SceneRegistry`/`SceneCharacterRegistry`/`CharacterPoseBinding`/`RemoteCharacterPoseBuffer`，远程宠物表现层改为 `RemoteCharacterPresentationSystem`，并在 `CONTEXT.md` 中定义 World / Scene / Character / Pet / Actor / Replica / Presentation 的边界与代码映射。
 - `README.md` 新增领域模型说明，明确 World / Scene / Character 是项目自有抽象，不依赖 Godot、Unity 或 Unreal 运行时；Godot 风格仅用于场景图节点命名与 v5 宠物包碰撞模型。
+- 桌面主要控制入口改为屏幕底部居中的横向 HUD：可直接切换移动、弹弓、捶打、爱心工具，并展开控制中心完成宠物与显示器切换、进入管理中心各页面、退出房间、安装更新和退出应用。
+- 默认桌面滚轮工具顺序统一为“移动 / 弹弓 / 捶打 / 爱心”，默认工具由抓取更名为“移动”；工具状态通过统一客户端通道同步，受击与弹弓执行期间仍保持锁定。
+- `CONTEXT.md` 扩充 Client、ClientChannel、HUD、ClientTool 模型，明确 HUD 与客户端能力、场景状态之间的边界。
 
 ### Fixed
 
@@ -27,6 +32,7 @@
 
 ### Removed
 
+- 彻底移除 Electron `Tray`、托盘图标、托盘菜单、托盘悬浮提示和托盘双击弹弓入口；相关应用操作迁移到 HUD 控制中心与统一客户端通道。关闭透明覆盖层或选择 HUD“退出”现在直接结束应用。
 - 移除未获得再分发许可的“哆啦A梦”内置素材及其测试与文档引用，仅保留有授权的内置宠物。
 - 移除“跳跃模式”和“滑雪大冒险”小游戏实现、菜单入口、键盘/指针游戏输入、相关 preload/IPC、`planck` 依赖、测试与文档；桌面仅保留宠物互动与房间联机。
 

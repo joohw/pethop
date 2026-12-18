@@ -79,6 +79,26 @@ World（环境与坐标）
 **Interaction（互动）**:
 桌面层的公开动作消息，当前白名单为 `punch`、`heart`、`grab`、`slingshot`；由发送方发往目标 `Character` 的所有者，最终状态仍由所有者通过后续 `pet.snapshot` 发布。Interaction 不是 `SceneCommand`，也不创建共享场景会话。
 
+**Client（桌面客户端）**:
+运行在用户桌面上的本地客户端，拥有场景运行、输入、显示与一组应用级能力。场景内的宠物模拟由 `Scene` 负责；切换宠物与显示器、打开管理中心、退出房间、安装更新和退出应用等属于 `Client` 能力，不属于场景规则，也不属于 HUD。
+- 代码：`src/main.js` 持有应用级能力与权威客户端状态；`src/client-tools.js` 定义客户端工具目录；`src/renderer.js` 注册仅在渲染进程内可执行的工具 provider。
+- 避免：把客户端能力写进 `DefaultDesktopScene` 或 HUD 组件；把 HUD 当成状态所有者。
+
+**ClientChannel（客户端通道）**:
+HUD、调试控制台或未来原生 MVC 等交互入口与 `Client` 通信的唯一抽象：`invoke(method, payload)` 调用能力，`snapshot()` 读取当前客户端快照，`subscribe(listener)` 接收状态变化。命令统一返回 `{ ok, value }` 或 `{ ok: false, error }`；快照带单调递增的 `revision`，只描述状态，不携带 DOM、Canvas 或 Electron 对象。
+- 代码：主进程 `src/client-control.js` 的 `ClientControlCenter`；两个 preload 暴露的 `window.pethopClient`；当前能力名包括 `tools.activate`、`tools.cycle`、`pet.activate`、`display.activate`、`management.open`、`network.leave`、`update.install`、`app.quit`。
+- 避免：由 HUD 直接调用渲染函数、Electron API 或宠物方法；把 `ClientChannel` 当作网络协议。
+
+**HUD（抬头式交互入口）**:
+覆盖在桌面底部、由 `ClientChannel` 驱动的交互入口。当前实现是底部居中的横向工具栏加可展开控制中心，负责呈现快照、收集用户意图和维护少量纯视图状态；不拥有宠物、场景、网络或设置状态。未来可由独立窗口、控制台或原生 MVC 使用同一通道替换。
+- 代码：`src/hud-model.js` 的 `HudModel`（注入 `invoke / snapshot / subscribe` 客户端，维护面板开合、pending、notice 等视图状态）；`src/hud.js` 的 `PetHudView`（DOM 投影与点击映射）。
+- 避免：在 HUD 中直接修改宠物位置或工具状态；把 HUD 布局、样式或 DOM 结构放进客户端能力模型。
+
+**ClientTool（客户端工具）**:
+`Client` 提供给交互入口的一种操作模式，当前为 `move / slingshot / punch / heart`，分别映射到默认桌面场景既有互动动作 `grab / slingshot / punch / heart`。工具选择属于客户端输入意图，具体效果仍由 `DefaultDesktopScene`、状态机和角色物理产生。
+- 代码：`src/client-tools.js` 的 `CLIENT_TOOLS`；`src/renderer.js` 的 `handleClientProviderCommand` 与既有 `desktopInteractionModes`。
+- 避免：为 UI 工具另建一套场景规则或网络互动动作；把工具按钮状态当作场景状态。
+
 ## 代码命名映射
 
 | 模型概念 | 当前代码入口 | 说明 |
@@ -93,6 +113,10 @@ World（环境与坐标）
 | Presentation | `RemoteCharacterPresentationSystem`；`pet-canvas-renderer.js` | 插值与渲染投影 |
 | SceneCommand | `normalizeSceneInput`；`SceneCharacterRegistry.applyInput` | 通用结构化输入 |
 | Interaction | `PetNetworkManager.sendInteraction` / `validInteraction` | 桌面互动事件 |
+| Client | `src/main.js`；`src/client-control.js`；`src/client-tools.js` | 本地客户端与能力所有者 |
+| ClientChannel | `ClientControlCenter`；`window.pethopClient` | `invoke / snapshot / subscribe` 统一通道 |
+| HUD | `src/hud-model.js` → `HudModel`；`src/hud.js` → `PetHudView` | 只依赖客户端通道的交互入口与视图模型 |
+| ClientTool | `CLIENT_TOOLS`；`handleClientProviderCommand` | 客户端工具目录与渲染侧 provider |
 
 ## 兼容性边界
 

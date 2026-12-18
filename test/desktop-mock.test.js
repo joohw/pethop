@@ -21,7 +21,7 @@ test('desktop mock isolates its lock scope before requesting the Electron instan
 
 test('desktop mock runs the production renderer hidden without tray, updates, or local server', () => {
   assert.match(main, /if \(!desktopMock\) overlay\.showInactive\(\)/);
-  assert.match(main, /if \(!smokeTest && !desktopMock\) createTray\(\)/);
+  assert.doesNotMatch(main, /\bTray\b|createTray|trayMenuItems|refreshTrayMenu/);
   assert.match(main, /if \(!desktopMock\) maybeOfferDesktopUpdate\(\)/);
   assert.match(main, /if \(!smokeTest && !desktopMock\) \{[\s\S]*?networkManager\.startServer\(\)/);
   assert.match(main, /else if \(desktopMock\) \{[\s\S]*?networkManager\.connectRemoteServer/);

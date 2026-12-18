@@ -4,6 +4,7 @@
   const canvas = document.getElementById('world');
   const ctx = canvas.getContext('2d', { alpha: true });
   const hint = document.getElementById('hint');
+  const hudRoot = document.getElementById('hud-root');
   const sprite = new Image();
   sprite.src = '../assets/pet.png';
   const remoteFallbackSprite = createRemotePlaceholder();
@@ -150,6 +151,8 @@
   let petHovered = false;
   let petHoverStartedAt = 0;
   let updatePromptHovered = false;
+  let hudHovered = false;
+  let hudView = null;
   let remoteHovered = null;
   let networkSequence = 0;
   let receivedDesktopBounds = false;
@@ -166,13 +169,9 @@
   let releasedRemoteGrabPreview = null;
   const observedRemoteSlingshots = new Map();
   let pendingRemoteGrabSpace = null;
-  const desktopInteractionModes = [
-    { action: 'grab', label: '抓取', instruction: '按住拖动' },
-    { action: 'punch', label: '捶打', instruction: '左键锤一下' },
-    { action: 'heart', label: '爱心', instruction: '左键送爱心' },
-    { action: 'slingshot', label: '弹弓', instruction: '左键拖动瞄准' }
-  ];
+  const desktopInteractionModes = window.PetClientTools.CLIENT_TOOLS.map((tool) => ({ ...tool }));
   let desktopInteractionModeIndex = 0;
+  let lastReportedClientToolState = '';
   let interactionWheelDelta = 0;
   let interactionWheelResetTimer = null;
 
@@ -1232,6 +1231,24 @@
     canvas.style.width = `${window.innerWidth}px`;
     canvas.style.height = `${window.innerHeight}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    positionHud();
+  }
+
+  function positionHud() {
+    if (!hudView) return;
+    const display = selectedDisplay();
+    const movement = window.PetScreenSpace.movementBounds(display);
+    const workArea = display?.workArea;
+    const anchorArea = workArea && workArea.width > 0 && workArea.height > 0
+      ? workArea
+      : movement;
+    if (!anchorArea || !Number.isFinite(anchorArea.x) || !Number.isFinite(anchorArea.y) ||
+        !(anchorArea.width > 0) || !(anchorArea.height > 0)) return;
+    hudView.setAnchor(
+      anchorArea.x + anchorArea.width / 2,
+      anchorArea.y + anchorArea.height - 18,
+      anchorArea.width - 24
+    );
   }
 
   function resetSlingshot(showHelp = true) {
@@ -1360,7 +1377,16 @@
   }
 
   function hitTest(x, y) {
-    return updatePromptHitTest(x, y) || petHitTest(x, y) || Boolean(remoteCharacterAt(x, y));
+    return updatePromptHitTest(x, y) || hudHitTest(x, y) ||
+      petHitTest(x, y) || Boolean(remoteCharacterAt(x, y));
+  }
+
+  function hudHitTest(x, y) {
+    if (!hudRoot || desktopMockMode) return false;
+    const rect = hudRoot.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 &&
+      x >= rect.left && x <= rect.right &&
+      y >= rect.top && y <= rect.bottom;
   }
 
   function updatePromptHitTest(x, y) {
@@ -1420,6 +1446,33 @@
       cursorEnabled && !pointerMode && desktopMode?.action === 'slingshot'
     );
     root.classList.toggle('pet-cursor-default', exclusiveReaction);
+    reportClientToolState();
+  }
+
+  function activeDesktopTool() {
+    return desktopInteractionModes[desktopInteractionModeIndex] || desktopInteractionModes[0];
+  }
+
+  function reportClientToolState(force = false) {
+    if (typeof window.desktopPet?.reportClientToolState !== 'function') return;
+    const tool = activeDesktopTool();
+    const locked = isDesktopInteractionLocked();
+    const signature = `${tool.id}:${locked ? 1 : 0}`;
+    if (!force && signature === lastReportedClientToolState) return;
+    lastReportedClientToolState = signature;
+    window.desktopPet.reportClientToolState({ activeId: tool.id, locked });
+  }
+
+  function setDesktopInteractionModeById(toolId) {
+    const index = desktopInteractionModes.findIndex((tool) => tool.id === toolId);
+    if (index < 0) return false;
+    if (desktopInteractionModeIndex === index) return true;
+    desktopInteractionModeIndex = index;
+    interactionWheelDelta = 0;
+    if (interactionWheelResetTimer) clearTimeout(interactionWheelResetTimer);
+    interactionWheelResetTimer = null;
+    syncPetCursor();
+    return true;
   }
 
   function isDefaultDesktopRemote(remote) {
@@ -1445,6 +1498,7 @@
     if (interactionWheelResetTimer) clearTimeout(interactionWheelResetTimer);
     interactionWheelResetTimer = null;
     syncPetCursor();
+    reportClientToolState();
   }
 
   function cycleDesktopInteractionMode(direction) {
@@ -1452,6 +1506,7 @@
     desktopInteractionModeIndex =
       (desktopInteractionModeIndex + direction + count) % count;
     syncPetCursor();
+    reportClientToolState();
   }
 
   function activateDesktopInteraction(event, remote = null) {
@@ -1471,6 +1526,42 @@
     else applyLocalDesktopInteraction(mode.action, event.clientX, 'local');
     if (mode.action === 'heart') resetDesktopInteractionMode();
     return true;
+  }
+
+  function handleClientProviderCommand(method, payload = {}) {
+    if (method === 'tools.activate') {
+      const toolId = typeof payload?.toolId === 'string' ? payload.toolId : '';
+      if (!window.PetClientTools.isClientToolId(toolId)) {
+        throw new Error('未知的桌面工具');
+      }
+      if (isDesktopInteractionLocked()) {
+        throw new Error('当前互动尚未结束，暂时无法切换工具');
+      }
+      setDesktopInteractionModeById(toolId);
+      return {
+        activeId: activeDesktopTool().id,
+        locked: isDesktopInteractionLocked()
+      };
+    }
+    if (method === 'tools.cycle') {
+      if (isDesktopInteractionLocked()) {
+        throw new Error('当前互动尚未结束，暂时无法切换工具');
+      }
+      const direction = Number(payload?.direction) < 0 ? -1 : 1;
+      cycleDesktopInteractionMode(direction);
+      return {
+        activeId: activeDesktopTool().id,
+        locked: isDesktopInteractionLocked()
+      };
+    }
+    throw new Error(`不支持的桌面交互能力：${method}`);
+  }
+
+  function applyClientSnapshot(snapshot) {
+    const toolId = snapshot?.tools?.activeId;
+    if (typeof toolId !== 'string' || !window.PetClientTools.isClientToolId(toolId)) return;
+    if (activeDesktopTool().id === toolId) return;
+    setDesktopInteractionModeById(toolId);
   }
 
   function remoteGrabAnchorSpace(remote, anchorX, anchorY) {
@@ -1756,22 +1847,30 @@
       }
     }
     pointerMode = null;
-    setPetHovered(petHitTest(event.clientX, event.clientY));
+    setPetHovered(!hudHitTest(event.clientX, event.clientY) &&
+      petHitTest(event.clientX, event.clientY));
     if (petHovered) petHoverStartedAt = performance.now();
     syncPetCursor();
     setInteractive(hitTest(event.clientX, event.clientY));
   }
 
   window.addEventListener('mousemove', (event) => {
-    updatePromptHovered = updatePromptHitTest(event.clientX, event.clientY);
-    setPetHovered(petHitTest(event.clientX, event.clientY));
-    remoteHovered = remoteCharacterAt(event.clientX, event.clientY)?.petId || null;
+    hudHovered = hudHitTest(event.clientX, event.clientY);
+    updatePromptHovered = !hudHovered &&
+      updatePromptHitTest(event.clientX, event.clientY);
+    setPetHovered(!hudHovered && petHitTest(event.clientX, event.clientY));
+    remoteHovered = hudHovered
+      ? null
+      : (remoteCharacterAt(event.clientX, event.clientY)?.petId || null);
     if (pointerMode) updatePointer(event);
-    else setInteractive(updatePromptHovered || petHovered || Boolean(remoteHovered));
+    else setInteractive(
+      updatePromptHovered || hudHovered || petHovered || Boolean(remoteHovered)
+    );
     syncPetCursor();
   });
 
   window.addEventListener('wheel', (event) => {
+    if (hudHitTest(event.clientX, event.clientY)) return;
     const remote = remoteCharacterAt(event.clientX, event.clientY);
     const local = sceneRuntime.active?.sceneId === 'default' &&
       petHitTest(event.clientX, event.clientY);
@@ -1812,6 +1911,7 @@
   });
 
   window.addEventListener('mousedown', (event) => {
+    if (hudHitTest(event.clientX, event.clientY)) return;
     if (event.button === 0 && updatePromptHitTest(event.clientX, event.clientY)) {
       window.desktopPet.openDesktopUpdate();
       return;
@@ -1826,6 +1926,10 @@
   });
 
   window.addEventListener('contextmenu', (event) => {
+    if (hudHitTest(event.clientX, event.clientY)) {
+      event.preventDefault();
+      return;
+    }
     if (!hitTest(event.clientX, event.clientY)) return;
     event.preventDefault();
     const remote = remoteCharacterAt(event.clientX, event.clientY);
@@ -2515,6 +2619,9 @@
     window.__petDebug.collisionEngineSelfTestPassed = collisionEngineSelfTestPassed;
     window.__petDebug.petCollisionCount = canvasPhysics.collisionCount;
     window.__petDebug.desktopUpdatePromptVisible = Boolean(updatePromptBounds);
+    window.__petDebug.activeTool = activeDesktopTool().id;
+    window.__petDebug.toolLocked = isDesktopInteractionLocked();
+    reportClientToolState();
   }
 
   function drawDevelopmentDisplayBoundary() {
@@ -2622,6 +2729,22 @@
   window.desktopPet.onRemoteInteractionCommand(({ targetPetId, action }) => {
     window.desktopPet.sendInteraction(targetPetId, action);
   });
+
+  window.desktopPet.registerClientProvider(handleClientProviderCommand);
+  const clientChannel = window.pethopClient;
+  if (clientChannel && hudRoot) {
+    clientChannel.subscribe((snapshot) => applyClientSnapshot(snapshot));
+    clientChannel.snapshot().then(applyClientSnapshot).catch((error) => {
+      console.error(`CLIENT_SNAPSHOT_FAILED ${error.message}`);
+    });
+    const model = new window.PetHudModel.HudModel({ client: clientChannel });
+    hudView = new window.PetHud.PetHudView({ root: hudRoot, model });
+    positionHud();
+    model.start().catch((error) => {
+      console.error(`HUD_START_FAILED ${error.message}`);
+    });
+  }
+  reportClientToolState(true);
 
   window.addEventListener('resize', resize);
   resize();
