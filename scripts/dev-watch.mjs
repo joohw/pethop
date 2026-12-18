@@ -6,3 +6,8 @@ export function isElectronCodeFilename(filename) {
     !normalized.includes('/') &&
     ELECTRON_CODE_EXTENSION.test(normalized);
 }
+
+export function electronDevEnvironment(environment = process.env) {
+  const { ELECTRON_RUN_AS_NODE: _runAsNode, ...rest } = environment;
+  return rest;
+}
