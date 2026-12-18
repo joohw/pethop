@@ -4,6 +4,7 @@
   import SignOutIcon from 'phosphor-svelte/lib/SignOutIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { onMount } from 'svelte';
+  import { panelClient } from '../lib/panel-client';
   import { showToast } from '../lib/toast';
   import type {
     NetworkStatus,
@@ -13,7 +14,15 @@
   } from '../types';
 
   const developmentMode = import.meta.env.DEV;
-  let { mode }: { mode: 'lan' | 'petnet' } = $props();
+  let {
+    mode,
+    dialogPortalTarget = null,
+    onNavigate = (_panel: 'lan' | 'petnet') => {}
+  }: {
+    mode: 'lan' | 'petnet';
+    dialogPortalTarget?: Element | null;
+    onNavigate?: (panel: 'lan' | 'petnet') => void;
+  } = $props();
   let status = $state<NetworkStatus | null>(null);
   let lanAddress = $state('');
   let petnetAddress = $state('');
@@ -98,22 +107,24 @@
   }
 
   async function consumeRoomInvite() {
-    openRoomInvite(await window.pethopAdmin.consumeRoomInvite());
+    openRoomInvite(await panelClient.consumeRoomInvite());
   }
 
   onMount(() => {
-    const removeStatus = window.pethopAdmin.onNetworkStatus(acceptStatus);
+    const removeStatus = panelClient.onNetworkStatus(acceptStatus);
     let removeRoomInvite = () => {};
     if (mode === 'petnet') {
-      removeRoomInvite = window.pethopAdmin.onRoomInvite(() => {
+      removeRoomInvite = panelClient.onRoomInvite(() => {
         void consumeRoomInvite();
       });
       void consumeRoomInvite();
-      void window.pethopAdmin.getRecentPetnetRoom().then((value) => {
+      void panelClient.getRecentPetnetRoom().then((value) => {
         recentRoom = value;
       });
     }
-    void window.pethopAdmin.getNetworkStatus().then(acceptStatus);
+    void panelClient.getNetworkStatus().then((value) => {
+      if (value) acceptStatus(value);
+    });
     return () => {
       removeStatus();
       removeRoomInvite();
@@ -122,7 +133,7 @@
 
   async function toggleLanDiscovery(enabled: boolean) {
     togglingDiscovery = true;
-    const result = await window.pethopAdmin.setLanDiscoveryEnabled(enabled);
+    const result = await panelClient.setLanDiscoveryEnabled(enabled);
     togglingDiscovery = false;
     if (result.status) acceptStatus(result.status);
     if (!result.ok) showToast(result.error || '无法切换局域网发现', 'error');
@@ -133,7 +144,7 @@
     pendingAction = 'petnet-connect';
     const address = petnetAddress.trim();
     if (!address.includes('/v1/rooms/')) {
-      const lanResult = await window.pethopAdmin.connectLanUrl(address);
+      const lanResult = await panelClient.connectLanUrl(address);
       pendingAction = '';
       if (!lanResult.ok) {
         showToast(lanResult.error || '无法连接局域网服务器', 'error');
@@ -141,10 +152,10 @@
       }
       lanAddress = lanResult.url || address;
       showToast('已识别为局域网地址');
-      window.location.hash = '/lan';
+      onNavigate('lan');
       return;
     }
-    const result = await window.pethopAdmin.connectPetnetUrl(address);
+    const result = await panelClient.connectPetnetUrl(address);
     pendingAction = '';
     if (!result.ok) {
       showToast(result.error || '无法连接宠联网房间', 'error');
@@ -156,7 +167,7 @@
 
   async function disconnectPetnet() {
     pendingAction = 'petnet-disconnect';
-    const result = await window.pethopAdmin.disconnectPetnet();
+    const result = await panelClient.disconnectPetnet();
     pendingAction = '';
     if (!result.ok) {
       showToast(result.error || '无法退出宠联网房间', 'error');
@@ -168,7 +179,7 @@
 
   async function copyRoomInvite() {
     if (!currentRoom) return;
-    const result = await window.pethopAdmin.copyRoomInvite(currentRoom.roomId);
+    const result = await panelClient.copyRoomInvite(currentRoom.roomId);
     showToast(
       result.ok ? '邀请链接已复制' : result.error || '无法复制邀请链接',
       result.ok ? 'success' : 'error'
@@ -178,8 +189,8 @@
   async function togglePeer(userId: string, connected: boolean) {
     pendingPeer = userId;
     const result = connected
-      ? await window.pethopAdmin.disconnectLanPeer(userId)
-      : await window.pethopAdmin.connectLanPeer(userId);
+      ? await panelClient.disconnectLanPeer(userId)
+      : await panelClient.connectLanPeer(userId);
     pendingPeer = '';
     if (!result.ok) {
       showToast(result.error || (connected ? '无法断开设备' : '无法连接设备'), 'error');
@@ -189,7 +200,7 @@
   async function connectLanAddress(event: SubmitEvent) {
     event.preventDefault();
     pendingAction = 'lan-connect-url';
-    const result = await window.pethopAdmin.connectLanUrl(lanAddress);
+    const result = await panelClient.connectLanUrl(lanAddress);
     pendingAction = '';
     if (!result.ok) {
       showToast(result.error || '无法连接局域网服务器', 'error');
@@ -201,7 +212,7 @@
   async function disconnectLanAddress() {
     if (!manualLanConnection) return;
     pendingAction = 'lan-disconnect-url';
-    const result = await window.pethopAdmin.disconnectLanUrl(manualLanConnection.url);
+    const result = await panelClient.disconnectLanUrl(manualLanConnection.url);
     pendingAction = '';
     if (!result.ok) {
       showToast(result.error || '无法断开局域网服务器', 'error');
@@ -212,7 +223,7 @@
     event.preventDefault();
     pendingAction = 'create-room';
     createError = '';
-    const result = await window.pethopAdmin.createPetnetRoom({
+    const result = await panelClient.createPetnetRoom({
       password: createPassword || undefined
     });
     pendingAction = '';
@@ -242,7 +253,7 @@
     event.preventDefault();
     pendingAction = 'join-room';
     joinError = '';
-    const result = await window.pethopAdmin.joinPetnetRoom({
+    const result = await panelClient.joinPetnetRoom({
       roomId: joinRoomId,
       password: joinPassword || undefined
     });
@@ -271,7 +282,7 @@
   async function rejoinRecentRoom() {
     if (!recentRoom || petnetRoomVisible) return;
     pendingAction = 'rejoin-recent-room';
-    const result = await window.pethopAdmin.rejoinRecentPetnetRoom();
+    const result = await panelClient.rejoinRecentPetnetRoom();
     pendingAction = '';
     if (!result.ok || !result.value) {
       showToast(result.error || '无法再次加入最近房间', 'error');
@@ -283,7 +294,7 @@
   async function removeRoomPassword() {
     if (!currentRoom?.ownerToken) return;
     pendingAction = 'remove-password';
-    const result = await window.pethopAdmin.removePetnetRoomPassword({
+    const result = await panelClient.removePetnetRoomPassword({
       roomId: currentRoom.roomId,
       ownerToken: currentRoom.ownerToken
     });
@@ -557,7 +568,7 @@
             </Dialog.Trigger>
           </div>
 
-          <Dialog.Portal>
+          <Dialog.Portal to={dialogPortalTarget ?? undefined}>
             <Dialog.Overlay class="dialog-overlay" />
             <Dialog.Content
               class="dialog-content"
@@ -627,7 +638,7 @@
               </Dialog.Trigger>
             </div>
 
-            <Dialog.Portal>
+            <Dialog.Portal to={dialogPortalTarget ?? undefined}>
               <Dialog.Overlay class="dialog-overlay" />
               <Dialog.Content
                 class="dialog-content"

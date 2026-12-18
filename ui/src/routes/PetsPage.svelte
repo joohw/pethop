@@ -4,10 +4,11 @@
   import { onMount } from 'svelte';
   import PetPreview from '../components/PetPreview.svelte';
   import { headerAction, type HeaderAction } from '../lib/header-action';
-  import { petDetailPath } from '../lib/router';
+  import { panelClient } from '../lib/panel-client';
   import { showToast } from '../lib/toast';
   import type { PetEntry } from '../types';
 
+  let { onOpenPet = (_key: string) => {} }: { onOpenPet?: (key: string) => void } = $props();
   let pets = $state<PetEntry[]>([]);
   let loading = $state(true);
   let importing = $state(false);
@@ -34,12 +35,12 @@
 
   async function loadPets() {
     loading = true;
-    pets = await window.pethopAdmin.listPets();
+    pets = await panelClient.listPets();
     loading = false;
   }
 
   onMount(() => {
-    const removeChanged = window.pethopAdmin.onPetsChanged((value) => {
+    const removeChanged = panelClient.onPetsChanged((value) => {
       pets = value;
       loading = false;
     });
@@ -49,11 +50,11 @@
 
   async function importPet() {
     importing = true;
-    const result = await window.pethopAdmin.importPet();
+    const result = await panelClient.importPet();
     finishImport(result);
   }
 
-  function finishImport(result: Awaited<ReturnType<typeof window.pethopAdmin.importPet>>) {
+  function finishImport(result: Awaited<ReturnType<typeof panelClient.importPet>>) {
     importing = false;
     if (result.canceled) return;
     if (!result.ok) {
@@ -88,12 +89,12 @@
       return;
     }
     importing = true;
-    finishImport(await window.pethopAdmin.importPetFile(files[0]));
+    finishImport(await panelClient.importPetFile(files[0]));
   }
 
   async function activate(pet: PetEntry) {
     pendingKey = pet.key;
-    const result = await window.pethopAdmin.activatePet(pet.kind, pet.id);
+    const result = await panelClient.activatePet(pet.kind, pet.id);
     pendingKey = '';
     if (!result.ok) {
       showToast(result.error || '无法启用宠物', 'error');
@@ -106,7 +107,7 @@
   async function removePet(pet: PetEntry) {
     if (!confirm(`确定删除已安装宠物“${pet.name}”吗？此操作会删除本地宠物包文件。`)) return;
     pendingKey = pet.key;
-    const result = await window.pethopAdmin.removePet(pet.id);
+    const result = await panelClient.removePet(pet.id);
     pendingKey = '';
     if (!result.ok) {
       showToast(result.error || '无法删除宠物', 'error');
@@ -133,9 +134,14 @@
           onmouseenter={() => hoveredKey = pet.key}
           onmouseleave={() => hoveredKey = ''}
         >
-          <a class="pet-card-preview" href={`#${petDetailPath(pet.key)}`}>
+          <button
+            class="pet-card-preview"
+            type="button"
+            onclick={() => onOpenPet(pet.key)}
+            aria-label={`查看 ${pet.name} 的动作`}
+          >
             <PetPreview {pet} playing={hoveredKey === pet.key} />
-          </a>
+          </button>
           <div class="pet-card-copy">
             <div>
               <h3>{pet.name}</h3>
@@ -204,9 +210,14 @@
                 <TrashIcon size={16} weight="bold" aria-hidden="true" />
               </button>
             {/if}
-            <a class="pet-card-preview" href={`#${petDetailPath(pet.key)}`}>
+            <button
+              class="pet-card-preview"
+              type="button"
+              onclick={() => onOpenPet(pet.key)}
+              aria-label={`查看 ${pet.name} 的动作`}
+            >
               <PetPreview {pet} playing={hoveredKey === pet.key} />
-            </a>
+            </button>
             <div class="pet-card-copy">
               <div>
                 <h3>{pet.name}</h3>

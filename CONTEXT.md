@@ -80,19 +80,24 @@ World（环境与坐标）
 桌面层的公开动作消息，当前白名单为 `punch`、`heart`、`grab`、`slingshot`；由发送方发往目标 `Character` 的所有者，最终状态仍由所有者通过后续 `pet.snapshot` 发布。Interaction 不是 `SceneCommand`，也不创建共享场景会话。
 
 **Client（桌面客户端）**:
-运行在用户桌面上的本地客户端，拥有场景运行、输入、显示与一组应用级能力。场景内的宠物模拟由 `Scene` 负责；切换宠物与显示器、打开管理中心、退出房间、安装更新和退出应用等属于 `Client` 能力，不属于场景规则，也不属于 HUD。
+运行在用户桌面上的本地客户端，拥有场景运行、输入、显示与一组应用级能力。场景内的宠物模拟由 `Scene` 负责；切换宠物与显示器、管理宠物包、读写设置、连接/退出房间、安装更新和退出应用等属于 `Client` 能力，不属于场景规则，也不属于 HUD。
 - 代码：`src/main.js` 持有应用级能力与权威客户端状态；`src/client-tools.js` 定义客户端工具目录；`src/renderer.js` 注册仅在渲染进程内可执行的工具 provider。
 - 避免：把客户端能力写进 `DefaultDesktopScene` 或 HUD 组件；把 HUD 当成状态所有者。
 
 **ClientChannel（客户端通道）**:
-HUD、调试控制台或未来原生 MVC 等交互入口与 `Client` 通信的唯一抽象：`invoke(method, payload)` 调用能力，`snapshot()` 读取当前客户端快照，`subscribe(listener)` 接收状态变化。命令统一返回 `{ ok, value }` 或 `{ ok: false, error }`；快照带单调递增的 `revision`，只描述状态，不携带 DOM、Canvas 或 Electron 对象。
-- 代码：主进程 `src/client-control.js` 的 `ClientControlCenter`；两个 preload 暴露的 `window.pethopClient`；当前能力名包括 `tools.activate`、`tools.cycle`、`pet.activate`、`display.activate`、`management.open`、`network.leave`、`update.install`、`app.quit`。
+HUD、HUD 面板、调试控制台或未来原生 MVC 等交互入口与 `Client` 通信的唯一抽象：`invoke(method, payload)` 调用能力，`snapshot()` 读取当前客户端快照，`subscribe(listener)` 接收状态变化，`on(topic, callback)` 接收一次性客户端事件。命令统一返回 `{ ok, value }` 或 `{ ok: false, error }`；快照带单调递增的 `revision`，只描述状态，不携带 DOM、Canvas 或 Electron 对象。
+- 代码：主进程 `src/client-control.js` 的 `ClientControlCenter`；`src/preload.js` 暴露 `window.pethopClient`；当前能力覆盖工具（`tools.activate`、`tools.cycle`）、宠物（`pet.activate`、`pet.remove`、`pets.list`、`pets.import`、`pets.importFile`）、设置（`settings.get`、`settings.setAvoidSystemBars`）、显示（`display.activate`）、网络（`network.*`）、更新（`update.install`）和退出（`app.quit`）。事件主题包括 `hud.open-panel`、`network.status`、`network.room-invite` 和 `pets.changed`。
 - 避免：由 HUD 直接调用渲染函数、Electron API 或宠物方法；把 `ClientChannel` 当作网络协议。
 
 **HUD（抬头式交互入口）**:
-覆盖在桌面底部、由 `ClientChannel` 驱动的交互入口。当前实现是底部居中的横向工具栏加可展开控制中心，负责呈现快照、收集用户意图和维护少量纯视图状态；不拥有宠物、场景、网络或设置状态。未来可由独立窗口、控制台或原生 MVC 使用同一通道替换。
-- 代码：`src/hud-model.js` 的 `HudModel`（注入 `invoke / snapshot / subscribe` 客户端，维护面板开合、pending、notice 等视图状态）；`src/hud.js` 的 `PetHudView`（DOM 投影与点击映射）。
+覆盖在桌面底部、由 `ClientChannel` 驱动的常驻交互入口。当前实现是底部居中的横向工具栏加可展开控制中心，负责呈现快照、收集用户意图和维护少量纯视图状态；不拥有宠物、场景、网络或设置状态。应用只有一个透明覆盖层，不再创建独立管理窗口；桌面其他 UI 都是 HUD 按需打开的独立面板。未来可由独立窗口、控制台或原生 MVC 使用同一通道替换。
+- 代码：`src/hud-model.js` 的 `HudModel`（注入 `invoke / snapshot / subscribe / on` 客户端，维护面板开合、当前独立面板、pending、notice 等视图状态）；`src/hud.js` 的 `PetHudView`（DOM 投影与点击映射）；`src/hud-panel-host.js` 的 `HudPanelHost`（把独立面板挂载到 overlay 内的隔离层）。
 - 避免：在 HUD 中直接修改宠物位置或工具状态；把 HUD 布局、样式或 DOM 结构放进客户端能力模型。
+
+**HudPanel（HUD 独立面板）**:
+由 HUD 入口按需打开的单一功能 UI，例如设置、宠物属性、宠物包、宠联网或局域网连接。每个面板是独立、可关闭的 Svelte 组件树，运行在同一透明覆盖层的隔离 Shadow DOM 层中；通过 `panel-client` 适配 `ClientChannel`，不拥有自己的 Electron 窗口、侧栏、路由或主进程 IPC。
+- 代码：`ui/src/PanelApp.svelte`（单面板外壳与标题栏）；`ui/src/routes/` 下各功能组件；`ui/src/lib/panel-client.ts`（类型化的 `ClientChannel` 适配器）；`ui/src/hud-panels.ts`（Shadow DOM 挂载/卸载入口）。
+- 避免：恢复独立 `BrowserWindow`、侧栏导航或 Hash Router；在面板中绕过 `ClientChannel` 调用 `ipcRenderer` 或直接读写主进程状态。
 
 **ClientTool（客户端工具）**:
 `Client` 提供给交互入口的一种操作模式，当前为 `move / slingshot / punch / heart`，分别映射到默认桌面场景既有互动动作 `grab / slingshot / punch / heart`。工具选择属于客户端输入意图，具体效果仍由 `DefaultDesktopScene`、状态机和角色物理产生。
@@ -116,6 +121,7 @@ HUD、调试控制台或未来原生 MVC 等交互入口与 `Client` 通信的�
 | Client | `src/main.js`；`src/client-control.js`；`src/client-tools.js` | 本地客户端与能力所有者 |
 | ClientChannel | `ClientControlCenter`；`window.pethopClient` | `invoke / snapshot / subscribe` 统一通道 |
 | HUD | `src/hud-model.js` → `HudModel`；`src/hud.js` → `PetHudView` | 只依赖客户端通道的交互入口与视图模型 |
+| HudPanel | `src/hud-panel-host.js` → `HudPanelHost`；`ui/src/PanelApp.svelte`；`ui/src/hud-panels.ts` | 单一功能的独立 HUD 面板，无独立窗口/路由 |
 | ClientTool | `CLIENT_TOOLS`；`handleClientProviderCommand` | 客户端工具目录与渲染侧 provider |
 
 ## 兼容性边界

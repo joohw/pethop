@@ -112,6 +112,22 @@ html.pet-cursor-slingshot #world {
   visibility: visible;
 }
 
+#hud-panel-layer {
+  position: fixed;
+  z-index: 25;
+  display: block;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 140ms ease, visibility 140ms ease;
+}
+
+#hud-panel-layer.is-open {
+  pointer-events: auto;
+  visibility: visible;
+  opacity: 1;
+}
+
 #hud-root *,
 #hud-root *::before,
 #hud-root *::after {

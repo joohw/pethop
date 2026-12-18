@@ -23,36 +23,38 @@
 
 该实现用于可信局域网验证玩法。它不具备账号认证、访问控制、TLS、NAT 穿透、邀请撤销和服务端反作弊能力，因此不应直接把端口暴露到公网。
 
-Electron 主进程在初始化窗口和网络服务前获取单实例锁。后续启动不会创建第二套 HUD、窗口、WebSocket 监听或桌宠状态机；它只通知已有实例显示桌宠，若管理窗口已经打开则显示并聚焦该窗口。
+Electron 主进程在初始化窗口和网络服务前获取单实例锁。应用只维护一个透明覆盖层窗口；后续启动不会创建第二套 HUD、窗口、WebSocket 监听或桌宠状态机，只通知已有实例显示桌宠，并在有房间深链时直接在 HUD 中打开宠联网面板。
 
-开发用无 UI 客户端通过 `npm run mock:desktop` 启动同一个 Electron 入口，但在请求单实例锁前切换到按 mock ID 隔离的临时 `userData`。它保留正式 preload、隐藏的桌宠 renderer、状态机、Canvas 物理及网络发布路径，仅在主进程生命周期适配层禁用窗口显示、HUD 交互、管理中心、更新检查、本地中继和 UDP 发现，并主动连接指定 WebSocket。隐藏页面的 `requestAnimationFrame` 会被 Chromium 限频，因此无 UI 模式只为同一个 `CanvasRenderEngine` 注入 60 Hz timer 帧时钟，避免状态机、闲逛和远程弹弓物理变慢，不复制行为实现。这样远程拖拽和弹弓测试复用真实客户端代码；`scripts/mock-client.js` 仍保留为不运行 renderer 的协议级 Node 冒烟客户端。
+开发用无 UI 客户端通过 `npm run mock:desktop` 启动同一个 Electron 入口，但在请求单实例锁前切换到按 mock ID 隔离的临时 `userData`。它保留正式 preload、隐藏的桌宠 renderer、状态机、Canvas 物理及网络发布路径，仅在主进程生命周期适配层禁用窗口显示、HUD 交互、HUD 面板、更新检查、本地中继和 UDP 发现，并主动连接指定 WebSocket。隐藏页面的 `requestAnimationFrame` 会被 Chromium 限频，因此无 UI 模式只为同一个 `CanvasRenderEngine` 注入 60 Hz timer 帧时钟，避免状态机、闲逛和远程弹弓物理变慢，不复制行为实现。这样远程拖拽和弹弓测试复用真实客户端代码；`scripts/mock-client.js` 仍保留为不运行 renderer 的协议级 Node 冒烟客户端。
 
 ## 客户端通道与 HUD
 
-系统托盘已完全移除，HUD 是透明覆盖层内的主要交互入口。两者不互相拥有状态：切换宠物、显示器、打开管理中心、退出房间、安装更新、退出应用和选择交互工具都是 `Client` 能力；HUD 只是通过统一通道调用能力并渲染快照的入口。
+系统托盘与独立管理窗口都已完全移除。透明覆盖层窗口同时承载 Canvas 桌宠、底部 HUD 和按需打开的 HUD 独立面板；HUD 是主要交互入口。客户端能力、HUD 和面板互不拥有状态：切换宠物、显示器、管理宠物包、读写设置、连接/退出房间、安装更新、退出应用和选择交互工具都是 `Client` 能力；HUD 及各面板只是通过统一通道调用能力并渲染快照/局部视图的入口。
 
 - 主进程 `src/client-control.js` 的 `ClientControlCenter` 注册能力，统一返回 `{ ok, value }` 或 `{ ok: false, error }`，生成带递增 `revision` 的客户端快照并广播给已授权的 preload。
-- `src/preload.js` 和 `src/management-preload.js` 都暴露 `window.pethopClient`，提供 `invoke(method, payload)`、`snapshot()` 和 `subscribe(listener)`。HUD、调试控制台或未来的原生 MVC 只需实现这三个方法即可复用同一能力集。
+- 唯一 preload `src/preload.js` 暴露 `window.pethopClient`，提供 `invoke(method, payload)`、`snapshot()`、`subscribe(listener)`、`on(topic, callback)` 以及 `pathForFile(file)`。HUD、HUD 面板、调试控制台或未来的原生 MVC 只需依赖该通道即可复用同一能力集，不直接接触 Electron API。
 - 渲染进程专属的能力（当前为 `tools.activate`、`tools.cycle`）由主进程作为代理，把请求通过 preload 转给渲染侧注册的 provider；`ClientControlCenter` 不直接调用 Canvas 或状态机内部函数。
 - 工具目录位于 `src/client-tools.js`：`move / slingshot / punch / heart` 映射到既有桌面互动动作 `grab / slingshot / punch / heart`。工具选择是客户端输入意图，仍由默认桌面场景、状态机和物理产生实际效果。
-- HUD 拆为 `src/hud-model.js` 的 `HudModel` 与 `src/hud.js` 的 `PetHudView`：前者只持有客户端快照、面板开合、pending 和错误提示等视图状态，并只调用注入的客户端通道；后者只负责 DOM 投影和点击映射。HUD 不直接访问 Electron、Canvas 或渲染函数。
-- HUD 常驻选中显示器的底部居中位置（在 `workArea` 内避开任务栏和 Dock）。透明窗口默认保持点击穿透，只有鼠标移入 HUD 或宠物等可交互区域时才暂时接管点击；HUD 的悬停、工具切换和面板展开不触发宠物输入或滚轮切换。
+- 主进程通过 `client:event` 发布事件，当前主题包括 `hud.open-panel`、`network.status`、`network.room-invite`、`pets.changed`；`invoke` 成功后也会递增快照 `revision` 并广播。
+- HUD 拆为 `src/hud-model.js` 的 `HudModel` 与 `src/hud.js` 的 `PetHudView`：前者只持有客户端快照、控制中心开合、当前独立面板、pending 和错误提示等视图状态，并只调用注入的客户端通道；后者只负责 DOM 投影和点击映射。HUD 不直接访问 Electron、Canvas 或渲染函数。
+- HUD 常驻选中显示器的底部居中位置（在 `workArea` 内避开任务栏和 Dock）。透明窗口默认保持点击穿透，只有鼠标移入 HUD、已打开面板或宠物等可交互区域时才暂时接管点击；HUD 的悬停、工具切换和面板展开不触发宠物输入或滚轮切换。
 - 系统托盘 API 已从主进程移除。关闭透明覆盖层或选择 HUD 的“退出”都会结束应用；旧的“隐藏桌宠后从托盘恢复”路径不再存在。
 
-## 管理中心
+## HUD 独立面板
 
-桌宠透明覆盖层继续使用 `src/index.html` 和原生 Canvas，不参与管理界面的路由或构建。独立的管理窗口由 `src/main.js` 创建，并使用 `src/management-preload.js` 暴露经过白名单约束的网络与宠物包 IPC。
+桌宠透明覆盖层继续使用 `src/index.html` 和原生 Canvas。所有非桌宠 UI 都是同一个覆盖层内的 HUD 独立面板，而不是独立 `BrowserWindow`、侧栏应用或 Hash Router 页面；因此不存在 `managementWindow` 或 `management-preload.js`。
 
-管理界面位于 `ui/`，使用 Svelte 5、Vite 和 TypeScript，构建产物写入 `ui-dist/`。生产环境从本地构建产物加载；`npm run dev` 只启动 Vite 和 Electron，并连接 `https://api.pet-hop.online` 控制面。Cloudflare Worker 把房间路由到对应的 Durable Object，并通过兼容的绝对 WebSocket 地址隐藏服务端拓扑，桌面端不保存节点目录。Node.js 控制面与房间节点仅用于本地协议互操作测试。管理界面使用 Vite HMR；只有 `src/` 顶层的主进程、preload、桌宠 renderer、HTML 或 CSS 代码变化时才自动重启 Electron，资源、配置和运行时缓存变化不会触发重启。当前使用 Hash Router，以确保打包后的 `file://` 页面无需额外服务器也能直接访问：
+面板源码位于 `ui/`，使用 Svelte 5、Vite 和 TypeScript，构建为单个自包含的 `PetHudPanels` IIFE 包 `ui-dist/hud-panels.js`；面板 CSS 以 `?inline` 方式注入 Shadow DOM，不需要额外样式文件或 `file://` 样式请求。`src/index.html` 在覆盖层内加载该产物；`HudPanelHost` 在 `#hud-panel-layer` 的 Shadow DOM 中挂载 `PanelApp`，按当前面板 id 渲染独立功能组件。`src/hud-panels.ts` 只导出 `open / close / activePanelLayer`，不假定宿主是 Electron 窗口。
 
-- `#/petnet`：宠联网临时房间的创建、加入和连接状态；完整房间 WebSocket 地址直连入口仅在开发模式显示。
-- `#/lan`：局域网发现与附近设备连接。
-- `#/pet`：显示名称以及未来成长系统的页面入口。
-- `#/pets`：宠物包列表、导入、启用和删除。
-- `#/pets/:key`：单个宠物包详情。
-- `#/settings`：应用信息和后续设置入口。
+- `petnet`：宠联网临时房间的创建、加入和连接状态；完整房间 WebSocket 地址直连入口仅在开发模式显示。
+- `lan`：局域网发现、附近设备连接与手动连接。
+- `pet`：显示名称与未来成长系统入口。
+- `pets`：宠物包列表、导入、启用、删除和独立详情视图；详情返回只切换该面板内部视图，不改变应用路由。
+- `settings`：应用设置与版本信息。
 
-主进程仍是文件系统、宠物包安装和网络生命周期的唯一所有者。启动时由 `src/built-in-pets.js` 扫描 `assets/pets` 下每个直接子目录中的唯一 `.pet.json`，以 manifest 的 `id` 和 `name` 自动建立内置宠物目录；`orange-owl` 必须存在并保持默认回退。管理 renderer 不直接访问 Node API，不读取任意路径，也不能删除内置宠物或当前正在使用的宠物。
+每个功能面板通过 `ui/src/lib/panel-client.ts` 的类型化适配器调用 `window.pethopClient`；面板组件不读取 Node API、不直接访问任意路径，也不维护自己的主进程 IPC 通道。`PanelApp` 仅提供当前单面板的标题、关闭按钮、滚动条、header action 和 toast，不提供跨面板导航壳。
+
+`npm run dev` 先以 Vite build watch 生成面板产物，再启动 Electron；`ui/` 产物变化和 `src/` 顶层代码变化都会触发 Electron 重启。`npm run dev:ui` 只监听面板构建。主进程仍是文件系统、宠物包安装和网络生命周期的唯一所有者。启动时由 `src/built-in-pets.js` 扫描 `assets/pets` 下每个直接子目录中的唯一 `.pet.json`，以 manifest 的 `id` 和 `name` 自动建立内置宠物目录；`orange-owl` 必须存在并保持默认回退。面板 renderer 不直接访问 Node API，不读取任意路径，也不能删除内置宠物或当前正在使用的宠物。
 
 ## renderer 内部引擎分层
 
@@ -74,7 +76,7 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。后�
 - `engine/network/multiplayer-playback.js` 保留通用快照时间轴与抖动缓冲实现，供协议兼容测试和未来场景使用；当前桌面客户端不启动多人 authority 时间轴。
 - `engine/player/presentation.js` 把统一的 actor `pose.transform + state` 投影为只读展示 entity，供协议兼容和未来场景使用。
 - `engine/scene/runtime.js` 的顶层 `SceneRuntime` 负责活动场景、`SceneContext` 生命周期和默认桌面场景的 update/draw/input 转发；`SceneRegistry` 注册场景定义，`SceneCharacterRegistry` 管理场景角色，`CharacterPoseBinding` 绑定角色姿态，`RemoteCharacterPoseBuffer` 缓存远程角色姿态；保留会话与 authority policy 数据结构以兼容协议。它不持有 Canvas、插值算法或具体物理引擎。
-- 统一的领域模型（World、Scene、SceneDefinition、Character、Pet、Actor、Replica、Presentation、SceneCommand）及其代码映射见 [CONTEXT.md](../CONTEXT.md)。
+- 统一的领域模型（World、Scene、SceneDefinition、Character、Pet、Actor、Replica、Presentation、SceneCommand、Client、ClientChannel、HUD、HudPanel）及其代码映射见 [CONTEXT.md](../CONTEXT.md)。
 
 跨场景系统必须在引擎公共 update 阶段推进，例如远程宠物插值和远程拖拽预览不能塞进默认桌面物理 tick。场景分支只负责合成与发布策略，不拥有桌面物理和协议解析。
 

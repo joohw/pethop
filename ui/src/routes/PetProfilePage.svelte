@@ -1,6 +1,7 @@
 <script lang="ts">
   import FloppyDiskIcon from 'phosphor-svelte/lib/FloppyDiskIcon';
   import { onMount } from 'svelte';
+  import { panelClient } from '../lib/panel-client';
   import { showToast } from '../lib/toast';
   import type { NetworkStatus } from '../types';
 
@@ -16,15 +17,17 @@
   }
 
   onMount(() => {
-    const removeStatus = window.pethopAdmin.onNetworkStatus(acceptStatus);
-    void window.pethopAdmin.getNetworkStatus().then(acceptStatus);
+    const removeStatus = panelClient.onNetworkStatus(acceptStatus);
+    void panelClient.getNetworkStatus().then((value) => {
+      if (value) acceptStatus(value);
+    });
     return removeStatus;
   });
 
   async function saveDisplayName(event: SubmitEvent) {
     event.preventDefault();
     savingName = true;
-    const result = await window.pethopAdmin.setDisplayName(displayName);
+    const result = await panelClient.setDisplayName(displayName);
     savingName = false;
     if (!result.ok) {
       showToast(result.error || '无法保存显示名称', 'error');

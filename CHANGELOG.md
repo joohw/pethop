@@ -15,12 +15,14 @@
 ### Changed
 
 - 文档统一按 `dev` 日常开发、`main` 主线发布的模型维护，并补充 PR 检查清单和文档索引。
-- `npm run dev` 启动 Vite 与 Electron 子进程时移除继承的 `ELECTRON_RUN_AS_NODE`，避免 Electron 被误作 Node 运行。
+- `npm run dev` 改为先以 watch 模式构建 HUD 面板产物，再启动 Electron；启动子进程时移除继承的 `ELECTRON_RUN_AS_NODE`，避免 Electron 被误作 Node 运行。`npm run dev:ui` 只运行面板构建监听。
 - 统一领域模型：新增 `World` 显示拓扑与坐标抽象，将 `SceneCoordinator`/`GameRegistry`/`ScenePetRegistry`/`SceneAvatarBinding`/`RemoteScenePoseBuffer` 重命名为 `SceneRuntime`/`SceneRegistry`/`SceneCharacterRegistry`/`CharacterPoseBinding`/`RemoteCharacterPoseBuffer`，远程宠物表现层改为 `RemoteCharacterPresentationSystem`，并在 `CONTEXT.md` 中定义 World / Scene / Character / Pet / Actor / Replica / Presentation 的边界与代码映射。
 - `README.md` 新增领域模型说明，明确 World / Scene / Character 是项目自有抽象，不依赖 Godot、Unity 或 Unreal 运行时；Godot 风格仅用于场景图节点命名与 v5 宠物包碰撞模型。
-- 桌面主要控制入口改为屏幕底部居中的横向 HUD：可直接切换移动、弹弓、捶打、爱心工具，并展开控制中心完成宠物与显示器切换、进入管理中心各页面、退出房间、安装更新和退出应用。
+- 桌面主要控制入口改为屏幕底部居中的横向 HUD：可直接切换移动、弹弓、捶打、爱心工具，并展开控制中心完成宠物与显示器切换、打开各独立功能面板、退出房间、安装更新和退出应用。
 - 默认桌面滚轮工具顺序统一为“移动 / 弹弓 / 捶打 / 爱心”，默认工具由抓取更名为“移动”；工具状态通过统一客户端通道同步，受击与弹弓执行期间仍保持锁定。
 - `CONTEXT.md` 扩充 Client、ClientChannel、HUD、ClientTool 模型，明确 HUD 与客户端能力、场景状态之间的边界。
+- 彻底移除独立设置/管理中心窗口 `managementWindow`、侧栏应用壳、Hash Router 和 `src/management-preload.js`；设置、宠物属性、宠物包、宠联网和局域网连接改为 HUD 内按需打开的独立 Shadow DOM 面板，统一通过 `window.pethopClient`（`invoke / snapshot / subscribe / on`）访问主进程能力。
+- `CONTEXT.md` 增加 `HudPanel` 模型；`ui/` 生产产物改为自包含的 `ui-dist/hud-panels.js`（内联面板样式），由 `HudPanelHost` 挂载到同一个透明覆盖层。
 
 ### Fixed
 
@@ -33,6 +35,7 @@
 ### Removed
 
 - 彻底移除 Electron `Tray`、托盘图标、托盘菜单、托盘悬浮提示和托盘双击弹弓入口；相关应用操作迁移到 HUD 控制中心与统一客户端通道。关闭透明覆盖层或选择 HUD“退出”现在直接结束应用。
+- 移除独立 `managementWindow`、`management-preload.js`、`ui/index.html`、`ui/src/App.svelte`、`ui/src/main.ts` 和 Hash Router；不再保留独立管理中心/设置窗口。
 - 移除未获得再分发许可的“哆啦A梦”内置素材及其测试与文档引用，仅保留有授权的内置宠物。
 - 移除“跳跃模式”和“滑雪大冒险”小游戏实现、菜单入口、键盘/指针游戏输入、相关 preload/IPC、`planck` 依赖、测试与文档；桌面仅保留宠物互动与房间联机。
 

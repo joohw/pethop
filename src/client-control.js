@@ -14,6 +14,7 @@ class ClientControlCenter {
     this.revision = Number.isInteger(revision) && revision >= 0 ? revision : 0;
     this.handlers = new Map();
     this.listeners = new Set();
+    this.eventListeners = new Set();
   }
 
   register(method, handler) {
@@ -77,6 +78,31 @@ class ClientControlCenter {
     }
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  onEvent(listener) {
+    if (typeof listener !== 'function') {
+      throw new TypeError('Client event subscriber must be a function');
+    }
+    this.eventListeners.add(listener);
+    return () => this.eventListeners.delete(listener);
+  }
+
+  publishEvent(topic, payload = null) {
+    if (typeof topic !== 'string' || !topic ||
+        !/^[a-z][a-zA-Z0-9]*(?:\.[a-zA-Z][a-zA-Z0-9-]*)*$/.test(topic) ||
+        topic.length > 64) {
+      throw new TypeError('Client event topic is invalid');
+    }
+    const event = { topic, payload: cloneSnapshot(payload) };
+    for (const listener of [...this.eventListeners]) {
+      try {
+        listener(event);
+      } catch (error) {
+        console.error(`CLIENT_EVENT_SUBSCRIBER_FAILED ${error.message}`);
+      }
+    }
+    return event;
   }
 }
 

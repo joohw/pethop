@@ -5,6 +5,7 @@
   const ctx = canvas.getContext('2d', { alpha: true });
   const hint = document.getElementById('hint');
   const hudRoot = document.getElementById('hud-root');
+  const hudPanelLayer = document.getElementById('hud-panel-layer');
   const sprite = new Image();
   sprite.src = '../assets/pet.png';
   const remoteFallbackSprite = createRemotePlaceholder();
@@ -153,6 +154,8 @@
   let updatePromptHovered = false;
   let hudHovered = false;
   let hudView = null;
+  let hudModel = null;
+  let hudPanelHost = null;
   let remoteHovered = null;
   let networkSequence = 0;
   let receivedDesktopBounds = false;
@@ -1235,7 +1238,6 @@
   }
 
   function positionHud() {
-    if (!hudView) return;
     const display = selectedDisplay();
     const movement = window.PetScreenSpace.movementBounds(display);
     const workArea = display?.workArea;
@@ -1244,11 +1246,19 @@
       : movement;
     if (!anchorArea || !Number.isFinite(anchorArea.x) || !Number.isFinite(anchorArea.y) ||
         !(anchorArea.width > 0) || !(anchorArea.height > 0)) return;
-    hudView.setAnchor(
-      anchorArea.x + anchorArea.width / 2,
-      anchorArea.y + anchorArea.height - 18,
-      anchorArea.width - 24
-    );
+    if (hudPanelLayer) {
+      hudPanelLayer.style.left = `${anchorArea.x}px`;
+      hudPanelLayer.style.top = `${anchorArea.y}px`;
+      hudPanelLayer.style.width = `${anchorArea.width}px`;
+      hudPanelLayer.style.height = `${Math.max(0, anchorArea.height - 86)}px`;
+    }
+    if (hudView) {
+      hudView.setAnchor(
+        anchorArea.x + anchorArea.width / 2,
+        anchorArea.y + anchorArea.height - 18,
+        anchorArea.width - 24
+      );
+    }
   }
 
   function resetSlingshot(showHelp = true) {
@@ -1383,10 +1393,16 @@
 
   function hudHitTest(x, y) {
     if (!hudRoot || desktopMockMode) return false;
-    const rect = hudRoot.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0 &&
-      x >= rect.left && x <= rect.right &&
-      y >= rect.top && y <= rect.bottom;
+    const within = (element) => {
+      if (!element) return false;
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 &&
+        x >= rect.left && x <= rect.right &&
+        y >= rect.top && y <= rect.bottom;
+    };
+    if (within(hudRoot)) return true;
+    return Boolean(hudPanelLayer?.classList.contains('is-open') &&
+      within(hudPanelLayer));
   }
 
   function updatePromptHitTest(x, y) {
@@ -1893,6 +1909,7 @@
   }, { passive: false });
 
   window.addEventListener('dragover', (event) => {
+    if (hudHitTest(event.clientX, event.clientY)) return;
     if (!fileDrag(event)) return;
     event.preventDefault();
     const overPet = petHitTest(event.clientX, event.clientY);
@@ -1906,6 +1923,7 @@
   });
 
   window.addEventListener('drop', (event) => {
+    if (hudHitTest(event.clientX, event.clientY)) return;
     if (!fileDrag(event)) return;
     void replacePetFromDrop(event);
   });
@@ -1913,7 +1931,7 @@
   window.addEventListener('mousedown', (event) => {
     if (hudHitTest(event.clientX, event.clientY)) return;
     if (event.button === 0 && updatePromptHitTest(event.clientX, event.clientY)) {
-      window.desktopPet.openDesktopUpdate();
+      void hudModel?.installUpdate();
       return;
     }
     if (event.button !== 0 || !hitTest(event.clientX, event.clientY)) return;
@@ -1927,6 +1945,10 @@
 
   window.addEventListener('contextmenu', (event) => {
     if (hudHitTest(event.clientX, event.clientY)) {
+      const origin = typeof event.composedPath === 'function'
+        ? event.composedPath()[0]
+        : null;
+      if (origin?.matches?.('input, textarea, [contenteditable="true"]')) return;
       event.preventDefault();
       return;
     }
@@ -1942,6 +1964,12 @@
   });
 
   window.addEventListener('keydown', (event) => {
+    if (event.code === 'Escape' && !event.defaultPrevented &&
+        hudModel?.view.activePanel) {
+      event.preventDefault();
+      hudModel.closePanel();
+      return;
+    }
     if (event.code === 'Escape' && slingshotActive) {
       event.preventDefault();
       cancelSlingshot();
@@ -2737,10 +2765,16 @@
     clientChannel.snapshot().then(applyClientSnapshot).catch((error) => {
       console.error(`CLIENT_SNAPSHOT_FAILED ${error.message}`);
     });
-    const model = new window.PetHudModel.HudModel({ client: clientChannel });
-    hudView = new window.PetHud.PetHudView({ root: hudRoot, model });
+    hudModel = new window.PetHudModel.HudModel({ client: clientChannel });
+    hudView = new window.PetHud.PetHudView({ root: hudRoot, model: hudModel });
     positionHud();
-    model.start().catch((error) => {
+    if (hudPanelLayer) {
+      hudPanelHost = new window.PetHudPanelHost.HudPanelHost({
+        root: hudPanelLayer,
+        model: hudModel
+      });
+    }
+    hudModel.start().catch((error) => {
       console.error(`HUD_START_FAILED ${error.message}`);
     });
   }

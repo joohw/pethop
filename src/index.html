@@ -9,11 +9,14 @@
   <body>
     <canvas id="world"></canvas>
     <div id="hint">弹弓：向后拖动宠物瞄准 · 松开发射 · Esc 取消</div>
+    <div id="hud-panel-layer" aria-hidden="true"></div>
     <div id="hud-root"></div>
     <script src="screen-space.js"></script>
     <script src="client-tools.js"></script>
     <script src="hud-model.js"></script>
     <script src="hud.js"></script>
+    <script src="hud-panel-host.js"></script>
+    <script src="../ui-dist/hud-panels.js"></script>
     <script src="pet-state-model.js"></script>
     <script src="pet-state-profile.js"></script>
     <script src="engine/scene/graph.js"></script>

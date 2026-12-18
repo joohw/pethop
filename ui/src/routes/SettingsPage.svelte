@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { panelClient } from '../lib/panel-client';
   import { showToast } from '../lib/toast';
 
   let { version }: { version: string } = $props();
@@ -8,7 +9,7 @@
   let savingSystemBars = $state(false);
 
   onMount(() => {
-    void window.pethopAdmin.getAppSettings().then((settings) => {
+    void panelClient.getAppSettings().then((settings) => {
       avoidSystemBars = settings.avoidSystemBars;
       loadingSettings = false;
     });
@@ -18,7 +19,7 @@
     savingSystemBars = true;
     const previousValue = avoidSystemBars;
     avoidSystemBars = enabled;
-    const result = await window.pethopAdmin.setAvoidSystemBars(enabled);
+    const result = await panelClient.setAvoidSystemBars(enabled);
     savingSystemBars = false;
     if (!result.ok) {
       avoidSystemBars = previousValue;

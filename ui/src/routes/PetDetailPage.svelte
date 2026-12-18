@@ -4,6 +4,7 @@
   import TrashIcon from 'phosphor-svelte/lib/TrashIcon';
   import { onMount } from 'svelte';
   import PetPreview from '../components/PetPreview.svelte';
+  import { panelClient } from '../lib/panel-client';
   import { showToast } from '../lib/toast';
   import type { PetEntry } from '../types';
 
@@ -32,7 +33,15 @@
     return animationTitles[name] || name.replaceAll('-', ' ');
   }
 
-  let { petKey }: { petKey: string } = $props();
+  let {
+    petKey,
+    onBack = () => {},
+    onRemoved = () => {}
+  }: {
+    petKey: string;
+    onBack?: () => void;
+    onRemoved?: () => void;
+  } = $props();
   let pet = $state<PetEntry | null>(null);
   let loading = $state(true);
   let pending = $state(false);
@@ -40,13 +49,13 @@
 
   async function loadPet() {
     loading = true;
-    const pets = await window.pethopAdmin.listPets();
+    const pets = await panelClient.listPets();
     pet = pets.find((entry) => entry.key === petKey) || null;
     loading = false;
   }
 
   onMount(() => {
-    const removeChanged = window.pethopAdmin.onPetsChanged((pets) => {
+    const removeChanged = panelClient.onPetsChanged((pets) => {
       pet = pets.find((entry) => entry.key === petKey) || null;
     });
     void loadPet();
@@ -56,7 +65,7 @@
   async function activate() {
     if (!pet) return;
     pending = true;
-    const result = await window.pethopAdmin.activatePet(pet.kind, pet.id);
+    const result = await panelClient.activatePet(pet.kind, pet.id);
     pending = false;
     if (!result.ok) {
       showToast(result.error || '无法启用宠物', 'error');
@@ -69,20 +78,20 @@
     if (!pet || !pet.removable) return;
     if (!confirm(`确定删除“${pet.name}”吗？`)) return;
     pending = true;
-    const result = await window.pethopAdmin.removePet(pet.id);
+    const result = await panelClient.removePet(pet.id);
     pending = false;
     if (!result.ok) {
       showToast(result.error || '无法删除宠物', 'error');
       return;
     }
-    window.location.hash = '/pets';
+    onRemoved();
   }
 </script>
 
-<a class="back-link" href="#/pets">
+<button class="back-link" type="button" onclick={onBack}>
   <ArrowLeftIcon size={15} weight="bold" aria-hidden="true" />
   返回宠物
-</a>
+</button>
 
 {#if loading}
   <div class="loading-state">正在加载宠物详情…</div>

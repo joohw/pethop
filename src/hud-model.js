@@ -52,6 +52,12 @@
     return { ok: false, error: '客户端返回了无效结果' };
   }
 
+  const PANEL_IDS = Object.freeze(['petnet', 'lan', 'pet', 'pets', 'settings']);
+
+  function isPanelId(value) {
+    return typeof value === 'string' && PANEL_IDS.includes(value);
+  }
+
   /**
    * Surface model for the HUD. It knows only the client channel contract
    * (invoke / snapshot / subscribe) and its own transient view state.
@@ -67,10 +73,12 @@
       this.snapshot = normalizeSnapshot(null);
       this.ready = false;
       this.panelOpen = false;
+      this.activePanel = null;
       this.pending = new Set();
       this.notice = null;
       this.listeners = new Set();
       this.unsubscribe = null;
+      this.unsubscribeOpenPanel = null;
       this.started = false;
       this.disposed = false;
     }
@@ -80,6 +88,7 @@
         ready: this.ready,
         snapshot: this.snapshot,
         panelOpen: this.panelOpen,
+        activePanel: this.activePanel,
         pending: [...this.pending],
         busy: this.pending.size > 0,
         notice: this.notice
@@ -112,6 +121,14 @@
         this.applySnapshot(snapshot);
       });
       this.unsubscribe = typeof unsubscribe === 'function' ? unsubscribe : null;
+      if (typeof this.client.on === 'function') {
+        const unsubscribeOpenPanel = this.client.on('hud.open-panel', (payload) => {
+          if (isPanelId(payload?.panel)) this.openPanel(payload.panel);
+        });
+        this.unsubscribeOpenPanel = typeof unsubscribeOpenPanel === 'function'
+          ? unsubscribeOpenPanel
+          : null;
+      }
       const snapshot = await this.client.snapshot();
       this.applySnapshot(snapshot);
       return this;
@@ -128,13 +145,30 @@
 
     setPanelOpen(open) {
       const next = Boolean(open);
-      if (this.panelOpen === next) return;
+      if (this.panelOpen === next && (!next || !this.activePanel)) return;
+      if (next) this.activePanel = null;
       this.panelOpen = next;
       this.emit();
     }
 
     togglePanel() {
       this.setPanelOpen(!this.panelOpen);
+    }
+
+    openPanel(panelId) {
+      if (!isPanelId(panelId) || this.disposed) return false;
+      const changed = this.activePanel !== panelId || this.panelOpen;
+      this.activePanel = panelId;
+      this.panelOpen = false;
+      this.notice = null;
+      if (changed) this.emit();
+      return true;
+    }
+
+    closePanel() {
+      if (!this.activePanel) return;
+      this.activePanel = null;
+      this.emit();
     }
 
     clearNotice() {
@@ -185,12 +219,6 @@
       return result;
     }
 
-    async openManagement(route) {
-      const result = await this.run('management.open', { route }, { key: 'management.open' });
-      if (result.ok && this.panelOpen) this.setPanelOpen(false);
-      return result;
-    }
-
     async leaveRoom() {
       return this.run('network.leave', {}, { key: 'network.leave' });
     }
@@ -208,10 +236,12 @@
       this.disposed = true;
       if (this.unsubscribe) this.unsubscribe();
       this.unsubscribe = null;
+      if (this.unsubscribeOpenPanel) this.unsubscribeOpenPanel();
+      this.unsubscribeOpenPanel = null;
       this.listeners.clear();
       this.pending.clear();
     }
   }
 
-  return { HudModel, normalizeSnapshot };
+  return { HudModel, normalizeSnapshot, PANEL_IDS, isPanelId };
 });

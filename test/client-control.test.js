@@ -107,3 +107,26 @@ test('subscriber failures do not break client publication', async () => {
   }
   assert.equal(received.length, 1);
 });
+
+test('client control publishes topic events to isolated subscribers', () => {
+  const center = new ClientControlCenter({ getSnapshot: () => ({ version: '1.0.0' }) });
+  const received = [];
+  const remove = center.onEvent((event) => received.push(event));
+  const originalError = console.error;
+  console.error = () => {};
+  let payload;
+  try {
+    center.onEvent(() => { throw new Error('bad event view'); });
+    payload = { panel: 'pets' };
+    center.publishEvent('hud.open-panel', payload);
+    payload.panel = 'settings';
+  } finally {
+    console.error = originalError;
+  }
+  assert.deepEqual(received, [{ topic: 'hud.open-panel', payload: { panel: 'pets' } }]);
+  assert.notStrictEqual(received[0].payload, payload);
+  assert.throws(() => center.publishEvent('bad topic', {}), /topic is invalid/);
+  remove();
+  center.publishEvent('hud.open-panel', { panel: 'lan' });
+  assert.equal(received.length, 1);
+});

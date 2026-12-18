@@ -62,7 +62,7 @@ sequenceDiagram
     H-->>R: pet.remove
 ```
 
-入站连接必须先发送有效 `hello`。无身份的连接发送其他消息会被忽略；协议版本或必要身份字段错误的 `hello` 会以关闭码 `1008` 和原因 `invalid-hello` 断开。桌面客户端收到该关闭原因后将它视为不可重试的通信协议不兼容错误，在管理中心提示用户让两端使用相同 `PROTOCOL_VERSION`；`package.json` 的应用补丁版本不参与握手校验。
+入站连接必须先发送有效 `hello`。无身份的连接发送其他消息会被忽略；协议版本或必要身份字段错误的 `hello` 会以关闭码 `1008` 和原因 `invalid-hello` 断开。桌面客户端收到该关闭原因后将它视为不可重试的通信协议不兼容错误，在 HUD 网络面板提示用户让两端使用相同 `PROTOCOL_VERSION`；`package.json` 的应用补丁版本不参与握手校验。
 
 WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；心跳不新增 JSON 外层消息类型，也不改变协议版本。桌面端的宠联网和局域网出站连接共用同一个内存连接会话与退避重连流程：局域网自动发现连接优先采用最近广播的地址，局域网手动连接与无密码宠联网房间复用原地址，带密码房间重新签发票据；主动退出则取消对应重连。
 
@@ -148,7 +148,7 @@ WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；�
 
 Cloudflare 公网房间要求连接在 10 秒内完成合法 `hello`，且只向已认证连接广播。相同 `petId` 的新连接完成认证后，旧连接会收到 `1008 connection-replaced`；旧客户端把它视为终止错误而不继续重连。这样重连可替换旧 socket，同时成员数仍按唯一 `petId` 计算。
 
-本机宠物 ID 由应用创建并持久化，管理界面不提供修改入口。该 ID 不会随宠物包切换而变化。
+本机宠物 ID 由应用创建并持久化，HUD 面板不提供修改入口。该 ID 不会随宠物包切换而变化。
 
 素材有两种有效形态：
 
@@ -535,7 +535,7 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 
 ## 内部 IPC 事件
 
-WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
+WebSocket 协议之外，Electron 通过唯一 preload 暴露以下内部通道。HUD 与 HUD 面板只使用 `window.pethopClient`；以下为渲染进程直接使用的桌宠适配通道：
 
 | IPC | 方向 | 用途 |
 | --- | --- | --- |
@@ -545,16 +545,12 @@ WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
 | `network:remote-pet` | main → renderer | 交付远程快照和本机显示器分配 |
 | `network:remote-pet-removed` | main → renderer | 删除远程副本 |
 | `network:pet-interaction` | main → renderer | 应用互动 |
-| `network:set-lan-discovery-enabled` | management renderer → main | 开启或关闭 UDP 局域网发现；不停止监听、现有连接或宠联网 |
-| `network:lan-connect-peer` | management renderer → main | 连接局域网自动发现的设备 |
-| `network:lan-connect-url` | management renderer → main | 连接用户输入的局域网 IP、主机名或 WebSocket 地址；裸地址默认端口为 `17654` |
-| `network:lan-disconnect-url` | management renderer → main | 断开指定的手动局域网连接 |
-| `network:lan-disconnect-peer` | management renderer → main | 退出指定局域网设备 |
-| `petnet:connect-url` | management renderer → main | 连接完整宠联网 WebSocket 地址；无密码房间可裸连，带密码房间要求票据，并等待实际握手结果 |
-| `petnet:disconnect` | management renderer → main | 退出当前宠联网房间；不影响局域网监听、发现或连接 |
-| `petnet:create-room` | management renderer → main | 通过宠联网 HTTP API 创建可选密码房间并连接 |
-| `petnet:join-room` | management renderer → main | 使用房间 ID 和可选密码获取连接地址；仅带密码房间签发票据 |
-| `petnet:remove-room-password` | management renderer → main | 使用房主凭据删除临时房间密码 |
+| `client:invoke` | overlay renderer → main | `pethopClient.invoke(method, payload)`：调用 `tools.*`、`pet.*`、`pets.*`、`settings.*`、`display.activate`、`network.*`、`update.install`、`app.quit` 等客户端能力 |
+| `client:snapshot` | overlay renderer → main | `pethopClient.snapshot()`：读取带 `revision` 的客户端快照 |
+| `client:snapshot` | main → renderer | `pethopClient.subscribe`：广播客户端快照变化 |
+| `client:event` | main → renderer | `pethopClient.on(topic, callback)`：接收 `hud.open-panel`、`network.status`、`network.room-invite`、`pets.changed` 等事件 |
+| `client:tool-state` | renderer → main | 上报当前工具与锁定状态 |
+| `client:provider-command` / `client:provider-result` | main ↔ overlay renderer | 将 `tools.activate` / `tools.cycle` 代理给渲染侧 provider |
 
 这些是进程内部实现，不属于跨设备兼容协议。
 

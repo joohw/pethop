@@ -26,12 +26,12 @@
     roomExit: '<path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9"/>'
   });
 
-  const MANAGEMENT_ACTIONS = Object.freeze([
-    { route: '/petnet', label: '宠联网', icon: 'globe', hint: '创建或加入宠联网房间' },
-    { route: '/lan', label: '局域网', icon: 'wifi', hint: '连接附近的局域网设备' },
-    { route: '/pets', label: '宠物包', icon: 'package', hint: '导入、启用或删除宠物包' },
-    { route: '/pet', label: '宠物属性', icon: 'paw', hint: '修改显示名称等属性' },
-    { route: '/settings', label: '设置', icon: 'settings', hint: '打开应用设置' }
+  const PANEL_ACTIONS = Object.freeze([
+    { panel: 'petnet', label: '宠联网', icon: 'globe', hint: '创建或加入宠联网房间' },
+    { panel: 'lan', label: '局域网', icon: 'wifi', hint: '连接附近的局域网设备' },
+    { panel: 'pets', label: '宠物包', icon: 'package', hint: '导入、启用或删除宠物包' },
+    { panel: 'pet', label: '宠物属性', icon: 'paw', hint: '修改显示名称等属性' },
+    { panel: 'settings', label: '设置', icon: 'settings', hint: '打开应用设置' }
   ]);
 
   function escapeHtml(value) {
@@ -142,8 +142,8 @@
         }).join('')
         : '';
 
-      const managementButtons = MANAGEMENT_ACTIONS.map((action) =>
-        `<button type="button" class="hud-app-action" data-hud-action="management.open" data-route="${escapeHtml(action.route)}" title="${escapeHtml(action.hint)}"${pending.has('management.open') ? ' disabled' : ''}>${icon(action.icon)}<span>${escapeHtml(action.label)}</span></button>`
+      const panelButtons = PANEL_ACTIONS.map((action) =>
+        `<button type="button" class="hud-app-action" data-hud-action="panel.open" data-panel="${escapeHtml(action.panel)}" title="${escapeHtml(action.hint)}">${icon(action.icon)}<span>${escapeHtml(action.label)}</span></button>`
       ).join('');
 
       const networkText = snapshot.network.remotePetCount > 0
@@ -152,7 +152,7 @@
       const networkFooter = snapshot.network.connected
         ? `<span class="hud-network-state">${icon('globe')}<span>${escapeHtml(networkText)}</span></span><button type="button" class="hud-footer-action" data-hud-action="network.leave"${pending.has('network.leave') ? ' disabled' : ''}>${icon('roomExit')}<span>退出房间</span></button>`
         : `<span class="hud-network-state is-offline">${icon('globe')}<span>未连接房间</span></span>`;
-      const panel = view.panelOpen ? `
+      const panel = view.panelOpen && !view.activePanel ? `
         <section class="hud-panel" aria-label="桌宠控制中心">
           <header class="hud-panel-header">
             <div>
@@ -168,8 +168,8 @@
             </div>
             ${displayChips ? `<div class="hud-section"><div class="hud-section-title"><span>显示器</span><small>HUD 与桌宠的活动屏幕</small></div><div class="hud-chips">${displayChips}</div></div>` : ''}
             <div class="hud-section">
-              <div class="hud-section-title"><span>应用</span><small>管理中心快捷入口</small></div>
-              <div class="hud-app-grid">${managementButtons}</div>
+              <div class="hud-section-title"><span>应用</span><small>独立功能面板</small></div>
+              <div class="hud-app-grid">${panelButtons}</div>
             </div>
           </div>
           <footer class="hud-panel-footer">
@@ -208,7 +208,7 @@
             <span class="hud-network-dot${snapshot.network.connected ? ' is-online' : ''}" aria-hidden="true"></span>
           </button>
           ${updatePill}
-          <button type="button" class="hud-icon-button" data-hud-action="management.open" data-route="/settings" title="设置" aria-label="设置"${pending.has('management.open') ? ' disabled' : ''}>${icon('settings')}</button>
+          <button type="button" class="hud-icon-button" data-hud-action="panel.open" data-panel="settings" title="设置" aria-label="设置">${icon('settings')}</button>
           <button type="button" class="hud-icon-button hud-panel-toggle${view.panelOpen ? ' is-open' : ''}" data-hud-action="hud.toggle-panel" title="${view.panelOpen ? '收起控制中心' : '展开控制中心'}" aria-label="控制中心" aria-expanded="${view.panelOpen}">${icon(view.panelOpen ? 'chevronDown' : 'sliders')}</button>
         </div>
       `;
@@ -228,8 +228,8 @@
         void this.model.selectPet(target.dataset.petKind, target.dataset.petId);
       } else if (action === 'display.activate') {
         void this.model.selectDisplay(target.dataset.displayId);
-      } else if (action === 'management.open') {
-        void this.model.openManagement(target.dataset.route);
+      } else if (action === 'panel.open') {
+        this.model.openPanel(target.dataset.panel);
       } else if (action === 'network.leave') {
         void this.model.leaveRoom();
       } else if (action === 'update.install') {
@@ -255,5 +255,5 @@
     }
   }
 
-  return { PetHudView, HUD_ICONS, MANAGEMENT_ACTIONS, updateProgressLabel };
+  return { PetHudView, HUD_ICONS, PANEL_ACTIONS, updateProgressLabel };
 });

@@ -19,7 +19,7 @@ const {
 
 const root = path.resolve(__dirname, '..');
 const mainSource = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
-const managementSource = fs.readFileSync(path.join(root, 'ui', 'src', 'App.svelte'), 'utf8');
+const panelAppSource = fs.readFileSync(path.join(root, 'ui', 'src', 'PanelApp.svelte'), 'utf8');
 const packageManifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const installerInclude = fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8');
 
@@ -52,13 +52,12 @@ test('silent Windows updates force the installed app to restart', () => {
   assert.match(installerInclude, /\$\{If\} \$\{Silent\}[\s\S]*\$\{AndIfNot\} \$\{isForceRun\}[\s\S]*StdUtils\.ExecShellAsUser/);
 });
 
-test('management update requests return immediately and never lock the dialog', () => {
-  assert.match(mainSource, /ipcMain\.handle\('update:install', \(event, options\) =>/);
-  assert.match(mainSource, /void installAvailableDesktopUpdate/);
-  assert.match(mainSource, /event\.sender !== managementWindow\.webContents/);
-  assert.match(managementSource, /updateDialogOpen = false;\s+const result = await window\.pethopAdmin\.installDesktopUpdate/);
-  assert.doesNotMatch(managementSource, /escapeKeydownBehavior=\{updateStatus\.installing/);
-  assert.doesNotMatch(managementSource, /disabled=\{updateStatus\.installing\}>\s+稍后/);
+test('HUD panel update requests run through the client channel and return immediately', () => {
+  assert.match(mainSource, /clientControl\.register\('update\.install', \(payload\) => \{/);
+  assert.match(mainSource, /void installAvailableDesktopUpdate\(\{\s*confirmed: payload\.confirmed === true/);
+  assert.match(mainSource, /return \{ started: true \};/);
+  assert.doesNotMatch(mainSource, /managementWindow|pethopAdmin|update:install/);
+  assert.doesNotMatch(panelAppSource, /window\.pethopAdmin|pethopAdmin/);
 });
 
 test('reports download percentage and verification phases', async () => {

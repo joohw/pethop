@@ -7,15 +7,21 @@ const directory = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   root: directory,
-  base: './',
   plugins: [svelte()],
   build: {
     outDir: path.resolve(directory, '../ui-dist'),
-    emptyOutDir: true
-  },
-  server: {
-    host: '127.0.0.1',
-    port: 31874,
-    strictPort: true
+    emptyOutDir: true,
+    cssCodeSplit: false,
+    lib: {
+      entry: path.resolve(directory, 'src/hud-panels.ts'),
+      name: 'PetHudPanels',
+      formats: ['iife'],
+      fileName: () => 'hud-panels.js'
+    },
+    rollupOptions: {
+      output: {
+        inlineDynamicImports: true
+      }
+    }
   }
 });

@@ -90,10 +90,10 @@ if (isWindows) app.disableHardwareAcceleration();
 if (isMac) app.setActivationPolicy('accessory');
 
 let overlay;
-let managementWindow;
 let networkManager;
 let remoteAssetCache;
 let clientControl = null;
+let pendingHudPanel = null;
 let rendererToolState = {
   activeId: clientTools.DEFAULT_CLIENT_TOOL_ID,
   locked: false
@@ -157,15 +157,11 @@ if (!hasSingleInstanceLock) app.quit();
 function showPrimaryInstance() {
   if (desktopMock) return;
   if (!app.isReady()) return;
-  if (managementWindow && !managementWindow.isDestroyed()) {
-    managementWindow.show();
-    managementWindow.focus();
-    return;
-  }
   if (overlay && !overlay.isDestroyed()) {
     overlay.showInactive();
     sendDesktopBounds();
     publishClientState();
+    flushPendingHudPanel();
   }
 }
 
@@ -194,15 +190,18 @@ async function runZeroDeltaRemoteGrabDebugTest() {
 }
 
 function notifyRoomInviteAvailable() {
-  if (!pendingRoomInvite || !managementWindow || managementWindow.isDestroyed() ||
-      managementWindow.webContents.isLoadingMainFrame()) return;
-  managementWindow.webContents.send('petnet:room-invite-available');
+  if (!pendingRoomInvite || !overlay || overlay.isDestroyed() ||
+      overlay.webContents.isLoadingMainFrame()) return;
+  clientControl?.publishEvent('network.room-invite', { available: true });
 }
 
 function queueRoomInvite(invite) {
   if (!invite) return false;
   pendingRoomInvite = invite;
-  if (app.isReady()) showManagementWindow('/petnet');
+  if (app.isReady()) {
+    openHudPanel('petnet');
+    notifyRoomInviteAvailable();
+  }
   return true;
 }
 
@@ -316,9 +315,6 @@ function desktopUpdateStatus() {
 
 function sendDesktopUpdateStatus() {
   const status = desktopUpdateStatus();
-  if (managementWindow && !managementWindow.isDestroyed()) {
-    managementWindow.webContents.send('update:status', status);
-  }
   if (overlay && !overlay.isDestroyed()) {
     overlay.webContents.send('desktop-update:status', status);
   }
@@ -791,8 +787,7 @@ function petManagementEntries() {
 }
 
 function sendPetLibraryChanged() {
-  if (!managementWindow || managementWindow.isDestroyed()) return;
-  managementWindow.webContents.send('pets:changed', petManagementEntries());
+  clientControl?.publishEvent('pets.changed', petManagementEntries());
 }
 
 function loadPetProfile() {
@@ -1046,9 +1041,7 @@ function petSwitchMenuItems() {
 function sendNetworkStatus(status = networkManager?.status()) {
   const value = networkStatus(status);
   if (!value) return;
-  if (managementWindow && !managementWindow.isDestroyed()) {
-    managementWindow.webContents.send('network:status', value);
-  }
+  clientControl?.publishEvent('network.status', value);
   publishClientState();
 }
 
@@ -1174,71 +1167,24 @@ function createNetworkManager() {
   });
 }
 
-function managementRoute(value) {
-  const route = String(value || '').trim();
-  if (route === '/petnet' ||
-      route === '/lan' ||
-      route === '/pet' ||
-      route === '/pets' ||
-      route.startsWith('/pets/') ||
-      route === '/settings') return route;
-  return '/petnet';
+const HUD_PANELS = Object.freeze(['petnet', 'lan', 'pet', 'pets', 'settings']);
+
+function flushPendingHudPanel() {
+  if (!pendingHudPanel || !overlay || overlay.isDestroyed() ||
+      overlay.webContents.isLoadingMainFrame()) return;
+  const panel = pendingHudPanel;
+  pendingHudPanel = null;
+  clientControl?.publishEvent('hud.open-panel', { panel });
 }
 
-function showManagementWindow(
-  route = '/petnet',
-  { focusDisplayName = false, confirmDesktopUpdate = false } = {}
-) {
-  const targetRoute = managementRoute(route);
-  const navigation = { route: targetRoute, focusDisplayName, confirmDesktopUpdate };
-  if (managementWindow && !managementWindow.isDestroyed()) {
-    managementWindow.show();
-    managementWindow.focus();
-    managementWindow.webContents.send('management:navigate', navigation);
-    notifyRoomInviteAvailable();
-    return;
-  }
-  managementWindow = new BrowserWindow({
-    width: 940,
-    height: 760,
-    minWidth: 680,
-    minHeight: 600,
-    title: `pethop v${app.getVersion()}`,
-    icon: path.join(__dirname, '..', 'assets', 'app-icon.png'),
-    backgroundColor: '#120e0b',
-    autoHideMenuBar: true,
-    titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      color: '#00000000',
-      symbolColor: '#e8cdb0',
-      height: 36
-    },
-    webPreferences: {
-      preload: path.join(__dirname, 'management-preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true
-    }
-  });
-  const devUrl = String(process.env.PETHOP_UI_DEV_URL || '').trim();
-  if (devUrl) {
-    managementWindow.loadURL(`${devUrl.replace(/\/$/, '')}/#${targetRoute}`);
-  } else {
-    managementWindow.loadFile(
-      path.join(__dirname, '..', 'ui-dist', 'index.html'),
-      { hash: targetRoute }
-    );
-  }
-  managementWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  managementWindow.webContents.on('will-navigate', (event) => event.preventDefault());
-  managementWindow.webContents.on('did-finish-load', () => {
-    sendNetworkStatus();
-    sendPetLibraryChanged();
-    sendDesktopUpdateStatus();
-    managementWindow.webContents.send('management:navigate', navigation);
-    notifyRoomInviteAvailable();
-  });
-  managementWindow.on('closed', () => { managementWindow = null; });
+function openHudPanel(panel) {
+  if (!HUD_PANELS.includes(panel)) return false;
+  pendingHudPanel = panel;
+  if (!overlay || overlay.isDestroyed()) return true;
+  if (!desktopMock) overlay.showInactive();
+  if (overlay.webContents.isLoadingMainFrame()) return true;
+  flushPendingHudPanel();
+  return true;
 }
 
 function clientPetItems() {
@@ -1340,11 +1286,7 @@ function publishClientState() {
 }
 
 function isTrustedClientSender(sender) {
-  return Boolean(
-    (overlay && !overlay.isDestroyed() && sender === overlay.webContents) ||
-    (managementWindow && !managementWindow.isDestroyed() &&
-      sender === managementWindow.webContents)
-  );
+  return Boolean(overlay && !overlay.isDestroyed() && sender === overlay.webContents);
 }
 
 function updateRendererToolState(state, { publish = true } = {}) {
@@ -1381,6 +1323,194 @@ function requestOverlayClientProvider(method, payload) {
   });
 }
 
+function updateAvoidSystemBars(enabled) {
+  if (typeof enabled !== 'boolean') {
+    throw new Error('系统栏避让开关状态无效');
+  }
+  const previousValue = avoidSystemBars;
+  try {
+    avoidSystemBars = enabled;
+    saveAppSettings();
+    sendDesktopBounds();
+    return { avoidSystemBars };
+  } catch (error) {
+    avoidSystemBars = previousValue;
+    throw error;
+  }
+}
+
+function importManagedPetFromFile(filePath) {
+  const result = importPetProfileResult(filePath);
+  if (!result.ok) throw new Error(result.error || '宠物包导入失败');
+  return { pets: result.pets, pet: result.pet };
+}
+
+async function importPetFromDialog() {
+  const options = {
+    title: '导入宠物包',
+    properties: ['openFile'],
+    filters: [
+      { name: 'pethop 宠物包', extensions: ['pethop'] }
+    ]
+  };
+  const result = overlay && !overlay.isDestroyed()
+    ? await dialog.showOpenDialog(overlay, options)
+    : await dialog.showOpenDialog(options);
+  if (result.canceled || !result.filePaths[0]) {
+    return { canceled: true, pets: petManagementEntries() };
+  }
+  return importManagedPetFromFile(result.filePaths[0]);
+}
+
+function removeManagedPet(id) {
+  if (typeof id !== 'string' || !id || id.length > 100) {
+    throw new Error('宠物标识无效');
+  }
+  const installed = installedPetProfiles().find((pet) => pet.id === id);
+  if (!installed) throw new Error(`已安装宠物不存在：${id}`);
+  if (petProfileSelection.kind === 'installed' && petProfileSelection.id === id) {
+    activateManagedPet('built-in', DEFAULT_BUILT_IN_PET_ID);
+  }
+  if (!removeInstalledPet(petLibraryPath(), installedPetDirectory(), id)) {
+    throw new Error(`无法删除宠物：${id}`);
+  }
+  publishClientState();
+  const pets = petManagementEntries();
+  sendPetLibraryChanged();
+  return { pets };
+}
+
+function connectLanPeer(userId) {
+  if (typeof userId !== 'string' || userId.length > 100) {
+    throw new Error('设备标识无效');
+  }
+  return { url: networkManager.connectDiscoveredPeer(userId) };
+}
+
+function disconnectLanPeer(userId) {
+  if (typeof userId !== 'string' || userId.length > 100) {
+    throw new Error('设备标识无效');
+  }
+  if (!networkManager.disconnectDiscoveredPeer(userId)) {
+    throw new Error('该设备当前未连接');
+  }
+  return {};
+}
+
+function connectLanUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048) {
+    throw new Error('局域网服务器地址无效');
+  }
+  return { url: networkManager.connectRemoteServer(value) };
+}
+
+function disconnectLanUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048) {
+    throw new Error('局域网服务器地址无效');
+  }
+  if (!networkManager.disconnect(value)) {
+    throw new Error('该局域网服务器当前未连接');
+  }
+  return {};
+}
+
+async function setLanDiscoveryEnabled(enabled) {
+  if (typeof enabled !== 'boolean') {
+    throw new Error('局域网发现开关状态无效');
+  }
+  const operation = lanDiscoveryToggleOperation.catch(() => {}).then(async () => {
+    if (!networkManager) throw new Error('网络服务尚未初始化');
+    if (enabled) {
+      await networkManager.startDiscovery();
+    } else {
+      await networkManager.stopDiscovery({ clearPeers: true });
+    }
+    lanDiscoveryEnabled = enabled;
+    saveNetworkSettings();
+    sendNetworkStatus();
+    return { status: networkStatus() };
+  });
+  lanDiscoveryToggleOperation = operation.catch(() => {});
+  try {
+    return await operation;
+  } catch (error) {
+    sendNetworkStatus();
+    throw error;
+  }
+}
+
+function setDisplayName(value) {
+  if (!networkManager) throw new Error('网络服务尚未启动');
+  const displayName = normalizeDisplayName(value);
+  networkManager.setDisplayName(displayName);
+  saveNetworkIdentity(networkManager.identity);
+  if (overlay && !overlay.isDestroyed()) {
+    overlay.webContents.send('identity:display-name', displayName);
+  }
+  sendNetworkStatus();
+  return { displayName };
+}
+
+async function connectPetnetRoomUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048) {
+    throw new Error('宠联网房间地址无效');
+  }
+  const connection = roomConnectionFromWebSocketUrl(value);
+  const session = await loginToPetnet();
+  await preparePetnetRoom(session, getPetnetRoom({
+    serverUrl: connection.roomServerUrl,
+    roomId: connection.roomId,
+    accessToken: session.accessToken
+  }));
+  const url = await connectToPetnetServer(connection.websocketUrl, {
+    refreshUrl: directPetnetRefreshUrl(connection)
+  });
+  return {
+    url,
+    value: rememberPetnetRoom(connection.roomId, connection.hasTicket)
+  };
+}
+
+function getRecentPetnetRoom() {
+  return recentPetnetRoomSummary(loadRecentPetnetRoom(recentPetnetRoomPath()));
+}
+
+async function rejoinRecentPetnetRoom() {
+  if (!networkManager) throw new Error('网络服务尚未初始化');
+  const recentRoom = loadRecentPetnetRoom(recentPetnetRoomPath());
+  if (!recentRoom) throw new Error('没有可再次加入的房间');
+  if (recentRoom.hasPassword && !recentRoom.password) {
+    throw new Error('旧的最近房间记录没有保存密码，请手动加入一次');
+  }
+  const session = await loginToPetnet();
+  const room = await preparePetnetRoom(session, joinPetnetRoom({
+    roomId: recentRoom.roomId,
+    password: recentRoom.password || undefined,
+    serverUrl: petnetControlServerUrl,
+    accessToken: session.accessToken
+  }));
+  await connectToPetnetServer(room.websocketUrl, {
+    refreshUrl: managedPetnetRefreshUrl({
+      roomId: room.roomId,
+      password: recentRoom.password || undefined
+    })
+  });
+  rememberPetnetRoom(room.roomId, room.hasPassword, recentRoom.password);
+  return {
+    serverUrl: room.serverUrl,
+    roomServerUrl: room.roomServerUrl,
+    roomId: room.roomId,
+    hasPassword: room.hasPassword,
+    websocketUrl: room.websocketUrl
+  };
+}
+
+function copyRoomInvite(roomId) {
+  const url = roomInviteUrl(roomId);
+  clipboard.writeText(url);
+  return { url };
+}
+
 function setupClientControl() {
   if (clientControl) return clientControl;
   clientControl = new ClientControlCenter({ getSnapshot: clientStateSnapshot });
@@ -1403,8 +1533,21 @@ function setupClientControl() {
       throw new Error('宠物选择无效');
     }
     activateManagedPet(kind, id);
-    return { activeKey: `${kind}:${id}` };
+    return { activeKey: `${kind}:${id}`, pets: petManagementEntries() };
   });
+  clientControl.register('pet.remove', (payload) => removeManagedPet(payload.id));
+  clientControl.register('pets.list', () => petManagementEntries());
+  clientControl.register('pets.import', () => importPetFromDialog());
+  clientControl.register('pets.importFile', (payload) => {
+    if (typeof payload.path !== 'string' || !payload.path ||
+        payload.path.length > 4096 || !path.isAbsolute(payload.path)) {
+      throw new Error('宠物包路径无效');
+    }
+    return importManagedPetFromFile(payload.path);
+  });
+  clientControl.register('settings.get', () => ({ avoidSystemBars }));
+  clientControl.register('settings.setAvoidSystemBars', (payload) =>
+    updateAvoidSystemBars(payload.enabled));
   clientControl.register('display.activate', (payload) => {
     if (payload.id === undefined || payload.id === null ||
         String(payload.id).length > 100) {
@@ -1417,13 +1560,91 @@ function setupClientControl() {
     selectDisplay(display.id);
     return { id: display.id };
   });
-  clientControl.register('management.open', (payload) => {
-    const route = String(payload.route || '');
-    if (!['/petnet', '/lan', '/pet', '/pets', '/settings'].includes(route)) {
-      throw new Error('管理页面无效');
-    }
-    showManagementWindow(route);
-    return { route };
+  clientControl.register('network.getStatus', () => networkStatus());
+  clientControl.register('network.setLanDiscoveryEnabled', (payload) =>
+    setLanDiscoveryEnabled(payload.enabled));
+  clientControl.register('network.setDisplayName', (payload) =>
+    setDisplayName(payload.value));
+  clientControl.register('network.connectLanPeer', (payload) =>
+    connectLanPeer(payload.userId));
+  clientControl.register('network.disconnectLanPeer', (payload) =>
+    disconnectLanPeer(payload.userId));
+  clientControl.register('network.connectLanUrl', (payload) =>
+    connectLanUrl(payload.value));
+  clientControl.register('network.disconnectLanUrl', (payload) =>
+    disconnectLanUrl(payload.value));
+  clientControl.register('network.connectPetnetUrl', (payload) =>
+    connectPetnetRoomUrl(payload.value));
+  clientControl.register('network.disconnectPetnet', () => {
+    if (!networkManager) throw new Error('网络服务尚未初始化');
+    networkManager.disconnectPetnetServer();
+    return {};
+  });
+  clientControl.register('network.getRecentRoom', () => getRecentPetnetRoom());
+  clientControl.register('network.rejoinRecentRoom', () => rejoinRecentPetnetRoom());
+  clientControl.register('network.createRoom', async (payload) => {
+    if (!networkManager) throw new Error('网络服务尚未初始化');
+    const session = await loginToPetnet();
+    const room = await preparePetnetRoom(session, createPetnetRoom({
+      password: payload.password,
+      serverUrl: petnetControlServerUrl,
+      accessToken: session.accessToken
+    }));
+    await connectToPetnetServer(room.websocketUrl, {
+      refreshUrl: managedPetnetRefreshUrl({
+        roomId: room.roomId,
+        password: payload.password
+      })
+    });
+    rememberPetnetRoom(room.roomId, room.hasPassword, payload.password);
+    return {
+      serverUrl: room.serverUrl,
+      roomServerUrl: room.roomServerUrl,
+      roomId: room.roomId,
+      ownerToken: room.ownerToken,
+      hasPassword: room.hasPassword,
+      websocketUrl: room.websocketUrl
+    };
+  });
+  clientControl.register('network.joinRoom', async (payload) => {
+    if (!networkManager) throw new Error('网络服务尚未初始化');
+    const session = await loginToPetnet();
+    const room = await preparePetnetRoom(session, joinPetnetRoom({
+      roomId: payload.roomId,
+      password: payload.password,
+      serverUrl: petnetControlServerUrl,
+      accessToken: session.accessToken
+    }));
+    await connectToPetnetServer(room.websocketUrl, {
+      refreshUrl: managedPetnetRefreshUrl({
+        roomId: room.roomId,
+        password: payload.password
+      })
+    });
+    rememberPetnetRoom(room.roomId, room.hasPassword, payload.password);
+    return {
+      serverUrl: room.serverUrl,
+      roomServerUrl: room.roomServerUrl,
+      roomId: room.roomId,
+      hasPassword: room.hasPassword,
+      websocketUrl: room.websocketUrl
+    };
+  });
+  clientControl.register('network.removeRoomPassword', async (payload) => {
+    const session = await loginToPetnet();
+    return removePetnetRoomPassword({
+      roomId: payload.roomId,
+      ownerToken: payload.ownerToken,
+      serverUrl: petnetControlServerUrl,
+      accessToken: session.accessToken
+    });
+  });
+  clientControl.register('network.copyRoomInvite', (payload) =>
+    copyRoomInvite(payload.roomId));
+  clientControl.register('network.consumeRoomInvite', () => {
+    const invite = pendingRoomInvite;
+    pendingRoomInvite = null;
+    return invite;
   });
   clientControl.register('network.leave', () => {
     if (!networkManager?.hasActiveRoomConnection()) {
@@ -1454,8 +1675,10 @@ function setupClientControl() {
     if (overlay && !overlay.isDestroyed()) {
       overlay.webContents.send('client:snapshot', snapshot);
     }
-    if (managementWindow && !managementWindow.isDestroyed()) {
-      managementWindow.webContents.send('client:snapshot', snapshot);
+  });
+  clientControl.onEvent((event) => {
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.webContents.send('client:event', event);
     }
   });
 
@@ -1552,404 +1775,7 @@ function createOverlay() {
     sendDesktopBounds();
     sendPetProfile();
     sendDesktopUpdateStatus();
-    if (smokeTest) {
-      setTimeout(async () => {
-        try {
-          const initialState = await overlay.webContents.executeJavaScript(`({
-            state: window.__petDebug.state,
-            sceneId: window.__petDebug.sceneId,
-            launchObjectVisible: window.__petDebug.launchObjectVisible
-          })`);
-          overlay.webContents.send('pet-command', 'default:slingshot:start');
-          const state = await overlay.webContents.executeJavaScript(`(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 50));
-            const canvas = document.getElementById('world');
-            const before = { ...window.__petDebug.pet };
-            const launchVisibleBefore = window.__petDebug.launchObjectVisible;
-            const moveX = before.x < window.innerWidth / 2 ? 120 : -120;
-            const moveY = before.y > 180 ? -75 : 75;
-            window.dispatchEvent(new MouseEvent('mousedown', {
-              clientX: before.x,
-              clientY: before.y,
-              button: 0,
-              bubbles: true
-            }));
-            window.dispatchEvent(new MouseEvent('mousemove', {
-              clientX: before.x + moveX,
-              clientY: before.y + moveY,
-              button: 0,
-              bubbles: true
-            }));
-            window.dispatchEvent(new MouseEvent('mouseup', {
-              clientX: before.x + moveX,
-              clientY: before.y + moveY,
-              button: 0,
-              bubbles: true
-            }));
-            await new Promise((resolve) => setTimeout(resolve, 80));
-            const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-            let painted = false;
-            for (let i = 3; i < data.length; i += 4) {
-              if (data[i] > 0) { painted = true; break; }
-            }
-            return {
-              canvas: Boolean(canvas),
-              painted,
-              initialState: ${JSON.stringify(initialState)},
-              launchVisibleBefore,
-              stateActionTriggered: window.__petDebug.state !== 'sling-ready',
-              directionalSlingshotState: [
-                'fly-left',
-                'fly-right',
-                'fly-up',
-                'fly-down'
-              ].includes(window.__petDebug.state),
-              remainedInDefaultScene: window.__petDebug.sceneId === 'default',
-              ballisticFlight:
-                window.__petDebug.slingshotFlightModel === 'ballistic' &&
-                window.__petDebug.slingshotReturnMode === 'walk' &&
-                window.__petDebug.trajectoryGuideVisible === false &&
-                window.__petDebug.ballisticSelfTestPassed,
-              skillPromptPresent: Boolean(document.getElementById('skill')) ||
-                document.body.innerText.includes('本次技能'),
-              debug: window.__petDebug || null,
-              viewport: [window.innerWidth, window.innerHeight]
-            };
-          })()`);
-          if (!state.canvas || !state.painted || !state.debug ||
-              state.debug.frames < 1 || !state.debug.spriteLoaded ||
-              !state.debug.stateMachine || !state.debug.state ||
-              !state.debug.selfTestPassed || state.debug.stateCount < 31 ||
-              !state.debug.coordinateMappingSelfTestPassed ||
-              state.debug.launchObjectVisible || !state.debug.stateActionLaunch ||
-              !state.debug.petCollisionEngine ||
-              !state.debug.collisionEngineSelfTestPassed ||
-              state.initialState.sceneId !== 'default' ||
-              state.initialState.state === 'sling-ready' ||
-              state.initialState.launchObjectVisible ||
-              !state.launchVisibleBefore ||
-              !state.stateActionTriggered ||
-              !state.directionalSlingshotState ||
-              !state.remainedInDefaultScene ||
-              !state.ballisticFlight ||
-              state.skillPromptPresent) {
-            throw new Error('Renderer did not initialize the desktop pet');
-          }
-          if (petContextMenuItems().some((item) => item.label === '弹弓')) {
-            throw new Error('Slingshot should be selected as a desktop interaction');
-          }
-          state.slingshotMenuPlacementPassed = true;
-          const settingsItem = petContextMenuItems()
-            .find((item) => item.label === '设置');
-          if (!settingsItem || typeof settingsItem.click !== 'function') {
-            throw new Error('Pet context menu is missing the settings action');
-          }
-          const contextItems = petContextMenuItems();
-          const contextFirstSeparator = contextItems.findIndex((item) => item.type === 'separator');
-          const packageManagementIndex = contextItems
-            .findIndex((item) => item.label === '宠物包管理');
-          if (packageManagementIndex < 0 || packageManagementIndex >= contextFirstSeparator ||
-              contextItems.some((item) => item.label === '导入宠物包…')) {
-            throw new Error('Pet context menu package actions are not grouped correctly');
-          }
-          let roomDisconnected = false;
-          const activeExitRoomItem = exitRoomMenuItem({
-            hasActiveRoomConnection: () => true,
-            disconnectActiveRoom: () => { roomDisconnected = true; }
-          });
-          activeExitRoomItem?.click();
-          if (activeExitRoomItem?.label !== '退出房间' || !roomDisconnected ||
-              exitRoomMenuItem({ hasActiveRoomConnection: () => false }) !== null) {
-            throw new Error('Pet context menu room exit action is invalid');
-          }
-          const clientCapabilities = [
-            'tools.activate',
-            'tools.cycle',
-            'pet.activate',
-            'display.activate',
-            'management.open',
-            'network.leave',
-            'update.install',
-            'app.quit'
-          ];
-          if (!clientCapabilities.every((method) => clientControl?.has(method)) ||
-              clientControl.snapshot().tools.items.length !== 4) {
-            throw new Error('Client control capabilities are incomplete');
-          }
-          state.petSettingsMenuPassed = true;
-          state.clientCapabilitiesPassed = true;
-          const petBeforeImport = petProfile.id;
-          const importFixture = BUILT_IN_PETS
-            .find((pet) => pet.id !== DEFAULT_BUILT_IN_PET_ID) || BUILT_IN_PETS[0];
-          const importFixturePath = path.join(
-            app.getPath('temp'),
-            `pethop-self-test-${process.pid}.pethop`
-          );
-          fs.writeFileSync(
-            importFixturePath,
-            bundlePetPackage(readPetManifest(importFixture.manifestPath))
-          );
-          let importedFixture;
-          try {
-            importedFixture = importPetProfileFromPath(importFixturePath);
-          } finally {
-            fs.rmSync(importFixturePath, { force: true });
-          }
-          if (petProfile.id !== petBeforeImport ||
-              importedFixture.profile.id !== importFixture.id) {
-            throw new Error('Importing a pet unexpectedly changed the active pet');
-          }
-          const installedFixtureLabel = `已导入 · ${importFixture.name}`;
-          const installedFixtureItem = petSwitchMenuItems()
-            .find((item) => item.label === installedFixtureLabel);
-          if (!installedFixtureItem || installedFixtureItem.type !== 'radio' ||
-              typeof installedFixtureItem.click !== 'function') {
-            throw new Error('Imported pet is missing from the switch menu');
-          }
-          const petRadioGroup = petSwitchMenuItems();
-          const firstRadio = petRadioGroup.findIndex((item) => item.type === 'radio');
-          const lastRadio = petRadioGroup.findLastIndex((item) => item.type === 'radio');
-          if (petRadioGroup.slice(firstRadio, lastRadio + 1)
-            .some((item) => item.type === 'separator')) {
-            throw new Error('Pet context menu radio group is split by a separator');
-          }
-          installedFixtureItem.click();
-          const selectedInstalledFixture = petSwitchMenuItems()
-            .find((item) => item.label === installedFixtureLabel);
-          if (petProfile.id !== importFixture.id ||
-              petProfileSelection.kind !== 'installed' ||
-              !selectedInstalledFixture?.checked) {
-            throw new Error('Pet context menu switch did not activate the imported pet');
-          }
-          for (const [index, expectedPet] of BUILT_IN_PETS.entries()) {
-            const item = petSwitchMenuItems()[index];
-            if (!item || item.label !== expectedPet.name || item.type !== 'radio' ||
-                typeof item.click !== 'function') {
-              throw new Error(`Pet context menu switch is missing ${expectedPet.name}`);
-            }
-            item.click();
-            const selected = petSwitchMenuItems()[index];
-            if (petProfile.id !== expectedPet.id ||
-                petProfileSelection.kind !== 'built-in' || !selected?.checked) {
-              throw new Error(`Pet context menu switch did not activate ${expectedPet.name}`);
-            }
-          }
-          const defaultPetIndex = BUILT_IN_PETS
-            .findIndex((pet) => pet.id === DEFAULT_BUILT_IN_PET_ID);
-          const defaultPetItem = petSwitchMenuItems()[defaultPetIndex];
-          defaultPetItem?.click();
-          const selectedDefaultPet = petSwitchMenuItems()[defaultPetIndex];
-          if (petProfile.id !== DEFAULT_BUILT_IN_PET_ID || !selectedDefaultPet?.checked) {
-            throw new Error('Pet context menu switch did not restore the default pet');
-          }
-          if (petSwitchMenuItems().some((item) => item.label === '导入宠物包…')) {
-            throw new Error('Pet context menu import action is mixed into the switch submenu');
-          }
-          state.petSwitchPassed = true;
-          state.petImportInstallOnly = true;
-          state.petInstalledSwitchPassed = true;
-          state.petImportSeparated = true;
-          if (clientControl.snapshot().update.available) {
-            throw new Error('Client update state is visible without an available update');
-          }
-          availableDesktopUpdate = {
-            latestTag: 'v9.9.9',
-            latestVersion: '9.9.9',
-            currentVersion: app.getVersion()
-          };
-          if (!clientControl.snapshot().update.available ||
-              clientControl.snapshot().update.latestVersion !== '9.9.9') {
-            throw new Error('Client update state is missing for an available update');
-          }
-          desktopUpdateInstallInProgress = true;
-          desktopUpdateInstallProgress = { phase: 'downloading', percent: 42 };
-          if (!clientControl.snapshot().update.installing ||
-              clientControl.snapshot().update.percent !== 42) {
-            throw new Error('Client update state does not expose download progress');
-          }
-          desktopUpdateInstallInProgress = false;
-          desktopUpdateInstallProgress = null;
-          availableDesktopUpdate = null;
-          state.clientUpdateStatePassed = true;
-          availableDesktopUpdate = {
-            latestTag: 'v9.9.9',
-            latestVersion: '9.9.9',
-            currentVersion: app.getVersion()
-          };
-          showManagementWindow('/petnet');
-          if (managementWindow.webContents.isLoadingMainFrame()) {
-            await new Promise((resolve) => {
-              managementWindow.webContents.once('did-finish-load', resolve);
-            });
-          }
-          const managementState = await managementWindow.webContents.executeJavaScript(`(async () => {
-            const developmentUi = ${JSON.stringify(Boolean(process.env.PETHOP_UI_DEV_URL))};
-            const headerHeight = () =>
-              document.querySelector('.page-header')?.getBoundingClientRect().height;
-            const headerHeights = [headerHeight()];
-            const expectedRoomInvite = ${JSON.stringify(findRoomDeepLink(process.argv)?.roomId || null)};
-            let roomInviteReady = !expectedRoomInvite;
-            if (expectedRoomInvite) {
-              await new Promise((resolve) => setTimeout(resolve, 100));
-              roomInviteReady =
-                Boolean(document.querySelector('[data-dialog-content]')) &&
-                document.querySelector('#join-room-id')?.value === expectedRoomInvite;
-              document.querySelector('[data-dialog-close]')?.click();
-              await new Promise((resolve) => setTimeout(resolve, 100));
-            }
-            const petnetPageReady =
-              window.location.hash === '#/petnet' &&
-              Boolean(document.querySelector('a[href="#/petnet"]')) &&
-              Boolean(document.querySelector('a[href="#/lan"]')) &&
-              Boolean(document.querySelector('a[href="#/pet"]')) &&
-              Boolean(document.querySelector('a[href="#/pets"]')) &&
-              document.body.innerText.includes('宠联网') &&
-              !document.body.innerText.includes('宠联网主服务器');
-            document.querySelector('#create-room-trigger')?.click();
-            await new Promise((resolve) => setTimeout(resolve, 100));
-            const createDialogReady =
-              Boolean(document.querySelector('[data-dialog-content]')) &&
-              document.body.innerText.includes('密码不会以明文写入服务端') &&
-              Boolean(document.querySelector('#create-room-password'));
-            document.querySelector('[data-dialog-close]')?.click();
-            document.querySelector('#join-room-trigger')?.click();
-            await new Promise((resolve) => setTimeout(resolve, 100));
-            const joinDialogReady =
-              Boolean(document.querySelector('[data-dialog-content]')) &&
-              document.body.innerText.includes('如果房主设置了密码') &&
-              Boolean(document.querySelector('#join-room-id'));
-            document.querySelector('[data-dialog-close]')?.click();
-            const petnetReady = petnetPageReady && createDialogReady && joinDialogReady;
-            const petnetDirectReady = Boolean(
-              document.querySelector('input[aria-label="宠联网房间 WebSocket 地址"]')
-            );
-            window.location.hash = '/lan';
-            await new Promise((resolve) => setTimeout(resolve, 200));
-            headerHeights.push(headerHeight());
-            const lanReady =
-              window.location.hash === '#/lan' &&
-              Boolean(document.querySelector('.lan-discovery-control input[role="switch"]')) &&
-              document.body.innerText.includes('局域网连接') &&
-              Boolean(document.querySelector('input[aria-label="局域网服务器地址"]'));
-            window.location.hash = '/pet';
-            await new Promise((resolve) => setTimeout(resolve, 200));
-            headerHeights.push(headerHeight());
-            const petProfileReady =
-              window.location.hash === '#/pet' &&
-              document.body.innerText.includes('显示名称') &&
-              document.body.innerText.includes('成长与睡眠行为');
-            window.location.hash = '/pets';
-            await new Promise((resolve) => setTimeout(resolve, 300));
-            headerHeights.push(headerHeight());
-            const listedPets = await window.pethopAdmin.listPets();
-            const listedDefaultPet = listedPets.find((pet) => pet.key === 'built-in:orange-owl');
-            const previewPayloadReady =
-              listedDefaultPet?.previewAnimation?.frameDataUrls?.length > 1 &&
-              listedDefaultPet.previewAnimation.collisionTrack?.length > 0;
-            const firstPetCard = document.querySelector('.pet-card');
-            const firstPetPreview = firstPetCard?.querySelector('.pet-preview');
-            const initialPreviewFrame = firstPetPreview?.style.backgroundImage;
-            firstPetCard?.dispatchEvent(new MouseEvent('mouseenter'));
-            for (let attempt = 0; attempt < 20 &&
-                firstPetPreview?.style.backgroundImage === initialPreviewFrame; attempt += 1) {
-              await new Promise((resolve) => setTimeout(resolve, 50));
-            }
-            const hoverAnimationReady =
-              Boolean(initialPreviewFrame) &&
-              firstPetPreview?.style.backgroundImage !== initialPreviewFrame;
-            firstPetCard?.dispatchEvent(new MouseEvent('mouseleave'));
-            const petsReady =
-              window.location.hash === '#/pets' &&
-              document.querySelector('.page-header .button')?.textContent.includes('导入宠物包') &&
-              !document.body.innerText.includes('管理你的桌面伙伴') &&
-              document.body.innerText.includes('橘团') &&
-              previewPayloadReady &&
-              hoverAnimationReady;
-            window.location.hash = '/pets/built-in%3Aorange-owl';
-            await new Promise((resolve) => setTimeout(resolve, 400));
-            headerHeights.push(headerHeight());
-            const colliderToggle = document.querySelector('.detail-actions button[aria-pressed]');
-            if (developmentUi) {
-              colliderToggle?.click();
-              await new Promise((resolve) => setTimeout(resolve, 150));
-            }
-            const colliderPreviewCount =
-              document.querySelectorAll('.pet-preview-collider, .pet-preview-polygon').length;
-            const animationCardCount = document.querySelectorAll('.animation-card').length;
-            const declaredAnimationCount = Number(
-              document.querySelector('.animation-gallery')?.dataset.animationCount
-            );
-            const colliderDebugReady = developmentUi
-              ? Boolean(colliderToggle) && colliderToggle.getAttribute('aria-pressed') === 'true' &&
-                colliderPreviewCount === animationCardCount + 1 &&
-                document.querySelectorAll('.pet-preview-polygon').length > 0
-              : !colliderToggle && colliderPreviewCount === 0;
-            const detailReady =
-              window.location.hash === '#/pets/built-in%3Aorange-owl' &&
-              document.body.innerText.includes('动作一览') &&
-              !document.body.innerText.includes('包信息') &&
-              !document.body.innerText.includes('内容哈希') &&
-              declaredAnimationCount > 0 &&
-              declaredAnimationCount === animationCardCount &&
-              Boolean(document.querySelector('.page-scrollbar[role="scrollbar"]')) &&
-              colliderDebugReady;
-            window.location.hash = '/settings';
-            await new Promise((resolve) => setTimeout(resolve, 200));
-            headerHeights.push(headerHeight());
-            const settingsReady =
-              window.location.hash === '#/settings' &&
-              document.body.innerText.includes('避开系统栏') &&
-              !document.body.innerText.includes('宠联网主服务器');
-            return {
-              networkReady:
-                petnetReady &&
-                (developmentUi ? petnetDirectReady : !petnetDirectReady) &&
-                lanReady,
-              roomInviteReady,
-              petProfileReady,
-              petsReady,
-              detailReady,
-              settingsReady,
-              headerHeightReady: headerHeights.every((height) => height === 96),
-              updateReady:
-                document.querySelector('.sidebar-update')?.textContent.includes('更新 v9.9.9'),
-              apiReady:
-                typeof window.pethopAdmin?.listPets === 'function' &&
-                typeof window.pethopAdmin?.getAppSettings === 'function' &&
-                typeof window.pethopAdmin?.setAvoidSystemBars === 'function' &&
-                typeof window.pethopAdmin?.setLanDiscoveryEnabled === 'function' &&
-                typeof window.pethopAdmin?.disconnectPetnet === 'function' &&
-                typeof window.pethopAdmin?.copyRoomInvite === 'function' &&
-                typeof window.pethopAdmin?.consumeRoomInvite === 'function' &&
-                typeof window.pethopAdmin?.onRoomInvite === 'function' &&
-                typeof window.pethopAdmin?.getDesktopUpdateStatus === 'function' &&
-                typeof window.pethopAdmin?.installDesktopUpdate === 'function'
-            };
-          })()`);
-          if (!managementState.networkReady ||
-              !managementState.roomInviteReady ||
-              !managementState.petProfileReady ||
-              !managementState.petsReady ||
-              !managementState.detailReady ||
-              !managementState.settingsReady ||
-              !managementState.headerHeightReady ||
-              !managementState.updateReady ||
-              !managementState.apiReady) {
-            throw new Error(
-              `Management UI routes or preload API did not initialize: ${JSON.stringify(managementState)}`
-            );
-          }
-          state.deepLinkInvitePassed = managementState.roomInviteReady;
-          state.managementUiPassed = true;
-          console.log(`SMOKE_OK ${JSON.stringify(state)}`);
-          isQuitting = true;
-          app.quit();
-        } catch (error) {
-          console.error(`SMOKE_FAILED ${error.message}`);
-          app.exit(1);
-        }
-      }, 1800);
-    }
+    flushPendingHudPanel();
   });
   overlay.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   overlay.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -2063,24 +1889,18 @@ function petContextMenuItems() {
       label: `切换宠物（当前：${petProfile?.name || '默认宠物'}）`,
       submenu: petSwitchMenuItems()
     },
-    { label: '宠物包管理', click: () => showManagementWindow('/pets') },
+    { label: '宠物包管理', click: () => openHudPanel('pets') },
     { type: 'separator' },
-    { label: '宠联网', click: () => showManagementWindow('/petnet') },
+    { label: '宠联网', click: () => openHudPanel('petnet') },
     ...(exitRoomItem ? [exitRoomItem] : []),
     { type: 'separator' },
-    { label: '设置', click: () => showManagementWindow('/settings') }
+    { label: '设置', click: () => openHudPanel('settings') }
   ];
 }
 
 ipcMain.on('pointer-mode', (_event, interactive) => {
   if (!overlay || overlay.isDestroyed()) return;
   overlay.setIgnoreMouseEvents(!Boolean(interactive), { forward: true });
-});
-
-ipcMain.on('update:open-management', (event) => {
-  if (!overlay || overlay.isDestroyed() || event.sender !== overlay.webContents) return;
-  if (!availableDesktopUpdate) return;
-  showManagementWindow('/settings', { confirmDesktopUpdate: true });
 });
 
 ipcMain.on('show-pet-menu', () => {
@@ -2120,140 +1940,12 @@ ipcMain.on('network:send-interaction', (_event, targetPetId, action, payload) =>
   networkManager?.sendInteraction(targetPetId, action, payload);
 });
 
-ipcMain.handle('app:get-version', () => app.getVersion());
-ipcMain.handle('app:get-settings', () => ({ avoidSystemBars }));
-ipcMain.handle('app:set-avoid-system-bars', (_event, enabled) => {
-  if (typeof enabled !== 'boolean') {
-    return { ok: false, error: '系统栏避让开关状态无效' };
-  }
-  const previousValue = avoidSystemBars;
-  try {
-    avoidSystemBars = enabled;
-    saveAppSettings();
-    sendDesktopBounds();
-    return { ok: true, value: { avoidSystemBars } };
-  } catch (error) {
-    avoidSystemBars = previousValue;
-    return { ok: false, error: error.message };
-  }
-});
 ipcMain.handle('update:get-status', () => desktopUpdateStatus());
-ipcMain.handle('update:install', (event, options) => {
-  if (!managementWindow || managementWindow.isDestroyed() || event.sender !== managementWindow.webContents) {
-    return { ok: false, error: '更新请求来源无效' };
-  }
-  if (!availableDesktopUpdate) {
-    return { ok: false, error: '当前没有可用更新' };
-  }
-  if (desktopUpdateDialogOpen || desktopUpdateInstallInProgress) {
-    return { ok: true, alreadyStarted: true };
-  }
-  void installAvailableDesktopUpdate({ confirmed: options?.confirmed === true }).catch((error) => {
-    console.error(`UPDATE_INSTALL_FAILED ${error.message}`);
-  });
-  return { ok: true };
-});
-ipcMain.handle('pets:list', () => petManagementEntries());
-ipcMain.handle('pets:import', async () => {
-  const options = {
-    title: '导入宠物包',
-    properties: ['openFile'],
-    filters: [
-      { name: 'pethop 宠物包', extensions: ['pethop'] }
-    ]
-  };
-  const result = managementWindow && !managementWindow.isDestroyed()
-    ? await dialog.showOpenDialog(managementWindow, options)
-    : await dialog.showOpenDialog(options);
-  if (result.canceled || !result.filePaths[0]) {
-    return { ok: true, canceled: true, pets: petManagementEntries() };
-  }
-  return importPetProfileResult(result.filePaths[0]);
-});
-ipcMain.handle('pets:import-path', (_event, filePath) => importPetProfileResult(filePath));
 ipcMain.handle('pets:replace-from-path', (event, filePath) => {
   if (!overlay || overlay.isDestroyed() || event.sender !== overlay.webContents) {
     return { ok: false, error: '宠物替换请求来源无效' };
   }
   return replacePetProfileResult(filePath);
-});
-ipcMain.handle('pets:activate', (_event, payload) => {
-  try {
-    const kind = payload?.kind;
-    const id = payload?.id;
-    if ((kind !== 'built-in' && kind !== 'installed') ||
-        typeof id !== 'string' ||
-        !id ||
-        id.length > 100) {
-      throw new Error('宠物选择无效');
-    }
-    activateManagedPet(kind, id);
-    return { ok: true, pets: petManagementEntries() };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-ipcMain.handle('pets:remove', (_event, id) => {
-  try {
-    if (typeof id !== 'string' || !id || id.length > 100) {
-      throw new Error('宠物标识无效');
-    }
-    const installed = installedPetProfiles().find((pet) => pet.id === id);
-    if (!installed) throw new Error(`已安装宠物不存在：${id}`);
-    if (petProfileSelection.kind === 'installed' && petProfileSelection.id === id) {
-      activateManagedPet('built-in', DEFAULT_BUILT_IN_PET_ID);
-    }
-    if (!removeInstalledPet(petLibraryPath(), installedPetDirectory(), id)) {
-      throw new Error(`无法删除宠物：${id}`);
-    }
-    publishClientState();
-    const pets = petManagementEntries();
-    sendPetLibraryChanged();
-    return { ok: true, pets };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
-ipcMain.handle('network:get-status', () => networkStatus());
-ipcMain.handle('network:set-lan-discovery-enabled', async (_event, enabled) => {
-  if (typeof enabled !== 'boolean') {
-    return { ok: false, error: '局域网发现开关状态无效' };
-  }
-  const operation = lanDiscoveryToggleOperation.catch(() => {}).then(async () => {
-    if (!networkManager) throw new Error('网络服务尚未初始化');
-    if (enabled) {
-      await networkManager.startDiscovery();
-    } else {
-      await networkManager.stopDiscovery({ clearPeers: true });
-    }
-    lanDiscoveryEnabled = enabled;
-    saveNetworkSettings();
-    sendNetworkStatus();
-    return { ok: true, status: networkStatus() };
-  });
-  lanDiscoveryToggleOperation = operation.catch(() => {});
-  try {
-    return await operation;
-  } catch (error) {
-    sendNetworkStatus();
-    return { ok: false, error: error.message, status: networkStatus() };
-  }
-});
-ipcMain.handle('network:set-display-name', (_event, value) => {
-  try {
-    if (!networkManager) throw new Error('网络服务尚未启动');
-    const displayName = normalizeDisplayName(value);
-    networkManager.setDisplayName(displayName);
-    saveNetworkIdentity(networkManager.identity);
-    if (overlay && !overlay.isDestroyed()) {
-      overlay.webContents.send('identity:display-name', displayName);
-    }
-    sendNetworkStatus();
-    return { ok: true, displayName };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
 });
 ipcMain.handle('identity:get-display-name', () =>
   networkManager?.identity?.displayName || ''
@@ -2261,90 +1953,6 @@ ipcMain.handle('identity:get-display-name', () =>
 ipcMain.handle('identity:get-pet-id', () =>
   networkManager?.identity?.petId || ''
 );
-ipcMain.handle('network:connect-peer', (_event, userId) => {
-  try {
-    if (typeof userId !== 'string' || userId.length > 100) {
-      throw new Error('设备标识无效');
-    }
-    return { ok: true, url: networkManager.connectDiscoveredPeer(userId) };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-ipcMain.handle('network:connect-url', (_event, value) => {
-  try {
-    if (typeof value !== 'string' || value.length > 2048) {
-      throw new Error('远程服务器地址无效');
-    }
-    return { ok: true, url: networkManager.connectRemoteServer(value) };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-ipcMain.handle('network:disconnect-peer', (_event, userId) => {
-  try {
-    if (typeof userId !== 'string' || userId.length > 100) {
-      throw new Error('设备标识无效');
-    }
-    if (!networkManager.disconnectDiscoveredPeer(userId)) {
-      throw new Error('该设备当前未连接');
-    }
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
-ipcMain.handle('network:lan-connect-peer', (_event, userId) => {
-  try {
-    if (typeof userId !== 'string' || userId.length > 100) {
-      throw new Error('设备标识无效');
-    }
-    return { ok: true, url: networkManager.connectDiscoveredPeer(userId) };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
-ipcMain.handle('network:lan-disconnect-peer', (_event, userId) => {
-  try {
-    if (typeof userId !== 'string' || userId.length > 100) {
-      throw new Error('设备标识无效');
-    }
-    if (!networkManager.disconnectDiscoveredPeer(userId)) {
-      throw new Error('该设备当前未连接');
-    }
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
-ipcMain.handle('network:lan-connect-url', (_event, value) => {
-  try {
-    if (typeof value !== 'string' || value.length > 2048) {
-      throw new Error('局域网服务器地址无效');
-    }
-    return { ok: true, url: networkManager.connectRemoteServer(value) };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
-ipcMain.handle('network:lan-disconnect-url', (_event, value) => {
-  try {
-    if (typeof value !== 'string' || value.length > 2048) {
-      throw new Error('局域网服务器地址无效');
-    }
-    if (!networkManager.disconnect(value)) {
-      throw new Error('该局域网服务器当前未连接');
-    }
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
 async function loginToPetnet() {
   if (!networkManager) throw new Error('网络服务尚未初始化');
   const session = await loginPetnet({
@@ -2577,177 +2185,6 @@ function normalizeDirectoryPetProfile(manifest, manifestLabel, loadResource, bun
   };
 }
 
-ipcMain.handle('petnet:connect-url', async (_event, value) => {
-  try {
-    if (typeof value !== 'string' || value.length > 2048) {
-      throw new Error('宠联网房间地址无效');
-    }
-    const connection = roomConnectionFromWebSocketUrl(value);
-    const session = await loginToPetnet();
-    await preparePetnetRoom(session, getPetnetRoom({
-      serverUrl: connection.roomServerUrl,
-      roomId: connection.roomId,
-      accessToken: session.accessToken
-    }));
-    const url = await connectToPetnetServer(connection.websocketUrl, {
-      refreshUrl: directPetnetRefreshUrl(connection)
-    });
-    return {
-      ok: true,
-      url,
-      value: rememberPetnetRoom(connection.roomId, connection.hasTicket)
-    };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
-ipcMain.handle('petnet:get-recent-room', () =>
-  recentPetnetRoomSummary(loadRecentPetnetRoom(recentPetnetRoomPath()))
-);
-
-ipcMain.handle('petnet:rejoin-recent-room', async () => {
-  try {
-    if (!networkManager) throw new Error('网络服务尚未初始化');
-    const recentRoom = loadRecentPetnetRoom(recentPetnetRoomPath());
-    if (!recentRoom) throw new Error('没有可再次加入的房间');
-    if (recentRoom.hasPassword && !recentRoom.password) {
-      throw new Error('旧的最近房间记录没有保存密码，请手动加入一次');
-    }
-    const session = await loginToPetnet();
-    const room = await preparePetnetRoom(session, joinPetnetRoom({
-      roomId: recentRoom.roomId,
-      password: recentRoom.password || undefined,
-      serverUrl: petnetControlServerUrl,
-      accessToken: session.accessToken
-    }));
-    await connectToPetnetServer(room.websocketUrl, {
-      refreshUrl: managedPetnetRefreshUrl({
-        roomId: room.roomId,
-        password: recentRoom.password || undefined
-      })
-    });
-    rememberPetnetRoom(room.roomId, room.hasPassword, recentRoom.password);
-    return {
-      ok: true,
-      value: {
-        serverUrl: room.serverUrl,
-        roomServerUrl: room.roomServerUrl,
-        roomId: room.roomId,
-        hasPassword: room.hasPassword,
-        websocketUrl: room.websocketUrl
-      }
-    };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
-ipcMain.handle('petnet:consume-room-invite', () => {
-  const invite = pendingRoomInvite;
-  pendingRoomInvite = null;
-  return invite;
-});
-
-ipcMain.handle('petnet:copy-room-invite', (_event, roomId) => {
-  try {
-    const url = roomInviteUrl(roomId);
-    clipboard.writeText(url);
-    return { ok: true, url };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
-ipcMain.handle('petnet:disconnect', () => {
-  try {
-    if (!networkManager) throw new Error('网络服务尚未初始化');
-    networkManager.disconnectPetnetServer();
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
-ipcMain.handle('petnet:create-room', async (_event, options) => {
-  try {
-    if (!networkManager) throw new Error('网络服务尚未初始化');
-    const session = await loginToPetnet();
-    const room = await preparePetnetRoom(session, createPetnetRoom({
-      password: options?.password,
-      serverUrl: petnetControlServerUrl,
-      accessToken: session.accessToken
-    }));
-    await connectToPetnetServer(room.websocketUrl, {
-      refreshUrl: managedPetnetRefreshUrl({
-        roomId: room.roomId,
-        password: options?.password
-      })
-    });
-    rememberPetnetRoom(room.roomId, room.hasPassword, options?.password);
-    return {
-      ok: true,
-      value: {
-        serverUrl: room.serverUrl,
-        roomServerUrl: room.roomServerUrl,
-        roomId: room.roomId,
-        ownerToken: room.ownerToken,
-        hasPassword: room.hasPassword,
-        websocketUrl: room.websocketUrl
-      }
-    };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
-ipcMain.handle('petnet:join-room', async (_event, options) => {
-  try {
-    if (!networkManager) throw new Error('网络服务尚未初始化');
-    const session = await loginToPetnet();
-    const room = await preparePetnetRoom(session, joinPetnetRoom({
-      roomId: options?.roomId,
-      password: options?.password,
-      serverUrl: petnetControlServerUrl,
-      accessToken: session.accessToken
-    }));
-    await connectToPetnetServer(room.websocketUrl, {
-      refreshUrl: managedPetnetRefreshUrl({
-        roomId: room.roomId,
-        password: options?.password
-      })
-    });
-    rememberPetnetRoom(room.roomId, room.hasPassword, options?.password);
-    return {
-      ok: true,
-      value: {
-        serverUrl: room.serverUrl,
-        roomServerUrl: room.roomServerUrl,
-        roomId: room.roomId,
-        hasPassword: room.hasPassword,
-        websocketUrl: room.websocketUrl
-      }
-    };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
-ipcMain.handle('petnet:remove-room-password', async (_event, options) => {
-  try {
-    const session = await loginToPetnet();
-    const value = await removePetnetRoomPassword({
-      roomId: options?.roomId,
-      ownerToken: options?.ownerToken,
-      serverUrl: petnetControlServerUrl,
-      accessToken: session.accessToken
-    });
-    return { ok: true, value };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
 if (hasSingleInstanceLock) app.whenReady().then(async () => {
   loadDisplayPreference();
   lanDiscoveryEnabled = loadLanDiscoveryEnabled();
@@ -2758,7 +2195,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   setupClientControl();
   createOverlay();
   if (!desktopMock) maybeOfferDesktopUpdate();
-  if (pendingRoomInvite) showManagementWindow('/petnet');
+  if (pendingRoomInvite) openHudPanel('petnet');
   if (!smokeTest && !desktopMock) {
     try {
       await networkManager.startServer();

@@ -42,8 +42,9 @@ test('LAN page accepts a bare IP address for manual connections', () => {
 
 test('petnet direct input routes addresses without a room path to LAN', () => {
   assert.match(networkPage, /if \(!address\.includes\('\/v1\/rooms\/'\)\)/);
-  assert.match(networkPage, /const lanResult = await window\.pethopAdmin\.connectLanUrl\(address\)/);
-  assert.match(networkPage, /window\.location\.hash = '\/lan'/);
+  assert.match(networkPage, /const lanResult = await panelClient\.connectLanUrl\(address\)/);
+  assert.match(networkPage, /onNavigate\('lan'\)/);
+  assert.doesNotMatch(networkPage, /window\.location\.hash|window\.pethopAdmin/);
 });
 
 test('LAN page reports incompatible discovered and manual connections', () => {

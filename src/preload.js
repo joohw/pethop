@@ -31,7 +31,15 @@ contextBridge.exposeInMainWorld('pethopClient', {
     const listener = (_event, snapshot) => callback(snapshot);
     ipcRenderer.on('client:snapshot', listener);
     return () => ipcRenderer.removeListener('client:snapshot', listener);
-  }
+  },
+  on: (topic, callback) => {
+    const listener = (_event, message) => {
+      if (message?.topic === topic) callback(message.payload);
+    };
+    ipcRenderer.on('client:event', listener);
+    return () => ipcRenderer.removeListener('client:event', listener);
+  },
+  pathForFile: (file) => webUtils.getPathForFile(file)
 });
 
 contextBridge.exposeInMainWorld('desktopPet', {
@@ -42,7 +50,6 @@ contextBridge.exposeInMainWorld('desktopPet', {
   reportClientToolState: (state) => ipcRenderer.send('client:tool-state', state),
   setInteractive: (value) => ipcRenderer.send('pointer-mode', Boolean(value)),
   getDesktopUpdateStatus: () => ipcRenderer.invoke('update:get-status'),
-  openDesktopUpdate: () => ipcRenderer.send('update:open-management'),
   showMenu: () => ipcRenderer.send('show-pet-menu'),
   replacePetFromFile: (file) =>
     ipcRenderer.invoke('pets:replace-from-path', webUtils.getPathForFile(file)),

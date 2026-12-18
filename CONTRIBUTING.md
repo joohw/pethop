@@ -28,7 +28,7 @@ npm ci
 npm start
 ```
 
-先确认桌宠能出现，并能打开管理中心。改管理界面时可用 `npm run dev`：它会启动 Vite 和 Electron，界面改动通常不必手动重启。这个命令还会等待宠联网控制面可用，默认指向官方服务；如果只想检查本地界面，先用 `npm start`，不用因为开发服务器等待联网就重装依赖。启动时 `scripts/dev.mjs` 会主动移除继承的 `ELECTRON_RUN_AS_NODE`，避免 Electron 被当作 Node 运行。
+先确认桌宠能出现，并能从 HUD 打开独立面板。改 HUD 面板时可用 `npm run dev`：它会先以 watch 模式构建 HUD 面板产物，再启动 Electron；面板或主进程代码改动后 Electron 会自动重启。这个命令还会等待宠联网控制面可用，默认指向官方服务；如果只想检查本地构建，可先跑 `npm run build:ui`，不用因为联网等待而重装依赖。启动时 `scripts/dev.mjs` 会主动移除继承的 `ELECTRON_RUN_AS_NODE`，避免 Electron 被当作 Node 运行。
 
 如果只跑检查和测试，不启动 Electron，可以照 [CI 配置](.github/workflows/ci.yml) 使用 `npm ci --ignore-scripts`。
 
@@ -36,7 +36,7 @@ npm start
 
 | 你看到的问题 | 从这里开始 |
 | --- | --- |
-| 管理中心的菜单、房间页或宠物列表不对 | [管理界面](ui/src/App.svelte) |
+| HUD 面板的菜单、房间页或宠物列表不对 | [HUD 面板外壳](ui/src/PanelApp.svelte) 和 [面板客户端](ui/src/lib/panel-client.ts) |
 | 透明窗口误挡鼠标，或者宠物移到另一块屏幕后错位 | [桌宠渲染入口](src/renderer.js) 和 [显示器坐标测试](test/screen-space.test.js) |
 | 导入包后动作缺帧、锚点偏移 | [宠物包 v5](docs/PET_PACKAGE_V5.md) 和 [素材测试](test/pet-assets.test.js) |
 | 串门、退房或断线重连时出现重复宠物 | [网络管理](src/network-manager.js)、[场景测试](test/scene-context.test.js) 和 [设计说明](DESIGN.md) |
