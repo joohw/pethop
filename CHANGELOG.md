@@ -15,6 +15,7 @@
 - 文档统一按 `dev` 日常开发、`main` 主线发布的模型维护，并补充 PR 检查清单和文档索引。
 - `npm run dev` 启动 Vite 与 Electron 子进程时移除继承的 `ELECTRON_RUN_AS_NODE`，避免 Electron 被误作 Node 运行。
 - 统一领域模型：新增 `World` 显示拓扑与坐标抽象，将 `SceneCoordinator`/`GameRegistry`/`ScenePetRegistry`/`SceneAvatarBinding`/`RemoteScenePoseBuffer` 重命名为 `SceneRuntime`/`SceneRegistry`/`SceneCharacterRegistry`/`CharacterPoseBinding`/`RemoteCharacterPoseBuffer`，远程宠物表现层改为 `RemoteCharacterPresentationSystem`，并在 `CONTEXT.md` 中定义 World / Scene / Character / Pet / Actor / Replica / Presentation 的边界与代码映射。
+- `README.md` 新增领域模型说明，明确 World / Scene / Character 是项目自有抽象，不依赖 Godot、Unity 或 Unreal 运行时；Godot 风格仅用于场景图节点命名与 v5 宠物包碰撞模型。
 
 ### Fixed
 

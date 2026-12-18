@@ -205,6 +205,27 @@ docs/                    架构、状态机、协议和发布文档
 
 本开源快照不包含 `landing/` 官网源码、历史安装包或生产签名与部署配置；[`docs/LANDING_DEPLOYMENT.md`](docs/LANDING_DEPLOYMENT.md) 仅保留部署说明。
 
+## 领域模型
+
+Pethop 的运行时是纯 Electron + CommonJS + 原生 Canvas 实现，不依赖 Godot、Unity 或 Unreal 运行时，也不使用它们的脚本或场景系统。`World`、`Scene`、`Character` 等名称是项目自己的领域抽象，完整定义与代码映射见 [`CONTEXT.md`](CONTEXT.md)：
+
+```text
+World（显示拓扑、边界和坐标映射）
+  └── Scene（一次活动场景实例）
+        ├── SceneDefinition（规则、update/draw/input）
+        ├── SceneContext（sceneId + sessionId + authority）
+        └── Character（场景内的宠物实体）
+              ├── Replica（权威状态缓存）
+              └── Presentation（插值/渲染投影）
+```
+
+- `World` 只提供环境，不承载角色、规则或网络状态。
+- 桌面弹弓属于 `default` 桌面场景的 `SceneDefinition` 互动规则；物理层只提供弹道、边界反弹和停止/返回机制。
+- 未来的小游戏应作为一个特殊 `Scene`：拥有自己的 `SceneDefinition` 和独立物理规则；共享时由 `session-host` 权威模拟，其他客户端只消费 `authority.frame` / `checkpoint` 并做表现插值。当前桌面版本只运行 `default` 场景，不内置小游戏。
+- 线协议仍保留 v21 的历史字段名（如 `petId`、`gameId`、`pet.snapshot`、`game.event`），它们在边界处映射为上述模型，不改变字段含义或触发协议升级。
+
+Godot 风格只影响场景图命名和宠物包碰撞模型：`src/engine/scene/graph.js` 提供 `Node2D`、`CanvasItem`、`Actor2D`、`SpriteNode` 和 `CollisionShape2D`，v5 宠物包使用 `collisionShapes` 与 `collisionTrack` 的资源和轨道描述；这不是 Godot 引擎移植。
+
 ## 文档
 
 - [`DESIGN.md`](DESIGN.md)：产品取舍、窗口边界、权威归属和网络模型。
