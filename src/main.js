@@ -2037,6 +2037,10 @@ ipcMain.on('network:pet-pose', (_event, pose) => {
   networkManager?.updateLocalPose(pose);
 });
 
+ipcMain.on('network:clear-pet-pose', () => {
+  networkManager?.clearLocalPose();
+});
+
 ipcMain.on('network:send-interaction', (_event, targetPetId, action, payload) => {
   networkManager?.sendInteraction(targetPetId, action, payload);
 });

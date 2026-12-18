@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { WebSocketServer } = require('ws');
+const { WebSocket, WebSocketServer } = require('ws');
 const {
   PetNetworkManager,
   PetRelayServer,
@@ -727,13 +727,13 @@ test('relay coalesces state, preserves topology, and drops replaceable frames fo
   const fast = {
     readyState: 1,
     bufferedAmount: 0,
-    meta: {},
+    meta: { authenticated: true, userId: 'owner-b', petId: 'pet-b' },
     send: (value) => fastMessages.push(JSON.parse(value))
   };
   const slow = {
     readyState: 1,
     bufferedAmount: 1024,
-    meta: {},
+    meta: { authenticated: true, userId: 'owner-c', petId: 'pet-c' },
     send: (value) => slowMessages.push(JSON.parse(value))
   };
   relay.clients.add(fast);
@@ -1469,4 +1469,311 @@ test('mutual discovered connections deterministically keep one game server', () 
 
   higher.reconcileGameServer();
   assert.equal(higher.gameServerUrl, remoteUrl);
+});
+
+test('relay broadcasts state and interactions only to authenticated sockets', () => {
+  const relay = new PetRelayServer();
+  const received = [];
+  const socket = (authenticated, name) => ({
+    name,
+    readyState: WebSocket.OPEN,
+    meta: authenticated
+      ? { authenticated: true, userId: 'owner-a', petId: 'pet-a', displayName: 'A' }
+      : {},
+    send: (encoded) => received.push({
+      name,
+      authenticated,
+      message: JSON.parse(encoded)
+    })
+  });
+  const sender = socket(true, 'sender');
+  const observer = socket(true, 'observer');
+  const unauthenticated = socket(false, 'unauthenticated');
+  relay.clients.add(sender);
+  relay.clients.add(observer);
+  relay.clients.add(unauthenticated);
+
+  relay.handleMessage(sender, Buffer.from(JSON.stringify({
+    type: 'pet.snapshot',
+    pet: {
+      petId: 'pet-a',
+      ownerId: 'owner-a',
+      seq: 1,
+      state: 'idle',
+      space: { u: 0.2, v: 0.4 }
+    }
+  })), { isBinary: false });
+  relay.flushPendingState();
+  relay.handleMessage(sender, Buffer.from(JSON.stringify({
+    type: 'pet.interaction',
+    event: {
+      eventId: 'heart-1',
+      action: 'heart',
+      targetPetId: 'pet-b',
+      actorPetId: 'pet-a',
+      actorOwnerId: 'owner-a',
+      ignored: 'not-forwarded'
+    }
+  })), { isBinary: false });
+
+  assert.deepEqual(
+    received.filter((entry) => !entry.authenticated).map((entry) => entry.message.type),
+    []
+  );
+  assert.deepEqual(
+    received.filter((entry) => entry.authenticated).map((entry) => entry.message.type),
+    ['room.frame', 'room.frame', 'pet.interaction']
+  );
+  const interaction = received.find((entry) => entry.message.type === 'pet.interaction');
+  assert.equal('ignored' in interaction.message.event, false);
+});
+
+test('relay pending pose follows the asset snapshot published in the same flush window', () => {
+  const relay = new PetRelayServer();
+  const messages = [];
+  relay.broadcast = (message) => messages.push(message);
+  const oldHash = 'a'.repeat(64);
+  const newHash = 'b'.repeat(64);
+  const oldAsset = {
+    hash: oldHash,
+    mimeType: 'image/png',
+    dataUrl: 'data:image/png;base64,AAAA'
+  };
+  const newAsset = {
+    hash: newHash,
+    mimeType: 'image/png',
+    dataUrl: 'data:image/png;base64,BBBB'
+  };
+  const source = {
+    meta: {
+      authenticated: true,
+      userId: 'owner-a',
+      petId: 'pet-a',
+      displayName: 'A'
+    }
+  };
+  relay.assets.set('pet-a', oldAsset);
+  relay.acceptPose(source, {
+    petId: 'pet-a',
+    ownerId: 'owner-a',
+    seq: 1,
+    sceneId: 'runner',
+    sessionId: 'session-a',
+    scenePose: 'runner-air',
+    basePose: 'jump',
+    transform: sceneTransform()
+  });
+  relay.acceptSnapshot(source, {
+    petId: 'pet-a',
+    ownerId: 'owner-a',
+    seq: 2,
+    state: 'playing',
+    space: { u: 0.5, v: 0.5 },
+    assetHash: newHash,
+    asset: newAsset
+  });
+  relay.flushPendingState();
+
+  const snapshot = messages.find((message) => message.type === 'pet.snapshot');
+  const poseMessage = messages.find((message) => message.type === 'pet.pose');
+  assert.equal(snapshot.pet.asset.hash, newHash);
+  assert.equal(poseMessage.pose.assetHash, newHash);
+  assert.equal(poseMessage.pose.asset.hash, newHash);
+});
+
+test('relay clears cached scene poses when participants end their session', () => {
+  const relay = new PetRelayServer();
+  relay.broadcast = () => {};
+  relay.send = () => {};
+  const host = {
+    meta: { authenticated: true, userId: 'host-owner', petId: 'host-pet', displayName: 'Host' }
+  };
+  const guest = {
+    meta: { authenticated: true, userId: 'guest-owner', petId: 'guest-pet', displayName: 'Guest' }
+  };
+  const pose = (petId, ownerId, seq) => ({
+    petId,
+    ownerId,
+    seq,
+    sceneId: 'runner',
+    sessionId: 'shared-session',
+    scenePose: 'runner-ground',
+    basePose: 'run',
+    transform: sceneTransform()
+  });
+  relay.acceptPose(host, pose('host-pet', 'host-owner', 2));
+  relay.acceptPose(guest, pose('guest-pet', 'guest-owner', 2));
+  assert.equal(relay.acceptGameEvent(host, {
+    eventId: 'start-1',
+    gameId: 'runner',
+    sessionId: 'shared-session',
+    seq: 1,
+    kind: 'session.start',
+    actorPetId: 'host-pet',
+    actorOwnerId: 'host-owner',
+    payload: { seed: 42, fixedHz: 120, rules: {} }
+  }), true);
+  assert.equal(relay.acceptGameEvent(guest, {
+    eventId: 'join-1',
+    gameId: 'runner',
+    sessionId: 'shared-session',
+    seq: 1,
+    kind: 'session.join',
+    actorPetId: 'guest-pet',
+    actorOwnerId: 'guest-owner',
+    payload: {}
+  }), true);
+  assert.equal(relay.poses.has('host-pet'), true);
+  assert.equal(relay.poses.has('guest-pet'), true);
+
+  assert.equal(relay.acceptGameEvent(host, {
+    eventId: 'end-1',
+    gameId: 'runner',
+    sessionId: 'shared-session',
+    seq: 2,
+    kind: 'session.end',
+    actorPetId: 'host-pet',
+    actorOwnerId: 'host-owner',
+    payload: { reason: 'user-exit' }
+  }), true);
+  assert.equal(relay.poses.has('host-pet'), false);
+  assert.equal(relay.poses.has('guest-pet'), true);
+
+  assert.equal(relay.acceptGameEvent(guest, {
+    eventId: 'end-2',
+    gameId: 'runner',
+    sessionId: 'shared-session',
+    seq: 2,
+    kind: 'session.end',
+    actorPetId: 'guest-pet',
+    actorOwnerId: 'guest-owner',
+    payload: { reason: 'user-exit' }
+  }), true);
+  assert.equal(relay.poses.size, 0);
+  assert.equal(relay.pendingPoses.size, 0);
+});
+
+test('relay rejects binary frames with text-json-required', () => {
+  const relay = new PetRelayServer();
+  const closed = [];
+  relay.handleMessage({
+    close: (code, reason) => closed.push({ code, reason })
+  }, Buffer.from(JSON.stringify({
+    type: 'hello',
+    protocolVersion: PROTOCOL_VERSION,
+    userId: 'owner-a',
+    petId: 'pet-a'
+  })), { isBinary: true });
+  assert.deepEqual(closed, [{ code: 1003, reason: 'text-json-required' }]);
+});
+
+test('numeric protocol fields reject null, empty strings, and booleans', () => {
+  const network = manager();
+  const validPet = {
+    petId: 'pet-b',
+    ownerId: 'owner-b',
+    seq: 1,
+    state: 'idle',
+    space: { u: 0.2, v: 0.4 }
+  };
+  assert.equal(network.validPet(validPet), true);
+  assert.equal(network.validPet({ ...validPet, seq: '2' }), true);
+  for (const invalid of [null, '', '   ', true, false, []]) {
+    assert.equal(network.validPet({ ...validPet, seq: invalid }), false);
+    assert.equal(network.validPet({
+      ...validPet,
+      space: { u: invalid, v: 0.4 }
+    }), false);
+  }
+
+  const validPose = {
+    petId: 'pet-b',
+    ownerId: 'owner-b',
+    seq: 1,
+    sceneId: 'runner',
+    sessionId: 'session-a',
+    scenePose: 'runner-ground',
+    basePose: 'run',
+    transform: sceneTransform()
+  };
+  assert.equal(network.validPose(validPose), true);
+  assert.equal(network.validPose({
+    ...validPose,
+    transform: { ...validPose.transform, width: true }
+  }), false);
+  assert.equal(network.validPose({
+    ...validPose,
+    transform: { ...validPose.transform, opacity: null }
+  }), false);
+
+  const interaction = {
+    eventId: 'grab-1',
+    action: 'grab',
+    targetPetId: 'pet-b',
+    actorPetId: 'pet-a',
+    actorOwnerId: 'owner-a',
+    grabId: 'grab-gesture',
+    phase: 'change',
+    space: { u: 0.2, v: 0.4 }
+  };
+  assert.equal(network.validInteraction(interaction), true);
+  assert.equal(network.validInteraction({
+    ...interaction,
+    space: { u: null, v: 0.4 }
+  }), false);
+  assert.equal(network.validInteraction({
+    ...interaction,
+    space: { u: true, v: 0.4 }
+  }), false);
+
+  const gameEvent = {
+    eventId: 'join-1',
+    gameId: 'runner',
+    sessionId: 'session-a',
+    seq: 1,
+    kind: 'session.join',
+    actorPetId: 'pet-a',
+    actorOwnerId: 'owner-a',
+    payload: {}
+  };
+  assert.equal(network.validGameEvent(gameEvent), true);
+  assert.equal(network.validGameEvent({ ...gameEvent, seq: true }), false);
+  assert.equal(network.validGameEvent({ ...gameEvent, seq: null }), false);
+});
+
+test('reconnecting while previous socket is closing opens a fresh connection', async () => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise((resolve) => server.once('listening', resolve));
+  const hellos = [];
+  server.on('connection', (socket) => {
+    socket.on('message', (data) => {
+      try {
+        const message = JSON.parse(data.toString());
+        if (message.type === 'hello') hellos.push(message.userId);
+      } catch {
+        // Ignore malformed test messages.
+      }
+    });
+  });
+  const network = manager('device-a');
+  const url = `ws://127.0.0.1:${server.address().port}`;
+  try {
+    network.connectRemoteServer(url);
+    await network.waitForOutboundOpen(url, 1000);
+    const firstSocket = network.outbound.get(url);
+    network.disconnect(url);
+    assert.equal(firstSocket.readyState, WebSocket.CLOSING);
+    network.connectRemoteServer(url);
+    await network.waitForOutboundOpen(url, 1000);
+    assert.notEqual(network.outbound.get(url), firstSocket);
+    assert.equal(network.outbound.get(url).readyState, WebSocket.OPEN);
+    const startedAt = Date.now();
+    while (hellos.length < 2 && Date.now() - startedAt < 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(hellos.length, 2);
+  } finally {
+    network.disconnect(url);
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

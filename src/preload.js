@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('desktopPet', {
   showRemoteMenu: (target) => ipcRenderer.send('show-remote-pet-menu', target),
   publishSnapshot: (snapshot) => ipcRenderer.send('network:pet-snapshot', snapshot),
   publishPose: (pose) => ipcRenderer.send('network:pet-pose', pose),
+  clearPose: () => ipcRenderer.send('network:clear-pet-pose'),
   sendInteraction: (targetPetId, action, payload) => {
     ipcRenderer.send('network:send-interaction', targetPetId, action, payload);
   },

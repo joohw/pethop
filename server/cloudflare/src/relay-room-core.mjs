@@ -334,7 +334,9 @@ export class RelayRoomCore {
       this.poses.set(pet.petId, pose);
       const pendingPose = this.pendingPoses.get(pet.petId);
       if (pendingPose) {
-        pendingPose.message.pose = { ...pendingPose.message.pose, assetHash };
+        pendingPose.message.pose = pendingPose.message.pose.asset
+          ? this.withAsset({ ...pendingPose.message.pose, assetHash })
+          : { ...pendingPose.message.pose, assetHash };
       }
     }
     const previousPending = this.pendingSnapshots.get(pet.petId);
@@ -508,6 +510,7 @@ export class RelayRoomCore {
       participants.delete(event.actorPetId);
       this.gameSessionMembers.get(event.gameId)?.delete(event.actorPetId);
       this.gameSessionSequences.get(event.gameId)?.delete(event.actorPetId);
+      this.clearScenePoses(event.gameId, event.sessionId, event.actorPetId);
       const outgoing = participants.size === 0
         ? {
             ...event,
@@ -593,6 +596,7 @@ export class RelayRoomCore {
   }
 
   clearGameSession(gameId) {
+    const sessionId = this.activeGameSessions.get(gameId)?.sessionId;
     this.activeGameSessions.delete(gameId);
     this.activeSceneStates.delete(gameId);
     this.gameAuthorities.delete(gameId);
@@ -600,6 +604,16 @@ export class RelayRoomCore {
     this.gameSessionMembers.delete(gameId);
     this.gameSessionSequences.delete(gameId);
     this.sceneEventLogs.delete(gameId);
+    if (sessionId) this.clearScenePoses(gameId, sessionId);
+  }
+
+  clearScenePoses(gameId, sessionId, petId = null) {
+    for (const [candidatePetId, pose] of this.poses) {
+      if (pose.sceneId !== gameId || pose.sessionId !== sessionId) continue;
+      if (petId && candidatePetId !== petId) continue;
+      this.poses.delete(candidatePetId);
+      this.pendingPoses.delete(candidatePetId);
+    }
   }
 
   migrateGameAuthority(gameId, previousAuthorityPetId, io) {
