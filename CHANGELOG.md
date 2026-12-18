@@ -8,7 +8,6 @@
 
 ### Added
 
-- 合并内置 v5 宠物包“哆啦A梦”及动作、碰撞体和帧序列测试。
 - 新增 `CONTEXT.md`、`DESIGN.md`、`CONTRIBUTING.md`、`CHANGELOG.md` 和完善后的 `docs/README.md`。
 
 ### Changed
@@ -23,6 +22,10 @@
 - 退出或结束共享场景时清理对应场景的缓存姿态和主进程 `localPose`，避免迟到或重连客户端重放已结束会话的“游玩中”姿态。
 - 修复断开后立即重连同一地址时复用 `CLOSING` socket 导致重连状态卡死的问题。
 - 统一 Node 中继与 Cloudflare 的数值校验、互动字段白名单和状态大小限制，拒绝 `null`、空字符串和布尔值伪装成数字。
+
+### Removed
+
+- 移除未获得再分发许可的“哆啦A梦”内置素材及其测试与文档引用，仅保留有授权的内置宠物。
 
 
 [Unreleased]: https://github.com/joohw/pethop/tree/dev

@@ -167,40 +167,12 @@ test('built-in pet discovery keeps the default pet first', () => {
 });
 
 test('normalized built-in pets coordinate standard and special-pose colliders', () => {
-  for (const petId of ['orange-owl', 'doraemon', 'delivery-penguin']) {
+  for (const petId of ['orange-owl', 'delivery-penguin']) {
     const pet = builtInPets.find((entry) => entry.id === petId);
     assert.ok(pet, `${petId} must be discoverable`);
     const manifest = JSON.parse(fs.readFileSync(pet.manifestPath, 'utf8'));
     assertCoordinatedBuiltInColliders(manifest);
   }
-});
-
-test('Doraemon jump uses a three-frame right-facing airborne sequence', () => {
-  const pet = builtInPets.find((entry) => entry.id === 'doraemon');
-  assert.ok(pet);
-  const manifest = JSON.parse(fs.readFileSync(pet.manifestPath, 'utf8'));
-  const jump = manifest.actions.jump.directions.right;
-  assert.equal(jump.playback, 'once-hold');
-  assert.deepEqual(jump.frames.map((frame) => frame.image), [
-    './actions/jump/000.webp',
-    './actions/jump/001.webp',
-    './actions/jump/003.webp'
-  ]);
-  assert.ok(jump.frames.every((frame) => frame.image.startsWith('./actions/jump/')));
-});
-
-test('Doraemon walk uses three distinct representative poses', () => {
-  const pet = builtInPets.find((entry) => entry.id === 'doraemon');
-  assert.ok(pet);
-  const manifest = JSON.parse(fs.readFileSync(pet.manifestPath, 'utf8'));
-  const walk = manifest.actions.walk.directions.right;
-  assert.deepEqual(walk.frames.map((frame) => frame.image), [
-    './actions/walk-right/000.webp',
-    './actions/walk-right/003.webp',
-    './actions/walk-right/007.webp'
-  ]);
-  assert.equal(walk.fps, 4);
-  assert.equal(walk.playback, 'loop');
 });
 
 for (const pet of builtInPets.filter((entry) => entry.id !== 'orange-owl')) {
