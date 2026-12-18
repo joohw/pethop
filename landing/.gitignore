@@ -1,0 +1,22 @@
+# dependencies
+/node_modules
+
+# build and tool output
+/dist/
+/.next/
+/.vinext/
+/.wrangler/
+/out/
+/coverage/
+next-env.d.ts
+*.tsbuildinfo
+
+# environment and logs
+.env*
+!.env.example
+*.log
+*.pem
+
+# misc
+.DS_Store
+Thumbs.db

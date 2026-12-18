@@ -1,6 +1,6 @@
 # PetHop 局域网发现与 WebSocket 宠物事件协议 v21
 
-本文记录 `src/network-manager.js` 当前实际接受和发送的协议。设备可通过 UDP 自动发现或由用户输入局域网地址，再使用 WebSocket 文本帧交换 JSON；WebSocket 协商压缩并把单连接 `maxPayload` 设为 14 MiB，以容纳 10 MiB 目录式宠物包 bundle 的 Base64 握手。解码后的素材仍单独执行 10 MiB/2 MiB 限制。
+本文记录 `src/network-protocol.js` 定义的线协议。桌面客户端和 Node 中继分别位于 `src/network-client.js` 和 `src/network-relay.js`，Cloudflare 复用同一套校验。设备可通过 UDP 自动发现或由用户输入局域网地址，再使用 WebSocket 文本帧交换 JSON；WebSocket 协商压缩并把单连接 `maxPayload` 设为 14 MiB，以容纳 10 MiB 目录式宠物包 bundle 的 Base64 握手。解码后的素材仍单独执行 10 MiB/2 MiB 限制。
 
 > 当前桌面客户端不包含可玩的小游戏，不发送 `pet.pose` 或 `game.event`，也没有游戏场景输入、菜单或相关 IPC。中继/校验层仍接受并转发符合格式的 `pet.pose` 和 `game.event`，用于兼容旧客户端、协议测试和未来的共享场景扩展；下文中这些段落描述的是协议层能力，不代表当前客户端提供游戏。
 
@@ -535,18 +535,17 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 
 ## 内部 IPC 事件
 
-WebSocket 协议之外，Electron 通过唯一 preload 暴露以下内部通道。HUD 与 HUD 面板只使用 `window.pethopClient`；以下为渲染进程直接使用的桌宠适配通道：
+以下通道只用于 Electron 进程间通信。Renderer、HUD 和面板通过 `window.petClient` SDK 调用 preload 的 `window.pethopClient`。命令、事件与快照契约见 `src/client-contract.ts`。
 
 | IPC | 方向 | 用途 |
 | --- | --- | --- |
-| `identity:get-pet-id` | renderer → main | 读取本机稳定 `petId`，用于互动与网络状态标识 |
 | `network:pet-snapshot` | renderer → main | 发布本机快照 |
 | `network:send-interaction` | renderer → main | 请求发送互动 |
 | `network:remote-pet` | main → renderer | 交付远程快照和本机显示器分配 |
 | `network:remote-pet-removed` | main → renderer | 删除远程副本 |
 | `network:pet-interaction` | main → renderer | 应用互动 |
 | `client:invoke` | overlay renderer → main | `pethopClient.invoke(method, payload)`：调用 `tools.*`、`pet.*`、`pets.*`、`settings.*`、`display.activate`、`network.*`、`update.install`、`app.quit` 等客户端能力 |
-| `client:snapshot` | overlay renderer → main | `pethopClient.snapshot()`：读取带 `revision` 的客户端快照 |
+| `client:snapshot` | overlay renderer → main | 读取带 `revision` 的客户端快照，包含 `identity.petId`、`identity.displayName` 和 `update` |
 | `client:snapshot` | main → renderer | `pethopClient.subscribe`：广播客户端快照变化 |
 | `client:event` | main → renderer | `pethopClient.on(topic, callback)`：接收 `hud.open-panel`、`network.status`、`network.room-invite`、`pets.changed` 等事件 |
 | `client:tool-state` | renderer → main | 上报当前工具与锁定状态 |

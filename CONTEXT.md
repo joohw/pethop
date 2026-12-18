@@ -90,18 +90,18 @@ HUD、HUD 面板、调试控制台或未来原生 MVC 等交互入口与 `Client
 - 避免：由 HUD 直接调用渲染函数、Electron API 或宠物方法；把 `ClientChannel` 当作网络协议。
 
 **HUD（抬头式交互入口）**:
-覆盖在桌面底部、由 `ClientChannel` 驱动的常驻交互入口。当前实现是底部居中的横向工具栏加可展开控制中心，负责呈现快照、收集用户意图和维护少量纯视图状态；不拥有宠物、场景、网络或设置状态。应用只有一个透明覆盖层，不再创建独立管理窗口；桌面其他 UI 都是 HUD 按需打开的独立面板。未来可由独立窗口、控制台或原生 MVC 使用同一通道替换。
-- 代码：`src/hud-model.js` 的 `HudModel`（注入 `invoke / snapshot / subscribe / on` 客户端，维护面板开合、当前独立面板、pending、notice 等视图状态）；`src/hud.js` 的 `PetHudView`（DOM 投影与点击映射）；`src/hud-panel-host.js` 的 `HudPanelHost`（把独立面板挂载到 overlay 内的隔离层）。
+覆盖在桌面底部、由 `ClientChannel` 驱动的常驻交互入口。当前实现是底部居中的横向工具栏，负责呈现快照、收集用户意图和维护少量纯视图状态；不拥有宠物、场景、网络或设置状态。应用只有一个透明覆盖层，不再创建独立管理窗口；桌面其他 UI 都是 HUD 按需打开的独立面板。未来可由独立窗口、控制台或原生 MVC 使用同一通道替换。
+- 代码：`src/hud-model.js` 的 `HudModel`（注入 `invoke / snapshot / subscribe / on` 客户端，维护当前独立面板、pending、notice 等视图状态）；`src/hud.js` 的 `PetHudView`（DOM 投影与点击映射）；`src/hud-panel-host.js` 的 `HudPanelHost`（把独立面板挂载到 overlay 内的隔离层）。
 - 避免：在 HUD 中直接修改宠物位置或工具状态；把 HUD 布局、样式或 DOM 结构放进客户端能力模型。
 
 **HudPanel（HUD 独立面板）**:
-由 HUD 入口按需打开的单一功能 UI，例如设置、宠物属性、宠物包、宠联网或局域网连接。每个面板是独立、可关闭的 Svelte 组件树，运行在同一透明覆盖层的隔离 Shadow DOM 层中；通过 `panel-client` 适配 `ClientChannel`，不拥有自己的 Electron 窗口、侧栏、路由或主进程 IPC。
-- 代码：`ui/src/PanelApp.svelte`（单面板外壳与标题栏）；`ui/src/routes/` 下各功能组件；`ui/src/lib/panel-client.ts`（类型化的 `ClientChannel` 适配器）；`ui/src/hud-panels.ts`（Shadow DOM 挂载/卸载入口）。
+HUD 有宠物、联机、系统设置三个独立面板。宠物面板内切换宠物包与宠物属性，联机面板内切换宠联网与局域网。每个面板是独立、可关闭的 React 组件树，运行在同一透明覆盖层的隔离 Shadow DOM 层中；通过 `panel-client` 适配 `ClientChannel`，不拥有自己的 Electron 窗口、侧栏、路由或主进程 IPC。
+- 代码：`ui/src/PanelApp.tsx`（单面板外壳与标题栏）；`ui/src/routes/` 下各功能组件；`ui/src/lib/panel-client.ts`（类型化的 `ClientChannel` 适配器）；`ui/src/hud-panels.ts`（Shadow DOM 挂载/卸载入口）。
 - 避免：恢复独立 `BrowserWindow`、侧栏导航或 Hash Router；在面板中绕过 `ClientChannel` 调用 `ipcRenderer` 或直接读写主进程状态。
 
 **ClientTool（客户端工具）**:
 `Client` 提供给交互入口的一种操作模式，当前为 `move / slingshot / punch / heart`，分别映射到默认桌面场景既有互动动作 `grab / slingshot / punch / heart`。工具选择属于客户端输入意图，具体效果仍由 `DefaultDesktopScene`、状态机和角色物理产生。
-- 代码：`src/client-tools.js` 的 `CLIENT_TOOLS`；`src/renderer.js` 的 `handleClientProviderCommand` 与既有 `desktopInteractionModes`。
+- 代码：`src/client-tools.js` 的 `CLIENT_TOOLS`；`src/desktop-input.js` 的 `handleClientProviderCommand` 与既有 `desktopInteractionModes`。
 - 避免：为 UI 工具另建一套场景规则或网络互动动作；把工具按钮状态当作场景状态。
 
 ## 代码命名映射
@@ -117,11 +117,11 @@ HUD、HUD 面板、调试控制台或未来原生 MVC 等交互入口与 `Client
 | Replica | `SceneReplicaStore`；`RemoteCharacterPresentationSystem.replicas` | 权威状态缓存 |
 | Presentation | `RemoteCharacterPresentationSystem`；`pet-canvas-renderer.js` | 插值与渲染投影 |
 | SceneCommand | `normalizeSceneInput`；`SceneCharacterRegistry.applyInput` | 通用结构化输入 |
-| Interaction | `PetNetworkManager.sendInteraction` / `validInteraction` | 桌面互动事件 |
+| Interaction | `PetNetworkClient.sendInteraction` / `validInteraction` | 桌面互动事件 |
 | Client | `src/main.js`；`src/client-control.js`；`src/client-tools.js` | 本地客户端与能力所有者 |
 | ClientChannel | `ClientControlCenter`；`window.pethopClient` | `invoke / snapshot / subscribe` 统一通道 |
 | HUD | `src/hud-model.js` → `HudModel`；`src/hud.js` → `PetHudView` | 只依赖客户端通道的交互入口与视图模型 |
-| HudPanel | `src/hud-panel-host.js` → `HudPanelHost`；`ui/src/PanelApp.svelte`；`ui/src/hud-panels.ts` | 单一功能的独立 HUD 面板，无独立窗口/路由 |
+| HudPanel | `src/hud-panel-host.js` → `HudPanelHost`；`ui/src/PanelApp.tsx`；`ui/src/hud-panels.ts` | 单一功能的独立 HUD 面板，无独立窗口/路由 |
 | ClientTool | `CLIENT_TOOLS`；`handleClientProviderCommand` | 客户端工具目录与渲染侧 provider |
 
 ## 兼容性边界

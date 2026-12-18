@@ -1,0 +1,116 @@
+{
+  "orange-owl": {
+    "name": "橘团",
+    "manifest": "assets/pets/default/default.pet.json",
+    "actions": {
+      "idle": {
+        "sourceAction": "idle",
+        "frames": 4,
+        "fps": 6,
+        "playback": "loop",
+        "frameWidth": 192,
+        "frameHeight": 208
+      },
+      "walk": {
+        "sourceAction": "walk",
+        "frames": 4,
+        "fps": 9,
+        "playback": "loop",
+        "frameWidth": 192,
+        "frameHeight": 208
+      },
+      "interact": {
+        "sourceAction": "interact",
+        "frames": 4,
+        "fps": 10,
+        "playback": "once",
+        "frameWidth": 192,
+        "frameHeight": 208
+      },
+      "sleep": {
+        "sourceAction": "sleep",
+        "frames": 4,
+        "fps": 4,
+        "playback": "loop",
+        "frameWidth": 192,
+        "frameHeight": 208
+      }
+    }
+  },
+  "sparkle-mouse": {
+    "name": "闪闪鼠",
+    "manifest": "assets/pets/sparkle-mouse/sparkle-mouse.pet.json",
+    "actions": {
+      "idle": {
+        "sourceAction": "idle",
+        "frames": 4,
+        "fps": 6,
+        "playback": "loop",
+        "frameWidth": 192,
+        "frameHeight": 208
+      },
+      "walk": {
+        "sourceAction": "walk",
+        "frames": 4,
+        "fps": 8,
+        "playback": "loop",
+        "frameWidth": 192,
+        "frameHeight": 208
+      },
+      "run": {
+        "sourceAction": "run",
+        "frames": 4,
+        "fps": 12,
+        "playback": "loop",
+        "frameWidth": 192,
+        "frameHeight": 208
+      },
+      "interact": {
+        "sourceAction": "interact",
+        "frames": 4,
+        "fps": 10,
+        "playback": "once",
+        "frameWidth": 192,
+        "frameHeight": 208
+      }
+    }
+  },
+  "delivery-penguin": {
+    "name": "闪送",
+    "manifest": "assets/pets/delivery-penguin/delivery-penguin.pet.json",
+    "actions": {
+      "idle": {
+        "sourceAction": "idle",
+        "frames": 8,
+        "fps": 4,
+        "playback": "loop",
+        "frameWidth": 192,
+        "frameHeight": 208
+      },
+      "walk": {
+        "sourceAction": "move-right",
+        "frames": 8,
+        "fps": 10,
+        "playback": "loop",
+        "frameWidth": 192,
+        "frameHeight": 208
+      },
+      "interact": {
+        "sourceAction": "interact",
+        "frames": 7,
+        "fps": 8,
+        "playback": "once",
+        "frameWidth": 192,
+        "frameHeight": 208
+      },
+      "sleep": {
+        "sourceAction": "sleep",
+        "frames": 8,
+        "fps": 3,
+        "playback": "loop",
+        "frameWidth": 192,
+        "frameHeight": 208
+      }
+    }
+  }
+}

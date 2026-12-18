@@ -36,10 +36,11 @@ npm start
 
 | 你看到的问题 | 从这里开始 |
 | --- | --- |
-| HUD 面板的菜单、房间页或宠物列表不对 | [HUD 面板外壳](ui/src/PanelApp.svelte) 和 [面板客户端](ui/src/lib/panel-client.ts) |
+| HUD 面板的菜单、房间页或宠物列表不对 | [HUD 面板外壳](ui/src/PanelApp.tsx) 和 [面板客户端](ui/src/lib/panel-client.ts) |
+| 官网首页、邀请页、下载入口或版本接口不对 | [官网源码](landing/README.md) 和 [落地页部署](docs/LANDING_DEPLOYMENT.md) |
 | 透明窗口误挡鼠标，或者宠物移到另一块屏幕后错位 | [桌宠渲染入口](src/renderer.js) 和 [显示器坐标测试](test/screen-space.test.js) |
 | 导入包后动作缺帧、锚点偏移 | [宠物包 v5](docs/PET_PACKAGE_V5.md) 和 [素材测试](test/pet-assets.test.js) |
-| 串门、退房或断线重连时出现重复宠物 | [网络管理](src/network-manager.js)、[场景测试](test/scene-context.test.js) 和 [设计说明](DESIGN.md) |
+| 串门、退房或断线重连时出现重复宠物 | [客户端](src/network-client.js)、[中继](src/network-relay.js)、[场景测试](test/scene-context.test.js) 和 [设计说明](DESIGN.md) |
 | 消息格式、校验或中继行为 | [网络协议](docs/NETWORK_PROTOCOL.md) 和 [网络协议测试](test/network-discovery.test.js) |
 
 例如，宠物在第二块屏上拖不动，先记录两块屏的排列和缩放，看看问题是只发生在桌面，还是进房后也发生。这样比从所有 Electron、Canvas 和 WebSocket 文件里同时找原因快。改到系统窗口和多屏行为时，自动测试能帮你锁住坐标算法，但不能替代在真实桌面上拖一次。
@@ -50,6 +51,7 @@ npm start
 
 ```sh
 npm run check
+npm run check:unused
 npm test
 npm run build:ui
 ```
@@ -60,6 +62,15 @@ npm run build:ui
 npm run check:cloudflare
 npm run test:cloudflare
 ```
+
+改官网 `landing/` 时，先安装它自己的依赖（Node.js `>=22.13.0`），再跑：
+
+```sh
+npm ci --prefix landing
+npm --prefix landing run check:cloudflare
+```
+
+它会执行 lint、渲染/路由测试（含一次 Vinext 构建）、`vinext check` 和 Wrangler dry-run。内置宠物素材或动作帧有变动时，用 `landing/scripts/generate-assets.py` 重新生成官网精灵图与 `landing/lib/pet-animations.json`，否则测试会报告与桌面宠物包不同步。官网 UI 与动画同样必须由人工在真实浏览器中验收，自动化测试不能替代。
 
 若改了消息含义，在 PR 里写一句旧客户端会怎样，并一起更新 [协议文档](docs/NETWORK_PROTOCOL.md)、`scripts/mock-client.js` 和 `scripts/network-smoke.js`；别只说「兼容」。破坏兼容性的改动必须递增 `PROTOCOL_VERSION` 并说明旧版本的行为。
 

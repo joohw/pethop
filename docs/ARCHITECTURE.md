@@ -2,12 +2,66 @@
 
 > 本文区分当前已实现的局域网/临时房间架构与后续公网演进。当前线协议的准确字段与校验以 [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) 为准，宠物行为以 [STATE_MACHINE.md](STATE_MACHINE.md) 为准。
 
+## 桌面端模块与调用关系
+
+下图中的实线表示调用方向，虚线表示事件、快照或可选的本地中继。三个面板共用同一个透明覆盖层。
+
+```mermaid
+flowchart TB
+  subgraph R[渲染进程]
+    HUD[HUD 工具栏] --> Model[HudModel]
+    Model -.当前面板.-> Host[HudPanelHost]
+    Host --> Panels[宠物 / 联机 / 系统设置]
+    Panels --> Adapter[panel-client]
+    Model --> SDK[Client SDK]
+    Adapter --> SDK
+    Renderer[renderer.js] --> SDK
+    Renderer --> Input[桌面输入与远程手势]
+    Renderer --> Sim[桌面模拟]
+    Input --> Sim
+    Sim --> Controllers[互动 / 弹弓 / 状态机]
+    Sim --> Physics[物理引擎]
+    Renderer --> Draw[精灵与 Canvas 绘制]
+    Renderer --> Publisher[姿态发布]
+  end
+  SDK --> Bridge[Preload · pethopClient]
+  Input --> Native[Preload · desktopPet]
+  Publisher --> Native
+  subgraph M[Electron 主进程]
+    Bridge --> IPC[Overlay Client Bridge]
+    IPC --> Center[ClientControlCenter]
+    Center -.事件与快照.-> IPC
+    Center --> Pet[PetService]
+    Center --> Network[NetworkService]
+    Center --> Update[UpdateService]
+    Center --> Main[main.js 窗口与系统操作]
+    Pet -->|切换素材| Network
+    Network --> Rooms[RoomService]
+    Rooms --> Client[PetNetworkClient]
+    Network --> Client
+    Native --> Main
+    Main --> Network
+    Client -.远程副本.-> Remote[Remote Pet Bridge]
+    Remote -.远程数据.-> Native
+    Client -.可选注入.-> Relay[PetRelayServer]
+  end
+  Client --> Protocol[network-protocol.js]
+  Relay --> Protocol
+  Node[Node 房间服务] --> Relay
+  Worker[Cloudflare 房间服务] --> Protocol
+```
+
+- HUD 模型依赖注入的客户端接口。React 面板通过 `panel-client.ts` 使用 `window.petClient`，挂载依赖 Shadow DOM 和宿主提供的关闭回调。换宿主时需要提供这些接口。
+- 普通命令由 `overlay-client-bridge.js` 验证来源后派发，工具命令交给渲染端 provider 执行。鼠标穿透、原生菜单、拖入文件和高频同步继续使用 `desktopPet` 专用接口。
+- preload 的订阅返回取消函数。面板卸载时清理自身订阅，覆盖层在 `pagehide` 停止帧循环、取消输入监听和计时器、释放 HUD 及 IPC 订阅。主进程在退出时解除桥接和网络监听。
+- `network-client.js` 负责连接、发现、心跳和重连。只有需要本地监听的宿主才注入 `network-relay.js` 中的中继。两者共用 `network-transport.js` 的 Node WebSocket 配置，Cloudflare 在 `protocol.mjs` 处理运行时特有的帧读取。两端使用同一份消息校验规则。
+
 ## 当前已实现：对等主机 + 客户端
 
 桌面应用现在同时运行两个相互解耦的角色：
 
 - 无宠物身份的 `PetRelayServer` 固定监听 `0.0.0.0:17654`，只负责握手校验、按 `petId` 缓存素材/最新状态和转发消息，不读取或模拟服务机器上的宠物。
-- 服务机器上的宠物也是普通 `PetNetworkManager` 客户端，通过 `127.0.0.1` 连接本机中继；它与其他设备使用相同的 `hello`、状态和素材发布路径。
+- 服务机器上的宠物也是普通 `PetNetworkClient` 客户端，通过 `127.0.0.1` 连接本机中继；它与其他设备使用相同的 `hello`、状态和素材发布路径。
 - 每台设备通过 UDP `17655` 广播与组播自动发现同一局域网中的 PetHop；用户在附近设备列表中点击连接，局域网页不接收手动服务器地址。
 - 局域网页的自动发现开关默认开启且只控制 UDP 发现。关闭发现不会停止 WebSocket 监听、现有连接或宠联网。
 - 当前桌面客户端只运行默认桌面场景，由宠物所有者权威模拟状态机、拖拽和弹射。协议层保留共享场景 authority 校验框架，供旧客户端兼容和未来场景扩展，但本版本不注册或运行任何小游戏。
@@ -23,7 +77,7 @@
 
 该实现用于可信局域网验证玩法。它不具备账号认证、访问控制、TLS、NAT 穿透、邀请撤销和服务端反作弊能力，因此不应直接把端口暴露到公网。
 
-Electron 主进程在初始化窗口和网络服务前获取单实例锁。应用只维护一个透明覆盖层窗口；后续启动不会创建第二套 HUD、窗口、WebSocket 监听或桌宠状态机，只通知已有实例显示桌宠，并在有房间深链时直接在 HUD 中打开宠联网面板。
+Electron 主进程在初始化窗口和网络服务前获取单实例锁。应用只维护一个透明覆盖层窗口；后续启动不会创建第二套 HUD、窗口、WebSocket 监听或桌宠状态机，只通知已有实例显示桌宠，并在有房间深链时直接在 HUD 中打开联机面板的宠联网页。
 
 开发用无 UI 客户端通过 `npm run mock:desktop` 启动同一个 Electron 入口，但在请求单实例锁前切换到按 mock ID 隔离的临时 `userData`。它保留正式 preload、隐藏的桌宠 renderer、状态机、Canvas 物理及网络发布路径，仅在主进程生命周期适配层禁用窗口显示、HUD 交互、HUD 面板、更新检查、本地中继和 UDP 发现，并主动连接指定 WebSocket。隐藏页面的 `requestAnimationFrame` 会被 Chromium 限频，因此无 UI 模式只为同一个 `CanvasRenderEngine` 注入 60 Hz timer 帧时钟，避免状态机、闲逛和远程弹弓物理变慢，不复制行为实现。这样远程拖拽和弹弓测试复用真实客户端代码；`scripts/mock-client.js` 仍保留为不运行 renderer 的协议级 Node 冒烟客户端。
 
@@ -32,27 +86,28 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。应�
 系统托盘与独立管理窗口都已完全移除。透明覆盖层窗口同时承载 Canvas 桌宠、底部 HUD 和按需打开的 HUD 独立面板；HUD 是主要交互入口。客户端能力、HUD 和面板互不拥有状态：切换宠物、显示器、管理宠物包、读写设置、连接/退出房间、安装更新、退出应用和选择交互工具都是 `Client` 能力；HUD 及各面板只是通过统一通道调用能力并渲染快照/局部视图的入口。
 
 - 主进程 `src/client-control.js` 的 `ClientControlCenter` 注册能力，统一返回 `{ ok, value }` 或 `{ ok: false, error }`，生成带递增 `revision` 的客户端快照并广播给已授权的 preload。
-- 唯一 preload `src/preload.js` 暴露 `window.pethopClient`，提供 `invoke(method, payload)`、`snapshot()`、`subscribe(listener)`、`on(topic, callback)` 以及 `pathForFile(file)`。HUD、HUD 面板、调试控制台或未来的原生 MVC 只需依赖该通道即可复用同一能力集，不直接接触 Electron API。
+- `src/client-contract.ts` 定义命令参数与成功返回值、事件载荷和快照结构。新增能力时同步更新契约与主进程注册，并在主进程校验外部参数。
+- `src/client-sdk.js` 将 preload 的 `window.pethopClient` 封装成 `window.petClient`，供 Renderer、HUD 和面板共用。SDK 合并并发快照读取，按 `revision` 忽略迟到的旧状态。身份和更新进度来自快照，实时姿态、原生菜单和鼠标穿透仍走桌宠专用通道。
 - 渲染进程专属的能力（当前为 `tools.activate`、`tools.cycle`）由主进程作为代理，把请求通过 preload 转给渲染侧注册的 provider；`ClientControlCenter` 不直接调用 Canvas 或状态机内部函数。
 - 工具目录位于 `src/client-tools.js`：`move / slingshot / punch / heart` 映射到既有桌面互动动作 `grab / slingshot / punch / heart`。工具选择是客户端输入意图，仍由默认桌面场景、状态机和物理产生实际效果。
 - 主进程通过 `client:event` 发布事件，当前主题包括 `hud.open-panel`、`network.status`、`network.room-invite`、`pets.changed`；`invoke` 成功后也会递增快照 `revision` 并广播。
-- HUD 拆为 `src/hud-model.js` 的 `HudModel` 与 `src/hud.js` 的 `PetHudView`：前者只持有客户端快照、控制中心开合、当前独立面板、pending 和错误提示等视图状态，并只调用注入的客户端通道；后者只负责 DOM 投影和点击映射。HUD 不直接访问 Electron、Canvas 或渲染函数。
+- HUD 拆为 `src/hud-model.js` 的 `HudModel` 与 `src/hud.js` 的 `PetHudView`：前者只持有客户端快照、当前独立面板、pending 和错误提示等视图状态，并只调用注入的客户端通道；后者只负责 DOM 投影和点击映射。HUD 不直接访问 Electron、Canvas 或渲染函数。
 - HUD 常驻选中显示器的底部居中位置（在 `workArea` 内避开任务栏和 Dock）。透明窗口默认保持点击穿透，只有鼠标移入 HUD、已打开面板或宠物等可交互区域时才暂时接管点击；HUD 的悬停、工具切换和面板展开不触发宠物输入或滚轮切换。
-- 系统托盘 API 已从主进程移除。关闭透明覆盖层或选择 HUD 的“退出”都会结束应用；旧的“隐藏桌宠后从托盘恢复”路径不再存在。
+- 系统托盘 API 已从主进程移除。关闭透明覆盖层或选择“系统设置”中的“退出 PetHop”都会结束应用；旧的“隐藏桌宠后从托盘恢复”路径不再存在。
 
 ## HUD 独立面板
 
 桌宠透明覆盖层继续使用 `src/index.html` 和原生 Canvas。所有非桌宠 UI 都是同一个覆盖层内的 HUD 独立面板，而不是独立 `BrowserWindow`、侧栏应用或 Hash Router 页面；因此不存在 `managementWindow` 或 `management-preload.js`。
 
-面板源码位于 `ui/`，使用 Svelte 5、Vite 和 TypeScript，构建为单个自包含的 `PetHudPanels` IIFE 包 `ui-dist/hud-panels.js`；面板 CSS 以 `?inline` 方式注入 Shadow DOM，不需要额外样式文件或 `file://` 样式请求。`src/index.html` 在覆盖层内加载该产物；`HudPanelHost` 在 `#hud-panel-layer` 的 Shadow DOM 中挂载 `PanelApp`，按当前面板 id 渲染独立功能组件。`src/hud-panels.ts` 只导出 `open / close / activePanelLayer`，不假定宿主是 Electron 窗口。
+面板源码位于 `ui/`，使用 React 19、Vite 和 TypeScript，构建为单个自包含的 `PetHudPanels` IIFE 包 `ui-dist/hud-panels.js`；面板 CSS 以 `?inline` 方式注入 Shadow DOM，不需要额外样式文件或 `file://` 样式请求。`src/index.html` 在覆盖层内加载该产物；`HudPanelHost` 在 `#hud-panel-layer` 的 Shadow DOM 中挂载 `PanelApp`，按当前面板 id 渲染独立功能组件。`ui/src/hud-panels.ts` 只导出 `open / close / activePanelLayer`，不假定宿主是 Electron 窗口。
 
-- `petnet`：宠联网临时房间的创建、加入和连接状态；完整房间 WebSocket 地址直连入口仅在开发模式显示。
-- `lan`：局域网发现、附近设备连接与手动连接。
-- `pet`：显示名称与未来成长系统入口。
-- `pets`：宠物包列表、导入、启用、删除和独立详情视图；详情返回只切换该面板内部视图，不改变应用路由。
-- `settings`：应用设置与版本信息。
+HUD 工具栏直接打开三个独立面板，同一时间显示一个。再次点击当前入口、按 Esc 或关闭面板都会返回桌面。子页面只在各自面板内切换。
 
-每个功能面板通过 `ui/src/lib/panel-client.ts` 的类型化适配器调用 `window.pethopClient`；面板组件不读取 Node API、不直接访问任意路径，也不维护自己的主进程 IPC 通道。`PanelApp` 仅提供当前单面板的标题、关闭按钮、滚动条、header action 和 toast，不提供跨面板导航壳。
+- `pet`（宠物）提供宠物包和宠物属性。宠物包支持导入、启用、删除和查看详情，宠物属性可编辑显示名称。
+- `network`（联机）提供宠联网和局域网。收到房间邀请时切换到宠联网并打开加入对话框。完整房间 WebSocket 地址直连入口仅在开发模式显示。
+- `settings`（系统设置）提供显示器切换、系统栏避让、版本信息和退出应用。
+
+每个功能面板通过 `ui/src/lib/panel-client.ts` 的类型化适配器调用 `window.petClient`；面板组件不读取 Node API、不直接访问任意路径，也不维护自己的主进程 IPC 通道。`PanelApp` 仅提供当前单面板的标题、关闭按钮、滚动条、header action 和 toast，不提供跨面板导航壳。
 
 `npm run dev` 先以 Vite build watch 生成面板产物，再启动 Electron；`ui/` 产物变化和 `src/` 顶层代码变化都会触发 Electron 重启。`npm run dev:ui` 只监听面板构建。主进程仍是文件系统、宠物包安装和网络生命周期的唯一所有者。启动时由 `src/built-in-pets.js` 扫描 `assets/pets` 下每个直接子目录中的唯一 `.pet.json`，以 manifest 的 `id` 和 `name` 自动建立内置宠物目录；`orange-owl` 必须存在并保持默认回退。面板 renderer 不直接访问 Node API，不读取任意路径，也不能删除内置宠物或当前正在使用的宠物。
 
@@ -60,7 +115,9 @@ Electron 主进程在初始化窗口和网络服务前获取单实例锁。应�
 
 渲染进程不使用 Node API，仍通过 preload 的最小 IPC 接口与主进程通信。Canvas 侧按以下层次组合：
 
-- `renderer.js` 是组合根和桌面领域适配器：注册场景、处理输入、提供当前 Canvas 视口，并把网络快照转换为远程宠物副本；它不再实现重力、边界反弹或宠物碰撞公式。
+- `renderer.js` 负责装配场景、帧循环、HUD 和跨进程订阅。`desktop-input.js` 处理工具与指针，`remote-grab-gesture.js` 维护发起方的抓取预览、限频和释放确认。
+- `desktop-simulation.js` 推进固定步长模拟。`pet-state-machine.js` 处理状态转换，`interaction-controller.js` 处理互动和接收方抓取，`slingshot-controller.js` 管理弹射、取消和返回。远程拖拽释放位置保留到 `desktop-snapshot-publisher.js` 实际发出快照为止。
+- `desktop-coordinates.js` 提供桌面与网络坐标映射，`desktop-sprites.js` 解析动画及碰撞形状，`desktop-drawing.js` 组织绘制。
 - `engine/scene/context.js` 定义唯一活动的 `SceneContext`、桌面 owner / 共享场景 host 两种 authority policy，以及按 `sceneId + sessionId + petId` 隔离的 `SceneReplicaStore`。每个场景 actor 只能有一个权威位置流；Presence 只描述远端所在场景，不拥有位置。
 - `engine/scene/render.js` 拥有唯一的帧循环。它先推进跨场景表现系统，再更新当前 `SceneRuntime` 的活动场景定义，然后通过 Canvas camera 绘制场景，最后执行对应的合成、发布和引擎 overlay。
 - `engine/scene/canvas.js` 定义角色局部坐标、世界坐标、Canvas 坐标和 `CanvasCamera` 观察起点之间的投影，并负责将 camera 变换应用到一次世界绘制。

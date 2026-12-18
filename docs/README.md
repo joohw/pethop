@@ -29,7 +29,7 @@
 ## 服务端与部署
 
 - [公网房间服务](EPHEMERAL_ROOM_SERVER.md)：Worker、Durable Object、R2、Workers Builds 自动发布、域名与 Cloudflare deployment 回滚。
-- [落地页部署](LANDING_DEPLOYMENT.md)：Vinext Worker + Workers Static Assets 发布与域名切换说明。开源快照不包含 `landing/` 官网源码和生产部署配置。
+- [落地页部署](LANDING_DEPLOYMENT.md)：`landing/`（Next.js 16 + Vinext + Workers Static Assets）的路由契约、素材生成、本地验证、自动发布与域名回滚说明。
 
 ## 开发流程
 
