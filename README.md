@@ -1,5 +1,10 @@
 # pethop
 
+[![CI](https://github.com/joohw/pethop/actions/workflows/ci.yml/badge.svg)](https://github.com/joohw/pethop/actions/workflows/ci.yml)
+[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](LICENSE)
+
+[设计说明](DESIGN.md) · [贡献指南](CONTRIBUTING.md) · [文档索引](docs/README.md) · [更新日志](CHANGELOG.md)
+
 一个运行在 Windows 10/11 和 macOS 上的 Electron 桌面宠物。它支持拖拽、弹弓发射、屏幕边缘与宠物间碰撞、自定义宠物图片，以及可信局域网内的多宠物互动。
 
 > Electron `main` 的局域网模式仍是每个客户端同时充当 WebSocket 服务端和客户端。公网宠联网完全运行在 Cloudflare：独立 Worker 提供 API，每房间一个 Durable Object 提供 WebSocket 协调，R2 保存素材；Node.js 临时房间服务只保留为本地开发和协议互操作实现。生产域名固定为 `api.pet-hop.online`，当前登录仍不是正式账号认证。
@@ -34,10 +39,10 @@
 
 ## 快速开始
 
-需要 Node.js 20+。首次运行：
+需要 Node.js 22 和 npm。首次克隆后：
 
 ```sh
-npm install
+npm ci
 npm start
 ```
 
@@ -51,12 +56,19 @@ npm run dev
 
 需要第二个真实客户端测试桌面交互时，可运行 `npm run mock:desktop`。该命令使用独立的临时 `userData` 和宠物身份，在不可见的 Electron `BrowserWindow` 中运行与正式桌宠相同的 preload、renderer、状态机、Canvas 物理和网络发布逻辑，并自动连接 `ws://127.0.0.1:17654`；主客户端会把它显示为远程宠物。可用 `npm run mock:desktop -- --id=beta --connect=ws://127.0.0.1:17654` 启动具名实例。它不创建托盘、管理中心、本地中继或自动发现，也不检查更新；结束命令即可关闭实例。
 
-常用检查：
+常用检查（与 CI 保持一致）：
 
 ```sh
 npm run check
 npm test
+npm run build:ui
 npm run test:network
+```
+
+Cloudflare 后端改动还需要运行 `npm run test:cloudflare`；首次运行前先安装后端依赖：
+
+```sh
+npm ci --prefix server/cloudflare
 ```
 
 仓库还保留可独立运行的 Node.js 宠联网控制面与临时房间节点，仅用于本地联调和互操作测试：
@@ -104,6 +116,7 @@ Node.js 控制面默认监听 `0.0.0.0:17000`，房间节点默认监听 `0.0.0.
 
 ## 自定义宠物
 
+内置角色“橘团”、“哆啦A梦”和“闪闪鼠”使用目录式 pethop v5。每个动作必须提供默认 `right`，并可提供最多八个方向；缺失的左侧方向由右侧素材水平镜像，其余缺失方向复用 `right`。v5 明确声明 `192×208` 逻辑网格和统一锚点，视觉帧使用独立图片，碰撞由可复用的 `collisionShapes` 与动画 `collisionTrack` 独立驱动。橘团、哆啦A梦与兼容 v4 的“闪送”使用协调的视觉安全区和碰撞尺度，网格外圈保留给特效、道具与动作伸展；睡眠等特殊体态允许有意缩小。
 
 内置角色还包括快递企鹅“闪送”。应用启动时会自动扫描 `assets/pets/*/*.pet.json`；新增或移除一个完整宠物目录即可同步更新内置宠物，无需修改代码。托盘菜单“切换宠物”会同时列出内置宠物和已导入宠物；选择会自动保存。导入操作只把宠物安装到本地宠物库，不改变当前宠物，也不与切换操作混在一起。
 
@@ -187,7 +200,6 @@ src/
 ui/
 ├── src/App.svelte       管理中心应用壳与侧边导航
 └── src/routes/          网络、宠物属性、宠物包、详情和设置页面
-landing/                 Vinext 官网与独立 Cloudflare Worker 配置
 server/
 ├── cloudflare/          Petnet API Worker、Durable Object 与 R2 binding
 ├── main-server/         Node.js 兼容控制面
@@ -201,16 +213,26 @@ test/                    Node 测试
 docs/                    架构、状态机、协议和发布文档
 ```
 
+本开源快照不包含 `landing/` 官网源码、历史安装包或生产签名与部署配置；[`docs/LANDING_DEPLOYMENT.md`](docs/LANDING_DEPLOYMENT.md) 仅保留部署说明。
+
 ## 文档
 
+- [`DESIGN.md`](DESIGN.md)：产品取舍、窗口边界、权威归属和网络模型。
+- [`CONTRIBUTING.md`](CONTRIBUTING.md)：本地运行、分支模型、提交前检查和 PR 约定。
+- [`CONTEXT.md`](CONTEXT.md)：Scene、Authority、Replica、Presentation 等统一术语。
+- [`docs/README.md`](docs/README.md)：按设计约定、协议格式、架构演进和服务端部署分类的完整索引。
 - [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md)：22 个宠物状态、转换条件和副作用。
 - [`docs/NETWORK_PROTOCOL.md`](docs/NETWORK_PROTOCOL.md)：当前实际实现的 WebSocket v21 消息与处理规则。
 - [`docs/GAME_FRAMEWORK.md`](docs/GAME_FRAMEWORK.md)：游戏模式分层、Runner 实现及联机扩展契约。
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：局域网对等架构、Cloudflare 公网房间与服务边界。
-- [`docs/ROADMAP.md`](docs/ROADMAP.md)：pethop 产品化、公网互动、Steamworks 集成和 Steam 发售路线。
-- [`docs/TODO.md`](docs/TODO.md)：尚未实现的产品与技术事项。
-- [`docs/LANDING_DEPLOYMENT.md`](docs/LANDING_DEPLOYMENT.md)：Vinext 官网的 Worker + Static Assets 自动部署与域名切换说明。
-- [`AGENTS.md`](AGENTS.md)：供 AI 编码代理使用的仓库约束和验证清单。
+- [`docs/EPHEMERAL_ROOM_SERVER.md`](docs/EPHEMERAL_ROOM_SERVER.md)：Cloudflare Room Service 与本地 Node.js 兼容服务。
+- [`CHANGELOG.md`](CHANGELOG.md)：面向用户和开发者的重要变更记录。
+
+## 分支与贡献
+
+- `dev` 是日常开发主线，功能、修复、文档和素材更新以细粒度提交合入 `dev`。
+- `main` 只保留经过验证的主线合并提交，用于发布；不接受直接开发 PR。
+- 贡献者请从 `dev` 创建分支并向 `dev` 提交 PR，完整流程见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
 ## 构建与发布
 
@@ -222,7 +244,7 @@ npm run dist:win
 npm run dist:mac
 ```
 
-发布流程以 `package.json` 的版本为准。推送匹配的 `vX.Y.Z` tag 后，GitHub Actions 构建 Windows 和 macOS 安装包并上传。未使用 Apple Developer 证书签名和公证的本地 macOS 构建可能被 Gatekeeper 拦截。
+发布只从 `main` 进行，版本号以 `package.json` 为准，并同步 `package-lock.json` 根版本。维护者在 `main` 上推送匹配的 `vX.Y.Z` tag 后，GitHub Actions 构建 Windows 和 macOS 安装包并上传。未使用 Apple Developer 证书签名和公证的本地 macOS 构建可能被 Gatekeeper 拦截。
 
 ## 已知边界
 
