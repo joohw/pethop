@@ -1,0 +1,88 @@
+:root {
+  color-scheme: dark;
+  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+#world {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+html.pet-cursor-default,
+html.pet-cursor-default body,
+html.pet-cursor-default #world {
+  cursor: default;
+}
+
+html.pet-cursor-hover,
+html.pet-cursor-hover body,
+html.pet-cursor-hover #world {
+  cursor: url("../assets/cursors/pet-grab.png") 24 23, grab;
+}
+
+html.pet-cursor-grabbing,
+html.pet-cursor-grabbing body,
+html.pet-cursor-grabbing #world {
+  cursor: url("../assets/cursors/pet-grabbing.png") 24 20, grabbing;
+}
+
+html.pet-cursor-punch,
+html.pet-cursor-punch body,
+html.pet-cursor-punch #world {
+  cursor: url("../assets/cursors/pet-punch.png") 10 9, crosshair;
+}
+
+html.pet-cursor-heart,
+html.pet-cursor-heart body,
+html.pet-cursor-heart #world {
+  cursor: url("../assets/cursors/pet-heart.png") 22 12, pointer;
+}
+
+html.pet-cursor-slingshot,
+html.pet-cursor-slingshot body,
+html.pet-cursor-slingshot #world {
+  cursor: url("../assets/cursors/pet-slingshot.png") 10 10, crosshair;
+}
+
+#hint {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  max-width: min(430px, calc(100vw - 24px));
+  padding: 8px 13px;
+  border: 1px solid rgba(255, 210, 105, 0.55);
+  border-radius: 999px;
+  color: #fff8e6;
+  background: rgba(39, 23, 9, 0.82);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+  font-size: 13px;
+  letter-spacing: 0.2px;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, 5px);
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+#hint.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}

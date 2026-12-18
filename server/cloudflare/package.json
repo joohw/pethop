@@ -1,0 +1,19 @@
+{
+  "name": "@pethop/cloudflare-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check src/abuse-guard.mjs && node --check src/index.mjs && node --check src/protocol.mjs && node --check src/relay-room-core.mjs && node --check src/room.mjs",
+    "test": "vitest run --max-workers=1 --no-isolate",
+    "deploy": "wrangler deploy",
+    "deploy:dry-run": "wrangler deploy --dry-run",
+    "dev": "wrangler dev",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.1.13",
+    "vitest": "4.1.11",
+    "wrangler": "4.135.0"
+  }
+}

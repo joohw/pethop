@@ -1,0 +1,101 @@
+{
+  "name": "pethop",
+  "version": "2.0.270",
+  "description": "pethop, a cross-platform animated desktop pet for Windows and macOS.",
+  "main": "src/main.js",
+  "author": "Codex",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "start": "npm run build:ui && electron .",
+    "dev": "node scripts/dev.mjs",
+    "dev:ui": "vite --config ui/vite.config.mjs",
+    "build:ui": "vite build --config ui/vite.config.mjs",
+    "check:ui": "svelte-check --tsconfig ./ui/tsconfig.json",
+    "check": "node --check src/main.js && node --check src/built-in-pets.js && node --check src/built-in-pet-assets.js && node --check src/pet-package-archive.js && node --check src/pet-state-model.js && node --check src/pet-state-profile.js && node --check src/pet-library.js && node --check src/desktop-update.js && node --check src/deep-link.js && node --check src/preload.js && node --check src/management-preload.js && node --check src/renderer.js && node --check src/game-catalog.js && node --check src/engine/scene/graph.js && node --check src/engine/player/sprite.js && node --check src/pet-canvas-renderer.js && node --check src/engine/scene/canvas.js && node --check src/engine/scene/physics.js && node --check src/engine/scene/render.js && node --check src/engine/scene/context.js && node --check src/engine/player/presentation.js && node --check src/engine/scene/game-render.js && node --check src/engine/network/interpolation.js && node --check src/engine/network/multiplayer-playback.js && node --check src/engine/network/prediction.js && node --check src/remote-pet-system.js && node --check src/network-publish-policy.js && node --check src/pet-asset-reference.js && node --check src/remote-asset-cache.js && node --check src/screen-space.js && node --check src/engine/game/runtime.js && node --check src/engine/scene/default.js && node --check src/engine/game/physics.js && node --check src/game/runner.js && node --check src/game/ski-adventure.js && node --check src/network-manager.js && node --check src/petnet-client.js && node --check server/main-server/control-server.js && node --check server/main-server/r2-asset-store.js && node --check server/main-server/main.js && node --check server/room-server/room-server.js && node --check server/room-server/main.js && node --check scripts/mock-client.js && node --check scripts/desktop-mock.mjs && node --check scripts/publish-built-in-assets.js && node --check scripts/dev-watch.mjs && node --check scripts/dev.mjs && npm run check:ui",
+    "test": "node --test test/*.test.js",
+    "check:cloudflare": "npm --prefix server/cloudflare run check",
+    "test:cloudflare": "npm --prefix server/cloudflare test",
+    "deploy:cloudflare": "npm --prefix server/cloudflare run deploy",
+    "mock-client": "node scripts/mock-client.js",
+    "mock:desktop": "node scripts/desktop-mock.mjs",
+    "test:network": "node scripts/network-smoke.js",
+    "seed:built-in-assets": "node scripts/publish-built-in-assets.js",
+    "server": "node server/main-server/main.js",
+    "room-server": "node server/room-server/main.js",
+    "dist": "npm run dist:win",
+    "dist:win": "npm run build:ui && electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "npm run build:ui && electron-builder --mac dmg zip --universal --publish never"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "electron": "^43.2.0",
+    "electron-builder": "26.15.3",
+    "phosphor-svelte": "^3.1.0",
+    "svelte": "^5.33.0",
+    "svelte-check": "^4.1.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  },
+  "build": {
+    "appId": "com.pethop.desktop",
+    "productName": "pethop",
+    "asar": true,
+    "protocols": [
+      {
+        "name": "pethop room link",
+        "schemes": [
+          "pethop"
+        ]
+      }
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "ui-dist/**/*",
+      "assets/**/*",
+      "!assets/pets/default/poses/**/*",
+      "!assets/pets/default/pose-sheet.png",
+      "examples/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/app-icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "pethop-${version}-setup.${ext}"
+    },
+    "nsis": {
+      "include": "build/installer.nsh"
+    },
+    "mac": {
+      "icon": "assets/app-icon.png",
+      "category": "public.app-category.entertainment",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "pethop 需要访问本地网络，以发现并连接同一局域网中的其他宠物设备。"
+      },
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "artifactName": "pethop-${version}-${arch}.${ext}"
+    }
+  },
+  "dependencies": {
+    "adm-zip": "0.6.0",
+    "bits-ui": "^2.18.1",
+    "planck": "^1.4.2",
+    "ws": "^8.21.1"
+  },
+  "overrides": {
+    "brace-expansion": "5.0.9",
+    "minimatch": "10.2.6"
+  }
+}
