@@ -63,7 +63,7 @@ npm run test:cloudflare
 
 若改了消息含义，在 PR 里写一句旧客户端会怎样，并一起更新 [协议文档](docs/NETWORK_PROTOCOL.md)、`scripts/mock-client.js` 和 `scripts/network-smoke.js`；别只说「兼容」。破坏兼容性的改动必须递增 `PROTOCOL_VERSION` 并说明旧版本的行为。
 
-UI、透明窗口、拖拽或多屏问题，用受影响的系统实测，并记录平台与缩放。你不必有三台机器；没验的平台写「未测」，别用 CI 结果代替真机结论。只改文档时，重走自己改过的步骤、点开链接即可，不必专门安装 Electron。
+UI、透明窗口、拖拽或多屏问题，用受影响的系统实测，并记录平台与缩放。你不必有三台机器；没验的平台写「未测」，别用 CI 结果代替真机结论。所有 UI 都必须由人工在真实桌面环境验收，自动化 Agent 不负责代替人工判断视觉、动画或交互手感；Agent 的职责边界见 [AGENTS.md](AGENTS.md)。只改文档时，重走自己改过的步骤、点开链接即可，不必专门安装 Electron。
 
 ## PR 怎么写？
 

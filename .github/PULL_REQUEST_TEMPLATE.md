@@ -13,6 +13,7 @@
 - [ ] `npm run test:network`（联网改动）
 - [ ] `npm run check:cloudflare` / `npm run test:cloudflare`（后端改动）
 - [ ] 已同步协议、状态机、宠物包或用户文档
+- [ ] UI 改动已由人工在真实桌面环境验收（Agent 不得代签）
 
 ## 兼容性与风险
 
