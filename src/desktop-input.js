@@ -498,7 +498,7 @@
 
   return {
     activeDesktopTool, isDesktopInteractionLocked, reportClientToolState,
-    resetDesktopInteractionMode, setDesktopInteractionModeById, handleClientProviderCommand,
+    resetDesktopInteractionMode, handleClientProviderCommand,
     syncPetCursor, remoteGrab,
     dispose() {
       listeners.abort();

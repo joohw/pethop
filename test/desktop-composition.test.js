@@ -10,8 +10,10 @@ const noop = () => {};
 
 // No browser or real input. Exercise the actual script order and one engine tick
 // against inert drawing methods to catch missing dependencies at composition time.
-test('desktop scripts compose the runtime and publish an initial pose', async () => {
+test('desktop runtime publishes a pose and consumes heart once without echoing tool snapshots', async () => {
   const frames = [];
+  const toolReports = [];
+  let provider, pushSnapshot, pointerDown;
   const poses = [];
   const subscriptions = new Set();
   const listen = handler => {
@@ -30,24 +32,33 @@ test('desktop scripts compose the runtime and publish an initial pose', async ()
     innerWidth: 1280, innerHeight: 720,
     Image: class {},
     document: {
+      documentElement: { classList: { toggle: noop } },
       getElementById: id => id === 'world' ? canvas : null,
       createElement: () => canvas
     },
     addEventListener(type, callback, options) {
       if (type === 'pagehide') close = callback;
+      if (type === 'mousedown') pointerDown = callback;
       if (options?.signal) signals.push(options.signal);
     },
     removeEventListener: noop,
     requestAnimationFrame: callback => frames.push(callback),
     desktopPet: {
-      reportClientToolState: noop, registerClientProvider: listen,
+      reportClientToolState: state => toolReports.push({ ...state }),
+      registerClientProvider(callback) {
+        provider = callback;
+        return listen(callback);
+      },
       onDesktopBounds: listen, onPetProfile: listen, onCommand: listen,
       onRemotePet: listen, onRemotePetAssetFailed: listen, onRemotePetAssetProgress: listen,
       onRemotePetRemoved: listen, onPetInteraction: listen, onRemoteInteractionCommand: listen,
       publishSnapshot: pose => poses.push(pose)
     },
     pethopClient: {
-      subscribe: listen,
+      subscribe(callback) {
+        pushSnapshot = callback;
+        return listen(callback);
+      },
       snapshot: async () => ({
         revision: 1, identity: { displayName: 'Test', petId: 'local' }, update: {}
       })
@@ -69,6 +80,30 @@ test('desktop scripts compose the runtime and publish an initial pose', async ()
   assert.equal(runtime.__petDebug.ballisticSelfTestPassed, true);
   assert.equal(subscriptions.size, 11);
   assert.ok(signals.length > 0);
+
+  // A tool report may return as a newer snapshot after the one-shot tool has reset.
+  provider('tools.activate', { toolId: 'heart' });
+  const { x, y } = runtime.__petDebug.pet;
+  pointerDown({ button: 0, clientX: x, clientY: y });
+  assert.deepEqual(toolReports.at(-1), { activeId: 'move', locked: true });
+  assert.deepEqual(toolReports.slice(1), [
+    { activeId: 'heart', locked: false },
+    { activeId: 'move', locked: true }
+  ]);
+  const count = toolReports.length;
+  let revision = 1;
+  for (const activeId of ['heart', 'move', 'heart']) {
+    pushSnapshot({
+      revision: ++revision, identity: { displayName: 'Test', petId: 'local' },
+      update: {}, tools: { activeId, locked: true }
+    });
+  }
+  assert.equal(toolReports.length, count, 'tool snapshots must not trigger more reports');
+  const start = performance.now();
+  for (let frame = 1; frame <= 100; frame++) frames.shift()(start + frame * 17);
+  assert.deepEqual(toolReports.slice(count), [{ activeId: 'move', locked: false }]);
+  assert.equal(runtime.__petDebug.activeTool, 'move');
+  assert.equal(provider('tools.activate', { toolId: 'heart' }).activeId, 'heart');
   close();
   assert.equal(subscriptions.size, 0);
   assert.ok(signals.every(signal => signal.aborted));

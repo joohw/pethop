@@ -159,7 +159,9 @@
       spawnHearts(pet.x, pet.y);
       pet.reactionAirborne = airborneStates.has(fsm.state);
       fsm.transition(State.HEART, `${source}-heart`);
-      syncPetCursor();
+      // Local input resets the one-shot tool and syncs the cursor immediately
+      // after this call. Only incoming reactions need a separate refresh.
+      if (source === 'remote') syncPetCursor();
       return true;
     }
     if (action !== 'punch') return false;

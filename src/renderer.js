@@ -219,7 +219,7 @@
     desktopMockMode, showHint, traceRemoteGrab, PET_SIZE, REMOTE_SLINGSHOT_MAX_DURATION_MS
   });
   const { activeDesktopTool, isDesktopInteractionLocked, reportClientToolState, remoteGrab,
-    setDesktopInteractionModeById, handleClientProviderCommand } = input;
+    handleClientProviderCommand } = input;
   const drawing = window.createDesktopDrawing({
     pet, petCollider, motion, sprites, presentation, remoteGrab, launchAnchorPoint, hint,
     ctx, world, petCanvasRenderer, sceneRuntime, remoteCharacterSystem, syncWorldCamera,
@@ -388,10 +388,8 @@
     }
     presentation.desktopUpdateStatus = snapshot.update;
     if (!presentation.desktopUpdateStatus.available) presentation.updatePromptBounds = null;
-    const toolId = snapshot?.tools?.activeId;
-    if (typeof toolId !== 'string' || !window.PetClientTools.isClientToolId(toolId)) return;
-    if (activeDesktopTool().id === toolId) return;
-    setDesktopInteractionModeById(toolId);
+    // The input controller owns tool selection. Snapshot tools echo its reports
+    // for the HUD and can already be stale after a one-shot interaction.
   }
 
   function updateRemotePresentations(dt, now) {
