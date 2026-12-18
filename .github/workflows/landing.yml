@@ -1,0 +1,50 @@
+name: Landing
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - 'landing/**'
+      - 'assets/pets/**'
+      - 'assets/cursors/**'
+      - 'assets/app-icon.png'
+      - '.github/workflows/landing.yml'
+  pull_request:
+    paths:
+      - 'landing/**'
+      - 'assets/pets/**'
+      - 'assets/cursors/**'
+      - 'assets/app-icon.png'
+      - '.github/workflows/landing.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: landing-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  landing:
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: landing
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: landing/package-lock.json
+      - run: npm ci
+      - run: npm run check:cloudflare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pethop-landing-${{ github.sha }}
+          path: landing/dist/
+          if-no-files-found: error
+          retention-days: 14

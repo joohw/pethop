@@ -42,7 +42,7 @@ npm run check:cloudflare
 
 ### 首页 `/`
 
-主站首页是服务端渲染的静态内容，包含：真实内置宠物帧动画展示（橘团、闪闪鼠、闪送，切换宠物与动作）、四种桌面互动（移动、弹弓、捶打、爱心）、HUD 介绍、朋友串门流程、宠物包/透明覆盖/更新/局域网细节、常见问题、Windows 与 macOS 下载入口、站点图标与 Open Graph / Twitter 元数据、JSON-LD 和 canonical URL。
+主站首页是服务端渲染的静态内容，包含：真实内置宠物帧动画展示（橘团、闪闪鼠、闪送，切换宠物与动作）、桌面互动、朋友串门流程、宠物包/更新/局域网说明、常见问题、Windows 与 macOS 下载入口、站点图标与 Open Graph / Twitter 元数据、JSON-LD 和 canonical URL。
 
 站点不依赖第三方字体或图片域名：Geist / Geist Mono 可变字体和全部光标、宠物精灵图、图标、`og.png` 都从同源静态资源提供。页面不包含任何 `next/image` 用法；`/_vinext/image` 仅保留为 Vinext 运行时入口，不需要 `IMAGES` binding。
 
@@ -92,7 +92,8 @@ Release base 固定为现有 bucket 的生产 R2 custom domain：`https://assets
 
 Cloudflare 的 Git 集成负责构建身份，不需要在 GitHub 保存 `CLOUDFLARE_API_TOKEN` 或 `CLOUDFLARE_ACCOUNT_ID`。同一 Worker 不再保留 GitHub Actions 或 VPS 发布入口，避免一个提交出现多个生产写入方。当前仓库是 monorepo，默认监控 `main` 的所有变更；若以后配置 Build watch paths，必须同时覆盖 `landing/**` 以及它引用的任何仓库级共享文件（`assets/pets/**`、`assets/cursors/**`、`assets/app-icon.png` 会被 `npm test` 读取用于同步检查）。
 
-GitHub Actions 的 CI 只运行非部署检查（包括 `landing/` 的 lint、测试、兼容检查和 Wrangler dry-run），不执行真实部署，也不接触生产凭据。
+[Landing 工作流](../.github/workflows/landing.yml) 在 dev、main 推送和 PR 涉及官网、关联素材或工作流时自动运行，也支持手动触发。它执行 npm ci 和 npm run check:cloudflare，成功后将 landing/dist 作为带提交 SHA 的构建产物保存 14 天。生产发布仍由 Cloudflare Workers Builds 处理。
+
 
 ## 生产域名与回滚
 
