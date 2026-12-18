@@ -1,0 +1,79 @@
+{
+  "formatVersion": 5,
+  "id": "example-pet",
+  "name": "Example Pet",
+  "grid": {
+    "width": 192,
+    "height": 208,
+    "anchor": { "x": 0.5, "y": 0.951923 }
+  },
+  "actions": {
+    "idle": {
+      "directions": {
+        "right": {
+          "frames": [
+            { "image": "./actions/idle/000.webp" },
+            { "image": "./actions/idle/001.webp" },
+            { "image": "./actions/idle/002.webp" }
+          ],
+          "collisionTrack": [
+            { "time": 0, "shape": "body-standing" }
+          ],
+          "fps": 6,
+          "playback": "loop"
+        }
+      }
+    },
+    "walk": {
+      "directions": {
+        "right": {
+          "frames": [
+            { "image": "./actions/walk-right/000.webp" },
+            { "image": "./actions/walk-right/001.webp" },
+            { "image": "./actions/walk-right/002.webp" },
+            { "image": "./actions/walk-right/003.webp" }
+          ],
+          "collisionTrack": [
+            { "time": 0, "shape": "body-standing" }
+          ],
+          "fps": 8,
+          "playback": "loop"
+        }
+      }
+    },
+    "jump": {
+      "directions": {
+        "right": {
+          "frames": [
+            { "image": "./actions/jump/000.webp" },
+            { "image": "./actions/jump/001.webp" },
+            { "image": "./actions/jump/002.webp" }
+          ],
+          "collisionTrack": [
+            { "time": 0, "shape": "body-standing" },
+            { "time": 0.1, "shape": "body-airborne" },
+            { "time": 0.2, "shape": "body-standing" }
+          ],
+          "fps": 10,
+          "playback": "once-hold"
+        }
+      }
+    }
+  },
+  "collisionShapes": {
+    "body-standing": {
+      "type": "ellipse",
+      "radiusX": 0.38,
+      "radiusY": 0.4,
+      "offsetX": 0,
+      "offsetY": 0.06
+    },
+    "body-airborne": {
+      "type": "ellipse",
+      "radiusX": 0.36,
+      "radiusY": 0.42,
+      "offsetX": 0,
+      "offsetY": 0.02
+    }
+  }
+}

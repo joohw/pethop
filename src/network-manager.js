@@ -50,6 +50,7 @@ const MAX_SCENE_EVENT_LOG = 256;
 const MAX_GAME_EVENT_PAYLOAD_BYTES = 64 * 1024;
 const MAX_GAME_EVENT_BYTES = 72 * 1024;
 const MAX_INTERACTION_EVENT_BYTES = 4 * 1024;
+const MAX_PERSISTED_PET_STATE_BYTES = 8 * 1024;
 const INCOMPATIBLE_PROTOCOL_ERROR =
   '通信协议不兼容，请将两端 PetHop 更新到支持相同通信协议的版本';
 const ANIMATION_ROWS = new Map([
@@ -134,6 +135,15 @@ function serializedByteLength(value) {
   } catch {
     return Infinity;
   }
+}
+
+function isFiniteNumeric(value) {
+  if (typeof value === 'number') return Number.isFinite(value);
+  return typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value));
+}
+
+function isFiniteNumericOrEmpty(value) {
+  return value === undefined || value === null || value === '' || isFiniteNumeric(value);
 }
 
 function validPetId(value) {
@@ -235,9 +245,10 @@ function validPet(pet) {
     typeof pet.ownerId === 'string' &&
     typeof pet.state === 'string' &&
     validAssetReference(pet.assetHash) &&
-    Number.isFinite(Number(pet.seq)) &&
-    pet.space && Number.isFinite(Number(pet.space.u)) &&
-    Number.isFinite(Number(pet.space.v));
+    isFiniteNumeric(pet.seq) &&
+    pet.space && typeof pet.space === 'object' &&
+    isFiniteNumeric(pet.space.u) &&
+    isFiniteNumeric(pet.space.v);
 }
 
 function validPose(pose) {
@@ -245,7 +256,7 @@ function validPose(pose) {
     typeof pose.petId === 'string' &&
     typeof pose.ownerId === 'string' &&
     validAssetReference(pose.assetHash) &&
-    Number.isFinite(Number(pose.seq)) &&
+    isFiniteNumeric(pose.seq) &&
     typeof pose.sceneId === 'string' &&
     /^[a-z][a-z0-9-]{0,39}$/.test(pose.sceneId) &&
     typeof pose.sessionId === 'string' &&
@@ -259,23 +270,24 @@ function validPose(pose) {
     pose.sceneSpace === undefined &&
     pose.transform &&
     typeof pose.transform === 'object' &&
-    Number.isFinite(Number(pose.transform.x)) &&
-    Number.isFinite(Number(pose.transform.y)) &&
-    Number.isFinite(Number(pose.transform.vx)) &&
-    Number.isFinite(Number(pose.transform.vy)) &&
-    Number.isFinite(Number(pose.transform.rotation)) &&
+    isFiniteNumeric(pose.transform.x) &&
+    isFiniteNumeric(pose.transform.y) &&
+    isFiniteNumeric(pose.transform.vx) &&
+    isFiniteNumeric(pose.transform.vy) &&
+    isFiniteNumeric(pose.transform.rotation) &&
+    isFiniteNumeric(pose.transform.direction) &&
     (Number(pose.transform.direction) === -1 || Number(pose.transform.direction) === 1) &&
-    Number.isFinite(Number(pose.transform.width)) &&
+    isFiniteNumeric(pose.transform.width) &&
     Number(pose.transform.width) > 0 && Number(pose.transform.width) <= 512 &&
-    Number.isFinite(Number(pose.transform.height)) &&
+    isFiniteNumeric(pose.transform.height) &&
     Number(pose.transform.height) > 0 && Number(pose.transform.height) <= 512 &&
-    Number.isFinite(Number(pose.transform.scaleX)) &&
+    isFiniteNumeric(pose.transform.scaleX) &&
     Math.abs(Number(pose.transform.scaleX)) > 0 &&
     Math.abs(Number(pose.transform.scaleX)) <= 8 &&
-    Number.isFinite(Number(pose.transform.scaleY)) &&
+    isFiniteNumeric(pose.transform.scaleY) &&
     Math.abs(Number(pose.transform.scaleY)) > 0 &&
     Math.abs(Number(pose.transform.scaleY)) <= 8 &&
-    Number.isFinite(Number(pose.transform.opacity)) &&
+    isFiniteNumeric(pose.transform.opacity) &&
     Number(pose.transform.opacity) >= 0 &&
     Number(pose.transform.opacity) <= 1;
 }
@@ -298,10 +310,29 @@ function validInteraction(event) {
       event.grabId.length > 100 ||
       !['start', 'change', 'stop'].includes(event.phase)) return false;
   return event.space &&
-    Number.isFinite(Number(event.space.u)) &&
+    typeof event.space === 'object' &&
+    isFiniteNumeric(event.space.u) &&
     Number(event.space.u) >= 0 && Number(event.space.u) <= 1 &&
-    Number.isFinite(Number(event.space.v)) &&
+    isFiniteNumeric(event.space.v) &&
     Number(event.space.v) >= 0 && Number(event.space.v) <= 1;
+}
+
+function canonicalInteraction(event) {
+  return {
+    eventId: event.eventId,
+    action: event.action,
+    targetPetId: event.targetPetId,
+    actorPetId: event.actorPetId,
+    actorOwnerId: event.actorOwnerId,
+    ...(isFiniteNumeric(event.sentAt) ? { sentAt: Number(event.sentAt) } : {}),
+    ...(event.action === 'grab' || event.action === 'slingshot'
+      ? {
+          grabId: event.grabId,
+          phase: event.phase,
+          space: { u: Number(event.space.u), v: Number(event.space.v) }
+        }
+      : {})
+  };
 }
 
 function validGameEvent(event) {
@@ -314,6 +345,7 @@ function validGameEvent(event) {
     typeof event.sessionId === 'string' &&
     event.sessionId.length > 0 &&
     event.sessionId.length <= 100 &&
+    isFiniteNumeric(event.seq) &&
     Number.isInteger(Number(event.seq)) &&
     Number(event.seq) > 0 &&
     ALLOWED_GAME_EVENTS.has(event.kind) &&
@@ -327,7 +359,8 @@ function validGameEvent(event) {
 }
 
 function validAuthorityEnvelope(payload) {
-  return Number.isInteger(Number(payload.authorityEpoch)) &&
+  return isFiniteNumeric(payload.authorityEpoch) &&
+    Number.isInteger(Number(payload.authorityEpoch)) &&
     Number(payload.authorityEpoch) > 0 &&
     validPetId(payload.authorityPetId);
 }
@@ -339,17 +372,17 @@ function validSceneCollider(collider) {
     return Array.isArray(collider.points) &&
       collider.points.length >= 3 && collider.points.length <= 16 &&
       collider.points.every((point) =>
-        point && Number.isFinite(Number(point.x)) && Number.isFinite(Number(point.y)) &&
+        point && isFiniteNumeric(point.x) && isFiniteNumeric(point.y) &&
         Math.abs(Number(point.x)) <= 1000000 && Math.abs(Number(point.y)) <= 1000000
       );
   }
-  return Number.isFinite(Number(collider.radiusX)) && Number(collider.radiusX) > 0 &&
+  return isFiniteNumeric(collider.radiusX) && Number(collider.radiusX) > 0 &&
     Number(collider.radiusX) <= 1000000 &&
-    Number.isFinite(Number(collider.radiusY)) && Number(collider.radiusY) > 0 &&
+    isFiniteNumeric(collider.radiusY) && Number(collider.radiusY) > 0 &&
     Number(collider.radiusY) <= 1000000 &&
-    Number.isFinite(Number(collider.offsetX || 0)) &&
+    isFiniteNumericOrEmpty(collider.offsetX) &&
     Math.abs(Number(collider.offsetX || 0)) <= 1000000 &&
-    Number.isFinite(Number(collider.offsetY || 0)) &&
+    isFiniteNumericOrEmpty(collider.offsetY) &&
     Math.abs(Number(collider.offsetY || 0)) <= 1000000;
 }
 
@@ -359,6 +392,7 @@ function validAuthorityActor(actor) {
     validPetId(actor.petId) &&
     (actor.ownerId === null || actor.ownerId === undefined ||
       validOwnerId(actor.ownerId)) &&
+    isFiniteNumeric(actor.ackClientSeq) &&
     Number.isInteger(Number(actor.ackClientSeq)) && Number(actor.ackClientSeq) >= 0 &&
     actor.state && typeof actor.state === 'object' && !Array.isArray(actor.state) &&
     actor.pose && typeof actor.pose === 'object' && !Array.isArray(actor.pose) &&
@@ -368,12 +402,14 @@ function validAuthorityActor(actor) {
     transform && typeof transform === 'object' && !Array.isArray(transform) &&
     [transform.x, transform.y, transform.vx, transform.vy, transform.rotation,
       transform.width, transform.height, transform.scaleX, transform.scaleY,
-      transform.opacity].every((value) => Number.isFinite(Number(value)));
+      transform.opacity].every(isFiniteNumeric);
 }
 
 function validGameEventPayload(kind, payload) {
   if (kind === 'session.start') {
-    return Number.isInteger(Number(payload.seed)) &&
+    return isFiniteNumeric(payload.seed) &&
+      Number.isInteger(Number(payload.seed)) &&
+      isFiniteNumeric(payload.fixedHz) &&
       Number.isInteger(Number(payload.fixedHz)) &&
       Number(payload.fixedHz) === SCENE_FIXED_HZ &&
       payload.rules && typeof payload.rules === 'object' && !Array.isArray(payload.rules);
@@ -384,7 +420,9 @@ function validGameEventPayload(kind, payload) {
   }
   if (kind === 'input') {
     return validAuthorityEnvelope(payload) &&
+      isFiniteNumeric(payload.clientSeq) &&
       Number.isInteger(Number(payload.clientSeq)) && Number(payload.clientSeq) > 0 &&
+      isFiniteNumeric(payload.targetTick) &&
       Number.isInteger(Number(payload.targetTick)) && Number(payload.targetTick) >= 0 &&
       typeof payload.control === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(payload.control) &&
       ['trigger', 'start', 'stop', 'change'].includes(payload.phase) &&
@@ -395,12 +433,14 @@ function validGameEventPayload(kind, payload) {
   }
   if (kind === 'authority.change') {
     return validAuthorityEnvelope(payload) &&
+      isFiniteNumeric(payload.sceneTick) &&
       Number.isInteger(Number(payload.sceneTick)) && Number(payload.sceneTick) >= 0 &&
       Array.isArray(payload.participants) && payload.participants.length <= 16 &&
       payload.participants.every(validPetId);
   }
   if (kind === 'authority.frame') {
     return validAuthorityEnvelope(payload) &&
+      isFiniteNumeric(payload.sceneTick) &&
       Number.isInteger(Number(payload.sceneTick)) && Number(payload.sceneTick) >= 0 &&
       Array.isArray(payload.actors) && payload.actors.length <= 16 &&
       payload.actors.every(validAuthorityActor);
@@ -408,6 +448,7 @@ function validGameEventPayload(kind, payload) {
   if (kind === 'checkpoint') {
     return validAuthorityEnvelope(payload) &&
       Number(payload.checkpointVersion) === 1 &&
+      isFiniteNumeric(payload.sceneTick) &&
       Number.isInteger(Number(payload.sceneTick)) && Number(payload.sceneTick) >= 0 &&
       payload.world && typeof payload.world === 'object' && !Array.isArray(payload.world) &&
       Array.isArray(payload.actors) && payload.actors.length <= 16 &&
@@ -415,6 +456,7 @@ function validGameEventPayload(kind, payload) {
   }
   if (kind === 'scene.event') {
     return validAuthorityEnvelope(payload) &&
+      isFiniteNumeric(payload.sceneTick) &&
       Number.isInteger(Number(payload.sceneTick)) && Number(payload.sceneTick) >= 0 &&
       typeof payload.eventType === 'string' &&
       /^[a-z][a-z0-9.-]{0,63}$/.test(payload.eventType);
@@ -560,7 +602,7 @@ class PetRelayServer {
     };
     this.clients.add(socket);
     this.startSocketHeartbeat(socket);
-    socket.on('message', (data) => this.handleMessage(socket, data));
+    socket.on('message', (data, isBinary) => this.handleMessage(socket, data, { isBinary }));
     socket.on('close', () => {
       this.clients.delete(socket);
       if (socket.meta.authenticated && socket.meta.petId) {
@@ -624,11 +666,15 @@ class PetRelayServer {
     }
   }
 
-  handleMessage(socket, raw) {
+  handleMessage(socket, raw, { isBinary = false } = {}) {
     this.performance.receivedMessages += 1;
     this.performance.receivedBytes += Buffer.isBuffer(raw)
       ? raw.length
       : Buffer.byteLength(String(raw));
+    if (isBinary) {
+      socket.close(1003, 'text-json-required');
+      return;
+    }
     const message = parseWireMessage(raw);
     if (!message) return;
     if (message.type === 'hello') {
@@ -646,7 +692,7 @@ class PetRelayServer {
       if (!validInteraction(event) ||
           event.actorOwnerId !== socket.meta.userId ||
           event.actorPetId !== socket.meta.petId) return;
-      this.broadcast(message, socket);
+      this.broadcast({ type: 'pet.interaction', event: canonicalInteraction(event) }, socket);
     } else if (message.type === 'game.event') {
       const event = message.event;
       if (!validGameEvent(event) ||
@@ -710,6 +756,7 @@ class PetRelayServer {
 
   acceptSnapshot(socket, pet) {
     if (!validPet(pet) ||
+        serializedByteLength(stripAsset(pet)) > MAX_PERSISTED_PET_STATE_BYTES ||
         pet.ownerId !== socket.meta.userId ||
         pet.petId !== socket.meta.petId) return;
     socket.meta.displayName = normalizeDisplayName(pet.displayName, socket.meta.displayName);
@@ -739,10 +786,11 @@ class PetRelayServer {
       const pose = { ...this.poses.get(pet.petId), assetHash };
       this.poses.set(pet.petId, pose);
       const pendingPose = this.pendingPoses.get(pet.petId);
-      if (pendingPose) pendingPose.message.pose = {
-        ...pendingPose.message.pose,
-        assetHash
-      };
+      if (pendingPose) {
+        pendingPose.message.pose = pendingPose.message.pose.asset
+          ? this.withAsset({ ...pendingPose.message.pose, assetHash })
+          : { ...pendingPose.message.pose, assetHash };
+      }
     }
     const previousPending = this.pendingSnapshots.get(pet.petId);
     if (previousPending) this.performance.coalescedStateUpdates += 1;
@@ -758,6 +806,7 @@ class PetRelayServer {
 
   acceptPose(socket, pose) {
     if (!validPose(pose) ||
+        serializedByteLength(stripAsset(pose)) > MAX_PERSISTED_PET_STATE_BYTES ||
         pose.ownerId !== socket.meta.userId ||
         pose.petId !== socket.meta.petId) return;
     socket.meta.displayName = normalizeDisplayName(pose.displayName, socket.meta.displayName);
@@ -903,6 +952,7 @@ class PetRelayServer {
       participants.delete(event.actorPetId);
       this.gameSessionMembers.get(event.gameId)?.delete(event.actorPetId);
       this.gameSessionSequences.get(event.gameId)?.delete(event.actorPetId);
+      this.clearScenePoses(event.gameId, event.sessionId, event.actorPetId);
       const outgoing = participants.size === 0
         ? {
             ...event,
@@ -985,6 +1035,7 @@ class PetRelayServer {
   }
 
   clearGameSession(gameId) {
+    const sessionId = this.activeGameSessions.get(gameId)?.sessionId;
     this.activeGameSessions.delete(gameId);
     this.activeSceneStates.delete(gameId);
     this.gameAuthorities.delete(gameId);
@@ -992,6 +1043,16 @@ class PetRelayServer {
     this.gameSessionMembers.delete(gameId);
     this.gameSessionSequences.delete(gameId);
     this.sceneEventLogs.delete(gameId);
+    if (sessionId) this.clearScenePoses(gameId, sessionId);
+  }
+
+  clearScenePoses(gameId, sessionId, petId = null) {
+    for (const [candidatePetId, pose] of this.poses) {
+      if (pose.sceneId !== gameId || pose.sessionId !== sessionId) continue;
+      if (petId && candidatePetId !== petId) continue;
+      this.poses.delete(candidatePetId);
+      this.pendingPoses.delete(candidatePetId);
+    }
   }
 
   migrateGameAuthority(gameId, previousAuthorityPetId) {
@@ -1154,7 +1215,8 @@ class PetRelayServer {
     }
     let sent = 0;
     for (const socket of this.clients) {
-      if (socket !== except && this.sendSerialized(socket, encoded, options)) sent += 1;
+      if (socket === except || !socket.meta?.authenticated) continue;
+      if (this.sendSerialized(socket, encoded, options)) sent += 1;
     }
     return sent;
   }
@@ -1707,12 +1769,14 @@ class PetNetworkManager extends EventEmitter {
       this.gameServerUrl = url;
     }
     const existing = this.outbound.get(url);
-    if (existing && existing.readyState !== WebSocket.CLOSED) {
+    if (existing && (existing.readyState === WebSocket.CONNECTING ||
+        existing.readyState === WebSocket.OPEN)) {
       if (metadata.peerUserId) existing.meta.peerUserId = metadata.peerUserId;
       if (metadata.networkMode) existing.meta.networkMode = metadata.networkMode;
       if (metadata.remoteSession) existing.meta.remoteSession = metadata.remoteSession;
       return url;
     }
+    if (existing) this.outbound.delete(url);
 
     const socket = new WebSocket(url, {
       maxPayload: MAX_WEBSOCKET_PAYLOAD_BYTES,
@@ -1769,7 +1833,9 @@ class PetNetworkManager extends EventEmitter {
       }
       this.emitStatus();
     });
-    socket.on('message', (data) => this.handleOutboundMessage(socket, data));
+    socket.on('message', (data, isBinary) => {
+      if (!isBinary) this.handleOutboundMessage(socket, data);
+    });
     socket.on('close', (code, reason) => {
       this.stopOutboundHeartbeat(socket);
       const isCurrentSocket = this.outbound.get(url) === socket;
@@ -1992,6 +2058,12 @@ class PetNetworkManager extends EventEmitter {
     this.localPose = accepted;
     const message = { type: 'pet.pose', pose: accepted };
     this.broadcastOutbound(message, { droppable: true });
+    return true;
+  }
+
+  clearLocalPose() {
+    if (!this.localPose) return false;
+    this.localPose = null;
     return true;
   }
 

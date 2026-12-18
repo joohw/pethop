@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { watch } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isElectronCodeFilename } from './dev-watch.mjs';
+import { electronDevEnvironment, isElectronCodeFilename } from './dev-watch.mjs';
 
 const require = createRequire(import.meta.url);
 const cwd = fileURLToPath(new URL('..', import.meta.url));
@@ -52,7 +52,7 @@ function launchElectron() {
     cwd,
     stdio: 'inherit',
     env: {
-      ...process.env,
+      ...electronDevEnvironment(process.env),
       PETHOP_UI_DEV_URL: uiUrl,
       PETHOP_PETNET_CONTROL_SERVER_URL: petnetControlUrl
     }
@@ -144,7 +144,7 @@ try {
   ], {
     cwd,
     stdio: 'inherit',
-    env: process.env
+    env: electronDevEnvironment(process.env)
   });
   vite.on('exit', (code) => {
     if (!shuttingDown) shutdown(code || 1);

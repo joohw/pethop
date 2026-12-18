@@ -499,6 +499,7 @@
     pointerMode = null;
     slingshotActive = false;
     slingshotLaunched = false;
+    window.desktopPet.clearPose();
     fsm.transition(State.IDLE, reason);
     gameRuntime.start('default', { announce: false, sessionId: 'desktop-default' });
     syncRemoteScenePresentations();

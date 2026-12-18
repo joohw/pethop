@@ -87,6 +87,7 @@ test('deployment assets use the same stable hashes as the desktop client', () =>
   assert.deepEqual(assets, {
     'orange-owl': '01d663fe0e54002284167b9071538ba73d46e61a73e030c9fce48167ec88eded',
     'delivery-penguin': 'acc8cdfe26ffe69c34e984bd41db991b915282028b9e4beb3b5b86e0b9af02f5',
+    doraemon: 'b69735245698db3118fa7a6af08f7d8d37c269e6ff8f8d6e18b31a0581c40c51',
     'sparkle-mouse': 'ccdaceaba4d0e11259863cc7a3c09bfa86c579c1b3e02ff3af3bdba42c466b48'
   });
 });

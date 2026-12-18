@@ -64,7 +64,7 @@ sequenceDiagram
 
 WebSocket 双方使用协议控制帧 `ping` / `pong` 检测半断开连接；心跳不新增 JSON 外层消息类型，也不改变协议版本。桌面端的宠联网和局域网出站连接共用同一个内存连接会话与退避重连流程：局域网自动发现连接优先采用最近广播的地址，局域网手动连接与无密码宠联网房间复用原地址，带密码房间重新签发票据；主动退出则取消对应重连。
 
-应用消息必须使用 UTF-8 JSON 文本帧。Cloudflare 房间收到二进制帧时以 `1003 text-json-required` 关闭，避免在运行时把大二进制消息缓冲后继续保持连接；文本帧另受 14 MiB 上限和各消息类型更小的结构/持久化上限约束。
+应用消息必须使用 UTF-8 JSON 文本帧。局域网 Node 中继和 Cloudflare 房间收到二进制帧时都以 `1003 text-json-required` 关闭，桌面客户端忽略服务端发来的二进制帧，避免在运行时把大二进制消息缓冲后继续保持连接；文本帧另受 14 MiB 上限和各消息类型更小的结构/持久化上限约束。
 
 ## 消息外层
 
@@ -232,8 +232,9 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 - `pet` 是对象。
 - `petId`、`ownerId` 和 `state` 是字符串。
 - 自协议 3 起发送端始终提供 `assetHash`；接收端仍允许缺失。存在时必须是 1–128 字符的字符串。
-- `seq` 可转为有限数字。
-- `space` 存在，`space.u` 与 `space.v` 可转为有限数字。
+- `seq`、`space.u` 与 `space.v` 必须是有限数字或非空数字字符串；`null`、空字符串和布尔值不会被当作 `0`。
+- `space` 必须存在。
+- 去掉 `asset` 后的宠物状态按 UTF-8 JSON 计不超过 8 KiB；中继拒绝超限状态，避免未知字段造成缓存放大。
 
 对入站客户端还会检查：
 
@@ -247,10 +248,10 @@ Electron 只根据控制面返回的受信任 R2 public base 拼接 `assetId`，
 - 监听方为每只宠物保留最后快照。
 - renderer 根据状态和运动变化发布：活跃弹射或游戏最快 50 ms、普通移动最快 80 ms、其他反应最快 100 ms；状态切换和拓扑变化立即发布，静止状态最长 2 秒补一帧关键帧。
 - `topology` 只在首次快照或显示器配置变化时发送；主进程和中继会把最近拓扑合并到后续缓存状态，因此迟加入者仍能收到完整拓扑。
-- 中继以 50 ms 为状态刷新窗口，同一宠物在窗口内的多条 `pet.snapshot` 或 `pet.pose` 只保留最新一条。所有不携带完整素材的最新状态合并为一个公共 `room.frame`，向包括状态发送者在内的每条连接各发送一次；客户端必须忽略 `ownerId` 等于本机身份的回显。
+- 中继以 50 ms 为状态刷新窗口，同一宠物在窗口内的多条 `pet.snapshot` 或 `pet.pose` 只保留最新一条。所有不携带完整素材的最新状态合并为一个公共 `room.frame`，向包括状态发送者在内的每条已完成 `hello` 的连接各发送一次；未认证连接收不到任何广播。客户端必须忽略 `ownerId` 等于本机身份的回显。
 - `room.frame.seq` 在单个中继生命周期内严格增加；客户端按连接保存最后批次序号，并忽略重复或倒退帧。WebSocket 重连后从新连接的第一个批次重新开始比较。
 - 对 WebSocket 发送缓冲超过高水位的连接，中继可丢弃整个可被后续状态替代的 `room.frame`；`pet.interaction` 与 `game.event` 不按该规则丢弃。
-- 每个约 50 ms 的 `pet.snapshot` 和 `pet.pose` 都携带当前 `assetHash`，但不重复携带图片本体。`assetHash` 是 v4 ZIP bundle 或 v3 atlas 的内容哈希，也是状态帧引用的素材 ID。
+- 每个约 50 ms 的 `pet.snapshot` 和 `pet.pose` 都携带当前 `assetHash`，但不重复携带图片本体。`assetHash` 是 v4 ZIP bundle 或 v3 atlas 的内容哈希，也是状态帧引用的素材 ID。同一刷新窗口内素材切换时，待发送的 `pet.pose` 会同步替换其 `assetHash` 与内嵌 `asset`，两者必须指向同一内容哈希。
 - 状态通道和素材通道独立排序：状态只有在 `seq` 严格增加时更新；素材只在有效 `asset.hash` 改变时更新。
 - 携带新素材的旧序号快照可以更新素材缓存和 `assetHash`，但不得回滚服务端或渲染端的坐标、状态、动画进度与场景 tick。
 - 接收端发现状态帧引用未知 `assetHash` 时保留旧皮肤并等待完整素材，不阻塞状态更新。
@@ -331,7 +332,7 @@ vy = velocityV × travel.height
 
 `sentAt` 当前不参与校验或排序。每个管理器保存最近的互动 ID 以去重；超过 500 个时删除最早项，收缩到约 350 个。
 
-发送端把互动事件发布到全部当前出站服务器连接，不使用仅目标可见的点对点捷径；每台服务器再向房间内其他连接广播，并由 `eventId` 去重。目标所有者收到事件后：
+发送端把互动事件发布到全部当前出站服务器连接，不使用仅目标可见的点对点捷径；每台服务器只向其他已完成 `hello` 的连接广播，并按白名单裁剪互动字段（`eventId`、`action`、目标/发起者身份、可选 `sentAt` 与抓取字段），丢弃未知字段，再由 `eventId` 去重。目标所有者收到事件后：
 
 - `heart`：进入正式 `heart` 状态并生成爱心粒子。
 - `punch`：根据攻击者相对位置选择 `punched-left/right`，设置击飞速度。
@@ -468,7 +469,7 @@ idle, walk, run, jump, hit, dizzy, sleep, interact
 
 每个 `PetRelayServer` 按 `gameId` 保存一个活动会话、参与者集合、当前主客户端 lease、最新 checkpoint 和最多 256 条 checkpoint 后事件。中继不加载 Runner 或滑雪实现，也不执行 120 Hz 游戏物理。服务器先收到的 `session.start` 生效；冲突发送方会收到现有会话及恢复流。仍在桌面场景的客户端只缓存会话，用户主动进入同一种游戏时才发送空 payload 的 `session.join`。
 
-`session.end` 表示发送者退出参与者集合。当前主客户端退出或断线时，中继从仍在线参与者中选择下一位，递增 `authorityEpoch`，清除旧 epoch 的 checkpoint/事件尾部，并广播由中继生成的 `authority.change`。新主客户端必须先提交新 epoch 的 `checkpoint`；在此之前，中继拒绝其 `authority.frame` 和 `scene.event`。最后一位参与者离开时清除整个会话。弹弓属于 `default` 桌面状态机，不创建游戏会话。
+`session.end` 表示发送者退出参与者集合。当前主客户端退出或断线时，中继从仍在线参与者中选择下一位，递增 `authorityEpoch`，清除旧 epoch 的 checkpoint/事件尾部，并广播由中继生成的 `authority.change`。新主客户端必须先提交新 epoch 的 `checkpoint`；在此之前，中继拒绝其 `authority.frame` 和 `scene.event`。退出者的对应 `sceneId + sessionId` 缓存 `pet.pose` 会同时清除；最后一位参与者离开时清除整个会话及其所有场景姿态，避免迟到或重连客户端重放已结束会话的“游玩中”姿态。本地客户端退出场景时也会清除主进程保存的最后 `localPose`，后续重连不会重新发布旧场景姿态。弹弓属于 `default` 桌面状态机，不创建游戏会话。
 
 主客户端约每 50 ms 发布一次 `authority.frame`。`actors` 中每项包含角色状态、当前宠物包动作与场景坐标 transform，以及已经执行的输入序号：
 
@@ -545,6 +546,7 @@ WebSocket 协议之外，Electron 通过 preload 暴露以下内部通道：
 | `identity:get-pet-id` | renderer → main | 读取本机稳定 `petId`，用于共享游戏 authority actor 标识 |
 | `network:pet-snapshot` | renderer → main | 发布本机快照 |
 | `network:pet-pose` | renderer → main | 发布场景控制的本机公开姿态 |
+| `network:clear-pet-pose` | renderer → main | 退出场景时清除主进程缓存的本机场景姿态，避免重连时重发旧会话姿态 |
 | `network:send-interaction` | renderer → main | 请求发送互动 |
 | `network:remote-pet` | main → renderer | 交付远程快照和本机显示器分配 |
 | `network:remote-pet-pose` | main → renderer | 交付远程场景姿态及基础姿态 |

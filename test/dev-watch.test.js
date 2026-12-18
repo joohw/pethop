@@ -22,3 +22,14 @@ test('engine source filenames use the same Electron restart filter', async () =>
   assert.equal(isElectronCodeFilename('physics.js'), true);
   assert.equal(isElectronCodeFilename('generated/cache.js'), false);
 });
+
+test('Electron dev child environments drop inherited ELECTRON_RUN_AS_NODE', async () => {
+  const { electronDevEnvironment } = await import('../scripts/dev-watch.mjs');
+
+  const environment = electronDevEnvironment({
+    ELECTRON_RUN_AS_NODE: '1',
+    PATH: '/usr/bin'
+  });
+  assert.equal('ELECTRON_RUN_AS_NODE' in environment, false);
+  assert.equal(environment.PATH, '/usr/bin');
+});

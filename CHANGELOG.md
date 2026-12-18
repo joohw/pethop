@@ -1,0 +1,28 @@
+# Changelog
+
+本文件记录面向用户和开发者的重要变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
+
+日常开发提交先进入 `dev` 并记录在 `Unreleased` 下；只有从 `dev` 合并到 `main` 并打 `vX.Y.Z` 标签的发布才写入具体版本号。
+
+## [Unreleased]
+
+### Added
+
+- 合并内置 v5 宠物包“哆啦A梦”及动作、碰撞体和帧序列测试。
+- 新增 `CONTEXT.md`、`DESIGN.md`、`CONTRIBUTING.md`、`CHANGELOG.md` 和完善后的 `docs/README.md`。
+
+### Changed
+
+- 文档统一按 `dev` 日常开发、`main` 主线发布的模型维护，并补充 PR 检查清单和文档索引。
+- `npm run dev` 启动 Vite 与 Electron 子进程时移除继承的 `ELECTRON_RUN_AS_NODE`，避免 Electron 被误作 Node 运行。
+
+### Fixed
+
+- 局域网中继只向已完成 `hello` 的认证连接广播，并与其他实现一致地以 `1003 text-json-required` 拒绝二进制帧。
+- 修复同一刷新窗口内素材切换时 `pet.pose` 的 `assetHash` 与内嵌 `asset` 不一致的问题，覆盖 Node 与 Cloudflare 中继。
+- 退出或结束共享场景时清理对应场景的缓存姿态和主进程 `localPose`，避免迟到或重连客户端重放已结束会话的“游玩中”姿态。
+- 修复断开后立即重连同一地址时复用 `CLOSING` socket 导致重连状态卡死的问题。
+- 统一 Node 中继与 Cloudflare 的数值校验、互动字段白名单和状态大小限制，拒绝 `null`、空字符串和布尔值伪装成数字。
+
+
+[Unreleased]: https://github.com/joohw/pethop/tree/dev
